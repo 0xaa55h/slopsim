@@ -1,0 +1,29 @@
+# Godot: import cache, build output and export credentials. Keep *.import and *.uid files in git.
+.godot/
+*.tmp
+
+# Exported games
+/build/
+/export/
+/android/
+
+# .NET
+bin/
+obj/
+*.user
+*.DotSettings.user
+mono_crash.*.json
+
+# Editors
+.vs/
+.idea/
+.vscode/
+
+# Operating systems
+.DS_Store
+Thumbs.db
+Desktop.ini
+*~
+
+# Personal Claude Code settings
+.claude/settings.local.json

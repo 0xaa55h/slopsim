@@ -1,0 +1,74 @@
+# Trains, trips, signal settings and a compact interface
+
+Requested 2026-12-22: change the settings of standing signals, a more compact interface that
+reminds of Cities: Skylines, and trains that are put together in a planner, sent to a signal
+and drive there by themselves.
+
+## Approaches
+
+1. **Drive for real (picked).** A trip sets routes through the existing interlocking and the
+   train drives by what the signals allow.
+2. **Plan only.** Quicker, but nothing would move and nothing would release the routes.
+
+## Design
+
+- **Train:** vehicles in a row, buffer to buffer. The planner (L) adds vehicles from the
+  catalogue in `VehicleType`; a click on track puts the train there. Wagons are supported, but
+  the catalogue has class 362 and the coach Bpee237: another vehicle is one entry and its model.
+- **Trip:** select a train, J or "Naplánovat cestu", click a signal or a track end. A standing
+  train changes direction if it can only get there the other way.
+- **Routes** are set one after another as the train comes near, not all at once, so that other
+  trains can use the rest. If a track is taken, a reasonable way around it is tried.
+- **To the first signal** the track is locked by a route that starts at the train itself.
+- **Driving:** power and weight decide how fast it speeds up. It keeps to signals, speed boards,
+  switches, curves and the top speed of its vehicles, for the whole length of the train, and
+  stops 5 m before a signal at stop, a track end or another train.
+- **Signal settings:** click a signal with no tool chosen. Type, speed, direction, removal.
+- **Interface:** a thin bar of icons, related tools in groups, options in a strip above. What is
+  selected is described in a window at the top right.
+
+## Added later the same day
+
+- **200 km/h:** speed boards go up to 200. Above 160 km/h the track needs ETCS. Switches for
+  160 km/h and more have no signalled speed, as lights end at 120, but trains keep their limit.
+- **Statistics** in the train's window: allowed speed, next signal, destination, time to go,
+  distance, average speed, power and pull, and what the track is fitted with.
+- **Film view** (K or the button in the window): a camera with perspective, sky and shadows.
+  Driver, behind, beside, trackside and drone, or cuts between them all. Keys 1 to 6 choose,
+  Escape or K leaves. Building is off meanwhile.
+
+## Added 2026-12-23
+
+- **Stopping anywhere:** a trip ends at a `Destination`: a joint with a signal or a track end, a
+  platform, or any place on the track. The mouse snaps to the first three. The blue strip shows
+  where the train will stand. A place keeps its position when track is divided.
+- **Routes** may end on open track then (`Route.IsOpen`); the last signal shows that the next is at stop.
+- **Refused:** where the front would be in the way at a switch, and where the train cannot brake in time.
+
+## Non-goals
+
+Timetables, reversing on the way, saving.
+
+## Builder's calls
+
+- Electric locomotives also run without a wire.
+- Turning a signal is refused where another already stands for that direction.
+- Trips use train routes even if they end at a shunting signal.
+
+## Coupling and the driver's view
+
+Requested 2026-12-23.
+
+- Every vehicle is a `Car` with a number it keeps in whichever train it is, and knows if it is turned.
+- **Uncoupling:** a click between two vehicles in the window of a standing train without a trip. Nothing
+  moves. The part with a locomotive stays the train it was. Vehicles without one are "Vozy" and stay put.
+- **Coupling:** U, or a click on standing vehicles while planning a trip. The train drives to their nearer
+  end, at most 40 km/h for the last 200 m and 8 km/h for the last 12, and takes them over. At most 16 vehicles.
+- The last leg is a shunting route, as only those may end on occupied track. A block signal at stop
+  may be passed if only the vehicles to fetch are beyond it.
+- If they are moved or removed meanwhile, the train stops.
+- A train that is shut in on its own track by another standing one sets off the other way if it can.
+- Undo does not divide or join trains, nor take away vehicles placed before that.
+- **Driver's view:** from inside the cab, 0.65 m behind the glass, so that the window's edge shows
+  around the view. The cab (`CabModel`) has walls and windows but no desk or dials, as requested, and is
+  there only while the camera is. A coach that is pushed has no cab: there the camera is before its end.

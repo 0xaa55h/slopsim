@@ -1,0 +1,75 @@
+# Locomotives
+
+Requested 2026-12-22: a true to scale model of class 362 "Eso" that can be put on track.
+
+- **Size:** 1 unit is 1 m. 16.8 m over buffers, 2.94 m wide, 4.625 m high with pantographs
+  down, pivots 8.3 m and bogie axles 3.2 m apart (Czech and German Wikipedia, loco-info.com).
+- **Shape:** measured on a side view of 162 114, which has the same body, with the bogie
+  marks 8.3 m apart as the scale. The left side has the long panel, the right one portholes.
+- **Model:** built in code, without textures. The meshes are shared by all locomotives.
+  Each bogie stands on its own spot of track. The rear pantograph is up where there is wire.
+- **Liveries:** original blue and yellow (362 078-8), České dráhy corporate blue and white (362 057-2),
+  RegioJet yellow and grey (362 219-8).
+- **Placing:** L, then click. R turns it. Not over switches, track ends or another locomotive.
+- Track under a locomotive cannot be removed. Undo takes back locomotives placed last first.
+- A standing locomotive occupies its track, so signals into it show stop. Routes stay set.
+- **Sound:** `sounds/eso_362.wav`, 22.25 s of setting off and a 10.75 s part that repeats by the
+  loop points in the file. One per train, made by `TrainSound` from its speed: quieter when it
+  keeps speed, more so when it brakes, silent when it stands. Heard from above the middle of
+  the view, or from the camera in the film view.
+- Driving and trains of several vehicles: `2026-12-22-trains-design.md`.
+
+## Coach Bpee237
+
+Requested 2026-12-23, after atlasvozu.cz and three photographs.
+
+- **Published:** 24.5 m over buffers, pivots 17.2 m, 43 t empty, 160 km/h, 78 seats in second class.
+  The bogie is marked 2.50 m between axles.
+- **Measured on the photographs:** windows, doors, stripes, boxes under the floor.
+- **Assumed:** 2.82 m wide, 4.05 m high, wheels of 0.92 m. No source was found for these.
+- **Look:** 61 54 20-70 019 with a dark blue roof and a white line below it. The toilet windows are on
+  the left only, seen in the direction of the front.
+- **Model:** `CoachModel`. What it shares with class 362 (bogies on their own spots of track, lettering,
+  the logo) is in `VehicleModel`.
+- It has no power, so a train of coaches alone cannot be sent anywhere.
+
+## Class 754 "Brejlovec"
+
+Requested 2026-12-23, after the maker's drawing and two photographs (754 045-3 and a model of 754 046-1).
+
+- **From the drawing:** 16.54 m over buffers, frame 15.26 m, pivots 9 m and axles 2.4 m apart, 2.95 m wide,
+  4.3 m high. Windows, louvres and portholes are measured on it.
+- **From Wikipedia:** 100 km/h, 1460 kW of which 1325 kW drive the train while it is not heated, 74.4 t.
+  The game uses 1325 kW. For the pull the Czech page says 215 kN and the English one 180 kN; the game uses 215 kN.
+- **Liveries:** České dráhy corporate as on 754 045-3; white cabs with slanted dark blue as on 754 046-1.
+- It is silent, as there is no recording of one. It needs no catenary.
+
+## Class 384 "Vectron"
+
+Requested 2026-12-23, after a photograph of 384 004-8.
+
+- **Published** (Siemens data sheet "Vectron 230 km/h", MORS-T10070-02-7600): 18.98 m over buffers, 3.012 m wide over
+  the handrails, 4.248 m high with pantographs down, pivots 9.5 m and bogie axles 3 m apart, wheels of 1.25 m, 90 t,
+  6400 kW, 320 kN, 230 km/h.
+- **Measured on photographs:** the side on 384 022 (almost square to the camera; the pivots are the scale), the end on
+  384 023 (the buffers, 1.75 m apart, are the scale). Both from Wikimedia Commons, used only for measuring.
+- **Assumed:** the outline seen from above (how the cab narrows), and what the equipment on the roof and under the floor is.
+- **Livery:** on both sides the stripes run to the right of someone looking at the side, so to the front on the right
+  side and to the rear on the left one. Stripes are part of the mesh. The big logo inverts the stripes it crosses, so it
+  is a picture, `icons/cd_logo_striped.png`, made by `tools/draw_vectron_logo.py`.
+- **Model:** `VectronModel`. Places on the shell are given by a height and one number around it (along the wall, around
+  the corner, across the end), so paint follows the cab. Four pantographs; under a wire the outer one at the rear is up.
+- It is silent, as there is no recording of one. Speed boards go to 200 km/h, so it cannot yet use its 230 km/h where
+  one stands.
+
+## Coach Bmpz885 (ComfortJet)
+
+Requested 2026-12-23, after a photograph of 73 54 20-90 307-3 (vagonweb.cz).
+
+- **Published** (Siemens data sheet "Viaggio Comfort", class Bmpz1): 26.5 m over couplings, body 25.98 m, 2.825 m wide,
+  4.05 m high, pivots 19 m and bogie axles 2.5 m apart, wheels of 0.92 m, 49.5 t, 80 seats, 230 km/h.
+- **Measured on the photograph,** straightened by its four axles and the roof: windows, doors, stripes, skirts, lettering.
+- **Assumed:** that Bmpz885 is the data sheet's Bmpz1, that the other side looks the same, and the ends, which the
+  photograph hides. Buffers are kept, so that it can be coupled to any vehicle.
+- **Colours** are sampled from the photograph, brighter than on Bpee237.
+- **Model:** `ComfortJetModel`. `tests/ExpressDemo.tscn` shows both vehicles.
