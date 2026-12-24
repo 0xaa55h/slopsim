@@ -105,3 +105,11 @@ smaller still if they would not fit. Hung signals have the same 0.8.
 - **Looks:** shunting signals have white above blue. The ETCS stop marker has its plate right above the
   board, a white light for shunting and steady blue at stop. Coloured bands face the front only, also beside
   hung heads; the back of an entry signal's is yellow unless a main signal for the other direction shares its place.
+
+## Call-on signal (2026-12-24)
+
+- Přivolávací návěst (D1 article 138): red stays lit and white flashes; an ETCS stop marker shows only flashing white. It is used
+  instead of "40 a podle rozhledu", which may not be newly installed since 14 December 2025.
+- `Route.IsCallOn` marks such a route. Vehicles may stand only beyond its last switch, and a route set already is never crossed.
+- By hand: hold Shift while choosing the route's end. The hint says so where it would help.
+- `MayPass` stays false for the signal, so the one before it still announces a stop.

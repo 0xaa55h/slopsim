@@ -95,6 +95,23 @@ public partial class TrainDemo : Node
             await Shoot($"{folders[0]}/754_{name}.png");
         }
         camera.Projection = Camera3D.ProjectionType.Perspective;
+        // Class 163 in both liveries under 3 kV, and one that finds the wrong wire.
+        Lay(new(-80, 90), 0f, wired);
+        Place(0, 90, true, VehicleType.PershingGreen);
+        Place(25, 90, true, VehicleType.PershingCeskeDrahy);
+        Lay(new(-80, 110), 0f, new TrackEquipment(Catenary.Ac25kV));
+        Place(0, 110, true, VehicleType.PershingGreen);
+        Place(25, 110, true, VehicleType.EsoOriginal);
+        camera.Environment = FilmView.CreateDaylight();
+        foreach (var (name, from, to) in new (string, Vector3, Vector3)[]
+        {
+            ("front", new(17f, 3.2f, 97), new(2, 2.4f, 90)), ("left", new(-16f, 3.4f, 81), new(-1, 2.4f, 90)),
+            ("cd", new(43, 3.4f, 97), new(26, 2.4f, 90)), ("wrong_wire", new(48, 8f, 126), new(14, 3f, 110)),
+        })
+        {
+            camera.LookAtFromPosition(from, to);
+            await Shoot($"{folders[0]}/163_{name}.png");
+        }
         fleet.Place(network.Find(new Vector2(5, -40), 3f)!.Value, true,
             [VehicleType.EsoCeskeDrahy, VehicleType.Bpee, VehicleType.Bpee, VehicleType.Bpee]);
         fleet.Place(network.Find(new Vector2(-40, -74.2f), 3f)!.Value, true, [VehicleType.EsoCeskeDrahy, VehicleType.Bpee, VehicleType.Bpee]);

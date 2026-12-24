@@ -49,6 +49,15 @@ public static class GameTheme
         theme.SetStylebox("separator", "VSeparator", new StyleBoxLine { Color = Plate.Darkened(0.4f), Vertical = true, GrowBegin = -2f, GrowEnd = -2f });
         theme.SetStylebox("separator", "HSeparator", new StyleBoxLine { Color = Plate.Darkened(0.4f) });
 
+        foreach (string state in new[] { "normal", "read_only" })
+            theme.SetStylebox(state, "LineEdit", In(Sunken).With(8f, 2f));
+        theme.SetStylebox("focus", "LineEdit", new StyleBoxFlat { DrawCenter = false, BorderColor = Ivory, BorderWidthLeft = 1, BorderWidthTop = 1, BorderWidthRight = 1, BorderWidthBottom = 1 });
+        theme.SetColor("font_color", "LineEdit", Ivory);
+        theme.SetColor("caret_color", "LineEdit", Ivory);
+        theme.SetColor("font_selected_color", "LineEdit", Ink);
+        theme.SetColor("selection_color", "LineEdit", Ivory);
+        theme.SetColor("font_placeholder_color", "LineEdit", Muted with { A = 0.6f });
+
         theme.SetStylebox("panel", "ScrollContainer", new StyleBoxEmpty());
         foreach (string bar in new[] { "VScrollBar", "HScrollBar" })
         {

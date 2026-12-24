@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Slopsim.Map;
 using Slopsim.Signals;
 using Slopsim.Stations;
 using Slopsim.Trains;
@@ -26,6 +27,7 @@ public partial class TrackTool : Node3D
     [Export] public FleetView Trains { get; set; } = null!;
     [Export] public TrackPanel Panel { get; set; } = null!;
     [Export] public CameraRig Rig { get; set; } = null!;
+    [Export] public VegetationView Plants { get; set; } = null!;
 
     public TrackMode Mode { get; private set; }
     /// <summary>Where the track being laid begins, or null before the first click.</summary>
@@ -38,12 +40,16 @@ public partial class TrackTool : Node3D
     public TrackSignal? SelectedSignal => _signalId is { } id && Network.Signals.TryGetValue(id, out var signal) ? signal : null;
     public Train? SelectedTrain => _trainId is { } id && Trains.Fleet.Trains.TryGetValue(id, out var train) ? train : null;
 
+    public Platform? SelectedPlatform => Network.Platforms.GetValueOrDefault(_platformId ?? 0);
+    public StationBuilding? SelectedBuilding => Network.Buildings.GetValueOrDefault(_buildingId ?? 0);
+
     private TrackNetwork Network => View.Network;
 
     private const float SignalPickMetres = 1.8f;
 
     private SignalTool _signals = null!;
     private StationTool _stations = null!;
+    private PlantTool _plants = null!;
     private Vector2 _mouse;
     // Where the button went down, if that click started a track or a part of a station.
     private Vector2? _dragFrom;
@@ -52,6 +58,8 @@ public partial class TrackTool : Node3D
     private bool _trainTurned;
     private int? _signalId;
     private int? _trainId;
+    private int? _platformId;
+    private int? _buildingId;
     // The vehicle in it that was clicked, if any.
     private int? _carId;
     // Floats above what is selected.
@@ -78,11 +86,12 @@ public partial class TrackTool : Node3D
         MaterialOverride = Glow(new Color(1f, 0.85f, 0.2f, 0.8f)),
         Visible = false,
     };
-    private readonly StandardMaterial3D _good = Glow(new Color(0.3f, 1f, 0.45f, 0.65f));
+    private readonly StandardMaterial3D _good = Glow(new Color(0.3f, 1f, 0.45f, 0.65f), true);
+    // What is planned is seen through trees, which will go when it is built.
     private readonly StandardMaterial3D _guide = Glow(new Color(0.35f, 0.75f, 1f, 0.9f));
     // Where a train will stand, seen through the roofs of platforms.
     private readonly StandardMaterial3D _standing = Glow(new Color(0.35f, 0.75f, 1f, 0.7f), true);
-    private readonly StandardMaterial3D _bad = Glow(new Color(1f, 0.25f, 0.2f, 0.65f));
+    private readonly StandardMaterial3D _bad = Glow(new Color(1f, 0.25f, 0.2f, 0.65f), true);
 
     public override void _Ready()
     {
@@ -98,6 +107,8 @@ public partial class TrackTool : Node3D
             string? problem = (type, speed) == (signal.Type, signal.Speed) ? null : Trains.Fleet.FindStoppingProblem(signal.Id);
             if (type == SignalType.Block && signal.Type != type)
                 problem ??= SignalView.Interlocking.FindFault(signal with { Type = type });
+            if ((signal with { Type = type }).IsMain && Electrification.IsInsideNeutral(Network, Network.AnchorAt(Network.Nodes[signal.NodeId])))
+                problem ??= SignalTool.InNeutral;
             if (problem != null)
                 Panel.Info.Refuse(problem);
             else
@@ -123,6 +134,11 @@ public partial class TrackTool : Node3D
         Panel.RosterPicked += Panel.ToggleRoster;
         Panel.Roster.CarPicked += ShowCar;
         Panel.Info.FilmWanted += Film;
+        Panel.Info.CallOnWanted += () =>
+        {
+            if (SelectedTrain is { } train)
+                Trains.Fleet.CallOn(train);
+        };
         Panel.Info.TripCancelled += () =>
         {
             if (SelectedTrain is { } train)
@@ -131,6 +147,9 @@ public partial class TrackTool : Node3D
         Panel.VehiclesChanged += () => _previewOutdated = true;
         Panel.ModePicked += Toggle;
         Panel.UndoPicked += Undo;
+        Panel.Info.StationRenamed += Network.RenameStation;
+        Panel.TimePicked += speed => Trains.TimeSpeed = speed;
+        Trains.TimeChanged += () => Panel.ShowTime(Trains.TimeSpeed);
         // Undoing would take away vehicles that are part of another train by now.
         Trains.Fleet.Recoupled += () =>
         {
@@ -145,7 +164,8 @@ public partial class TrackTool : Node3D
         SignalView.Interlocking.Changed += () => _previewOutdated = true;
         _signals = new SignalTool(SignalView, Panel, this, (curve, good) => Highlight(curve, good ? _good : _bad),
             id => Trains.Fleet.FindStoppingProblem(id));
-        _stations = new StationTool(Network, Panel, (curve, good, width, height) => Highlight(curve, good ? _good : _bad, width, height));
+        _stations = new StationTool(Network, Panel, this, (curve, good, width, height) => Highlight(curve, good ? _good : _bad, width, height));
+        _plants = new PlantTool(Network, Plants, Panel, Encircle, model => _preview.AddChild(model));
     }
 
     public override void _Input(InputEvent @event)
@@ -160,6 +180,8 @@ public partial class TrackTool : Node3D
         switch (@event)
         {
             case InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left }:
+                // Whoever clicks the map has finished writing.
+                GetViewport().GuiReleaseFocus();
                 bool wasBuilding = IsBuilding;
                 Click();
                 _dragFrom = !wasBuilding && IsBuilding ? _mouse : null;
@@ -169,6 +191,11 @@ public partial class TrackTool : Node3D
                 if (IsBuilding && _dragFrom is { } from && _mouse.DistanceTo(from) > DragPixels)
                     Click();
                 _dragFrom = null;
+                _plants.End();
+                break;
+            case InputEventMouseMotion when _plants.IsWorking:
+                if (GroundUnderMouse() is { } under)
+                    _plants.Drag(under, _mouse);
                 break;
             case InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Right }:
             case InputEventKey { Pressed: true, Keycode: Key.Escape }:
@@ -210,6 +237,10 @@ public partial class TrackTool : Node3D
                     Toggle(TrackMode.Platform);
                 else if (key.Keycode == Key.M)
                     Toggle(TrackMode.Crosswalk);
+                else if (key.Keycode == Key.I)
+                    Toggle(TrackMode.Building);
+                else if (key.Keycode == Key.Y)
+                    Toggle(TrackMode.Plant);
                 else if (key.Keycode == Key.O)
                     Toggle(TrackMode.Occupy);
                 else if (key.Keycode == Key.R && Mode == TrackMode.Lay)
@@ -218,6 +249,10 @@ public partial class TrackTool : Node3D
                     _crossoverFlipped = !_crossoverFlipped;
                 else if (key.Keycode == Key.R && Mode == TrackMode.Train)
                     _trainTurned = !_trainTurned;
+                else if (key.Keycode == Key.R && Mode == TrackMode.Building)
+                    _stations.Turn();
+                else if (key.Keycode == Key.R && Mode == TrackMode.Plant)
+                    _plants.Vary();
                 else if (key.Keycode == Key.R)
                     _signals.Flip();
                 break;
@@ -239,6 +274,7 @@ public partial class TrackTool : Node3D
             child.QueueFree();
         _marker.Visible = false;
         _signals.HideGhost();
+        _stations.HideGhost();
         Trains.HideGhost();
 
         string hint = "";
@@ -252,7 +288,8 @@ public partial class TrackTool : Node3D
                 TrackMode.Train => PreviewTrain(ground),
                 TrackMode.Destination or TrackMode.Couple => PreviewDestination(ground),
                 TrackMode.Off => PreviewSelecting(ground),
-                TrackMode.Platform or TrackMode.Crosswalk => _stations.Preview(Mode, ground),
+                TrackMode.Platform or TrackMode.Crosswalk or TrackMode.Building => _stations.Preview(Mode, ground),
+                TrackMode.Plant => _plants.PreviewPlanting(ground),
                 _ => _signals.Preview(Mode, ground, PickRange()),
             };
         Panel.ShowHint(hint, _mouse);
@@ -272,9 +309,18 @@ public partial class TrackTool : Node3D
         Start = null;
         _signals.Cancel();
         _stations.Cancel();
+        _plants.End();
         if (mode is not (TrackMode.Off or TrackMode.Destination or TrackMode.Couple))
             Deselect();
         Panel.ShowMode(mode);
+    }
+
+    /// <summary>Drops the tool and whatever is selected, before another game is loaded.</summary>
+    public void Reset()
+    {
+        SetMode(TrackMode.Off);
+        Deselect();
+        _placed.Clear();
     }
 
     private void Film()
@@ -287,7 +333,7 @@ public partial class TrackTool : Node3D
 
     private void Deselect()
     {
-        (_signalId, _trainId, _carId) = (null, null, null);
+        (_signalId, _trainId, _carId, _platformId, _buildingId) = (null, null, null, null, null);
         if (IsSending)
             SetMode(TrackMode.Off);
     }
@@ -305,6 +351,10 @@ public partial class TrackTool : Node3D
         }
         else if (SelectedTrain is { } train)
             Trains.Fleet.Remove(train.Id);
+        else if (SelectedPlatform is { } platform)
+            Network.RemovePlatform(platform.Id);
+        else if (SelectedBuilding is { } building)
+            Network.RemoveBuilding(building.Id);
         Deselect();
     }
 
@@ -312,6 +362,9 @@ public partial class TrackTool : Node3D
     {
         var train = Trains.Fleet.Find(ground);
         var signal = train == null ? _signals.FindSignal(ground, PickRange()) : null;
+        bool isStation = train == null && signal == null;
+        _buildingId = isStation ? _stations.FindBuilding(ground)?.Id : null;
+        _platformId = isStation && _buildingId == null ? _stations.FindPlatform(ground)?.Id : null;
         (_trainId, _signalId, _carId) = (train?.Id, signal?.Id, null);
         if (train != null)
             _carId = Trains.Fleet.StancesOf(train).Zip(train.Cars).MinBy(c => c.First.Middle.DistanceTo(ground)).Second.Id;
@@ -323,7 +376,8 @@ public partial class TrackTool : Node3D
         if (!Trains.Fleet.Trains.TryGetValue(trainId, out var train))
             return;
         SetMode(TrackMode.Off);
-        (_trainId, _signalId, _carId) = (trainId, null, carId);
+        Deselect();
+        (_trainId, _carId) = (trainId, carId);
         Rig.JumpTo(TrackMesher.ToWorld(Trains.Fleet.StancesOf(train)[IndexOf(train, carId) ?? 0].Middle));
     }
 
@@ -355,6 +409,16 @@ public partial class TrackTool : Node3D
             Panel.Info.ShowSignal(signal, control.AspectOf(signal).Describe(), isRouted, Network.CanTurnSignal(signal.Id), control.FindFault(signal));
             place = TrackMesher.ToWorld(SignalView.FootOf(signal), 9f);
         }
+        else if (SelectedPlatform is { } platform && Network.Stations.TryGetValue(platform.StationId, out var station))
+        {
+            Panel.Info.ShowStation(station, $"Nástupiště {platform.Number}", $"{platform.Length:0} m, šířka {StationTool.Metres(platform.Width)}. {FactsOf(station)}");
+            place = TrackMesher.ToWorld(platform.PointAt(platform.Length / 2f, platform.WidthAt(platform.Length / 2f) / 2f), 8f);
+        }
+        else if (SelectedBuilding is { } building && Network.Stations.TryGetValue(building.StationId, out var home))
+        {
+            Panel.Info.ShowStation(home, StationBuilding.NameOf(building.Kind), FactsOf(home));
+            place = TrackMesher.ToWorld(building.Place, 17f);
+        }
         else
         {
             if (IsSending)
@@ -371,6 +435,9 @@ public partial class TrackTool : Node3D
 
         ShowTrip(trip, SelectedTrain?.Front ?? 0f);
     }
+
+    private string FactsOf(NamedStation station) => $"Ve stanici nástupišť: {Network.Platforms.Values.Count(p => p.StationId == station.Id)}, "
+        + $"budov: {Network.Buildings.Values.Count(b => b.StationId == station.Id)}";
 
     private void ShowTrip(Trip? going, float from)
     {
@@ -439,7 +506,8 @@ public partial class TrackTool : Node3D
                 int id = Trains.Fleet.Place(place, IsFacingForward(place), Panel.Vehicles).Id;
                 _placed.Push(id);
                 // The next step is to plan its trip.
-                (_trainId, _signalId, _carId) = (id, null, null);
+                Deselect();
+                _trainId = id;
             }
             return;
         }
@@ -460,10 +528,15 @@ public partial class TrackTool : Node3D
             _signals.Click(Mode, ground, PickRange());
             return;
         }
-        if (Mode is TrackMode.Platform or TrackMode.Crosswalk)
+        if (Mode is TrackMode.Platform or TrackMode.Crosswalk or TrackMode.Building)
         {
             _stations.Click(Mode, ground);
             _previewOutdated = true;
+            return;
+        }
+        if (Mode == TrackMode.Plant)
+        {
+            _plants.Begin(false, ground, _mouse);
             return;
         }
         if (Mode == TrackMode.Remove && _signals.FindSignal(ground, SignalPickMetres) is { } signal)
@@ -487,10 +560,21 @@ public partial class TrackTool : Node3D
             Network.RemovePlatform(platform.Id);
             return;
         }
+        if (Mode == TrackMode.Remove && _stations.FindBuilding(ground) is { } building)
+        {
+            Network.RemoveBuilding(building.Id);
+            return;
+        }
+        // Trees do not hide track, but the ground beside it.
+        if (Mode == TrackMode.Remove && Network.Find(ground, PickMetres) == null && _plants.Begin(true, ground, _mouse))
+            return;
         if (Network.Find(ground, PickRange()) is not { } picked)
             return;
         if (Mode == TrackMode.Paint)
-            Network.SetEquipment(Network.StretchAt(picked.SegmentId), Panel.Equipment);
+        {
+            if (PlanRefit(picked) is { IsValid: true } refit)
+                Network.Refit(refit.Parts);
+        }
         else if (Network.StretchAt(picked.SegmentId) is var stretch && !Trains.Fleet.IsAnyOn(stretch))
             Network.Remove(stretch);
     }
@@ -548,6 +632,7 @@ public partial class TrackTool : Node3D
         // The joint a chain continues from may vanish.
         Start = null;
         _stations.Cancel();
+        _plants.End();
         _previewOutdated = true;
         while (_placed.TryPop(out int id))
         {
@@ -576,7 +661,8 @@ public partial class TrackTool : Node3D
         if (Trains.Fleet.FindProblem(place, Panel.Vehicles) is { } problem)
             return problem;
         Trains.ShowGhost(place, IsFacingForward(place), Panel.Vehicles);
-        return "Klepnutím postavíš, R otočí";
+        return Trains.Fleet.FindMissingSupply(place, Panel.Vehicles) is { } supply
+            ? $"Klepnutím postavíš, R otočí. Bez proudu nepojede, potřebuje trolej {supply}" : "Klepnutím postavíš, R otočí";
     }
 
     private string PreviewDestination(Vector2 ground)
@@ -601,7 +687,8 @@ public partial class TrackTool : Node3D
         }
         if (plan.Destination.CoupleTo is { } target)
             return $"{InfoPanel.Metres(plan.Length)}{(plan.Reverses ? ", vlak změní směr" : "")}. Klepnutím dojede a zapřáhne {Trains.Fleet.Trains[target].Name}";
-        string where = plan.Destination.PlatformNumber is { } number ? $", nástupiště {number}" : "";
+        string where = plan.Destination.PlatformNumber is { } number
+            ? $", {(Network.Stations.GetValueOrDefault(plan.Destination.StationId ?? 0) is { } station ? $"{station.Name}, " : "")}nástupiště {number}" : "";
         return $"{InfoPanel.Metres(plan.Length)}{where}{(plan.Reverses ? ", vlak změní směr" : "")}. Klepnutím vlak vypravíš";
     }
 
@@ -630,7 +717,8 @@ public partial class TrackTool : Node3D
             // A signal may be for the other direction only, then the train can still stop there.
             if (plan.Path.Count > 0)
                 return plan;
-            first ??= plan;
+            if (first == null || plan.LacksPower)
+                first = plan;
         }
         return first;
     }
@@ -640,15 +728,23 @@ public partial class TrackTool : Node3D
         if (Trains.Fleet.Find(ground) is { } train)
             return $"{train.Name}. Klepnutím vybereš";
         if (_signals.FindSignal(ground, PickRange()) is not { } signal)
-            return "";
+            return _stations.FindBuilding(ground) is { } building && Network.Stations.TryGetValue(building.StationId, out var home)
+                    ? $"{StationBuilding.NameOf(building.Kind)}, stanice {home.Name}. Klepnutím vybereš"
+                : _stations.FindPlatform(ground) is { } platform && Network.Stations.TryGetValue(platform.StationId, out var station)
+                    ? $"Nástupiště {platform.Number}, stanice {station.Name}. Klepnutím vybereš"
+                : SignalView.ElectricSigns.FindUnder(_mouse, GetViewport().GetCamera3D()) is { } sign ? ElectricSigns.Describe(sign) : "";
         string shows = SignalView.Interlocking.AspectOf(signal).Describe();
         string name = SignalSettings.NameOf(signal.Type);
         return TrackSignal.IsSpeedBoard(signal.Type) ? $"{name}, {signal.Speed} km/h"
             : signal.Type == SignalType.EtcsLocation ? name : $"{name}: {shows}";
     }
 
-    private Crossover PlanCrossover(Vector2 ground) =>
-        CrossoverPlanner.Plan(Network, ground, Panel.CrossoverRadius, _crossoverFlipped);
+    private Crossover PlanCrossover(Vector2 ground)
+    {
+        var plan = CrossoverPlanner.Plan(Network, ground, Panel.CrossoverRadius, _crossoverFlipped);
+        return plan is { IsValid: true, Job: { } job }
+            ? plan with { Problem = Electrification.FindProblem(Network, [job], plan.Equipment.Catenary) } : plan;
+    }
 
     private string PreviewCrossover(Vector2 ground)
     {
@@ -697,20 +793,50 @@ public partial class TrackTool : Node3D
             _stations.Highlight(platform, false);
             return $"Klepnutím odstraníš nástupiště {platform.Number}";
         }
+        if (!painting && _stations.FindBuilding(ground) is { } building)
+        {
+            _stations.Highlight(building, false);
+            return $"Klepnutím odstraníš budovu: {StationBuilding.NameOf(building.Kind)}";
+        }
+        if (!painting && Network.Find(ground, PickMetres) == null && _plants.PreviewFelling(ground, _mouse) is { } felling)
+            return felling;
         if (Network.Find(ground, PickRange()) is not { } picked)
             return painting ? "Klepni na kolej, kterou chceš přestavět" : "Klepni na to, co chceš odstranit";
         if (!painting && Network.Segments[picked.SegmentId].Fixed)
             return "Kolej z tunelu odstranit nejde";
         if (!painting && Trains.Fleet.IsAnyOn(Network.StretchAt(picked.SegmentId)))
             return "Na koleji je vlak";
+        if (painting)
+            return PreviewRefit(picked);
         float length = 0f;
         foreach (int id in Network.StretchAt(picked.SegmentId))
         {
             var curve = Network.Segments[id].Curve;
-            Highlight(curve, painting ? _good : _bad);
+            Highlight(curve, _bad);
             length += curve.Length;
         }
         return $"{length:0} m";
+    }
+
+    private string PreviewRefit(TrackPosition picked)
+    {
+        var refit = PlanRefit(picked);
+        foreach (var part in refit.Parts)
+            Highlight(Network.Segments[part.SegmentId].Curve.Slice(part.From, part.To), refit.IsValid ? _good : _bad);
+        if (!refit.IsValid)
+            return refit.Problem!;
+        var (now, then) = (Network.Segments[picked.SegmentId].Equipment.Catenary, Panel.Equipment.Catenary);
+        return then == Catenary.Neutral ? now == then ? $"Neutrální úsek, {refit.Length:0} m" : $"Klepnutím vložíš neutrální úsek, {refit.Length:0} m"
+            : now.IsLive() && then.IsLive() && now != then ? $"{refit.Length:0} m, celý napájený úsek přejde na {then.Voltage()}"
+            : $"{refit.Length:0} m";
+    }
+
+    private RefitPlan PlanRefit(TrackPosition picked)
+    {
+        var plan = Electrification.Plan(Network, picked, Panel.Equipment);
+        bool isInserted = Panel.Equipment.Catenary == Catenary.Neutral
+            && Network.Segments[picked.SegmentId].Equipment.Catenary != Catenary.Neutral;
+        return isInserted && plan.IsValid && Trains.Fleet.IsAnyOn(plan.Parts.Select(p => p.SegmentId)) ? plan with { Problem = "Na koleji je vlak" } : plan;
     }
 
     private static IEnumerable<Vector2> FeetOf(TrackCurve owner, WireSupport support) => support.Feet.Select(f => Across(owner, support, f));
@@ -747,8 +873,22 @@ public partial class TrackTool : Node3D
         return best;
     }
 
-    private TrackBundle PlanTo(TrackAnchor end) => TrackPlanner.PlanBundle(
-        Network, Start!, end, Panel.TrackCount, _besideLeft ? -Panel.TrackSpacing : Panel.TrackSpacing, !Input.IsKeyPressed(Key.Ctrl));
+    private TrackBundle PlanTo(TrackAnchor end)
+    {
+        var bundle = TrackPlanner.PlanBundle(
+            Network, Start!, end, Panel.TrackCount, _besideLeft ? -Panel.TrackSpacing : Panel.TrackSpacing, !Input.IsKeyPressed(Key.Ctrl));
+        return bundle.IsValid ? bundle with { Problem = Electrification.FindProblem(Network, bundle.Jobs, Panel.Equipment.Catenary) } : bundle;
+    }
+
+    private void Encircle(Vector2 centre, float radius, bool isGood)
+    {
+        float width = 3f * GetViewport().GetCamera3D().Size / GetViewport().GetVisibleRect().Size.Y;
+        _preview.AddChild(new MeshInstance3D
+        {
+            Mesh = new TorusMesh { InnerRadius = radius - width, OuterRadius = radius, Rings = 48, RingSegments = 4, Material = isGood ? _good : _bad },
+            Position = TrackMesher.ToWorld(centre, 0.3f),
+        });
+    }
 
     private void Highlight(TrackCurve curve, Material material, float width = 3f, float height = 0.6f) =>
         _preview.AddChild(CreateRibbon(curve, material, width, height));

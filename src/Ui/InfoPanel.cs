@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using Godot;
 using Slopsim.Signals;
+using Slopsim.Stations;
 using Slopsim.Tracks;
 using Slopsim.Trains;
 
@@ -22,6 +23,7 @@ public partial class InfoPanel : GameWindow
     public event Action<int>? CarPicked;
     public event Action? FilmWanted;
     public event Action? TripCancelled;
+    public event Action? CallOnWanted;
     public event Action? Removed;
 
     private const float ContentWidth = 300f;
@@ -43,6 +45,15 @@ public partial class InfoPanel : GameWindow
     private Button _send = null!;
     private Button _couple = null!;
     private Button _stop = null!;
+    private Button _callOn = null!;
+
+    /// <summary>The player has given the station shown another name.</summary>
+    public event Action<int, string>? StationRenamed;
+
+    private readonly VBoxContainer _place = Widgets.Spaced(new VBoxContainer(), 6);
+    private readonly LineEdit _stationName = Widgets.Entry("StationName", "Název stanice", NamedStation.LongestName);
+    private readonly Label _placeFacts = Widgets.Note();
+    private NamedStation? _shownStation;
 
     private readonly Label _fault = new();
     private const ulong RefusalShownFor = 6000;
@@ -63,6 +74,15 @@ public partial class InfoPanel : GameWindow
         rows.AddChild(_state);
         rows.AddChild(_signal);
         rows.AddChild(_train);
+        rows.AddChild(_place);
+
+        _stationName.CustomMinimumSize = new Vector2(ContentWidth, Widgets.RowHeight);
+        _stationName.TooltipText = "Přepiš a potvrď Enterem. Název se ukáže na cedulích nástupišť i na budově";
+        _stationName.TextSubmitted += _ => Rename();
+        _stationName.FocusExited += Rename;
+        _place.AddChild(_stationName);
+        _place.AddChild(_placeFacts);
+        AddButtons(_place, Widgets.Text("RemovePlace", "Odstranit", () => Removed?.Invoke()));
 
         _settings = new SignalSettings(_signal, "Selected", 8);
         _settings.Changed += () => SignalChanged?.Invoke(_settings.Type, _settings.Speed, _settings.IsHung);
@@ -85,6 +105,9 @@ public partial class InfoPanel : GameWindow
         _couple = Widgets.Text("CoupleTrain", "Zapřáhnout", () => CouplingWanted?.Invoke(), "Pak klepni na stojící vozy. Vlak k nim dojede a zapřáhne je (U)");
         _send.ToggleMode = _couple.ToggleMode = true;
         _stop = Widgets.Text("StopTrain", "Zrušit cestu", () => TripCancelled?.Invoke(), "Vlak zastaví a uvolní postavené cesty");
+        _callOn = Widgets.Text("CallOnTrain", "Vjezd na přivolávací návěst", () => CallOnWanted?.Invoke(),
+            $"Kolej za návěstidlem je obsazená. Vlak na ni vjede podle rozhledu, nejvýš {Interlocking.SpeedOnSight} km/h, a zastaví před stojícími vozy");
+        AddButtons(_train, _callOn);
         AddButtons(_train, _send, _couple, _stop);
         AddButtons(_train, Widgets.Text("FilmTrain", "Filmový pohled", () => FilmWanted?.Invoke(), "Sleduj vlak kamerou (K)"),
             Widgets.Text("RemoveTrain", "Odstranit", () => Removed?.Invoke()));
@@ -132,6 +155,7 @@ public partial class InfoPanel : GameWindow
         if (_shownSignal != signal || Godot.Time.GetTicksMsec() - _refusedAt > RefusalShownFor)
             _refusal = null;
         (_shownSignal, _shownTrain) = (signal, null);
+        ForgetStation();
         string note = _refusal ?? fault ?? "";
         if (_fault.Text != note)
             _fault.Text = note;
@@ -149,6 +173,7 @@ public partial class InfoPanel : GameWindow
         }
         SetShown(_signal, true);
         SetShown(_train, false);
+        SetShown(_place, false);
         Appear();
     }
 
@@ -164,6 +189,7 @@ public partial class InfoPanel : GameWindow
             _marked = null;
         }
         (_shownTrain, _shownSignal) = (train, null);
+        ForgetStation();
         SetTitle(train.Name);
         ShowState(_state, train, fleet.DistanceLeft(train));
         if (_marked != (selected ?? -1))
@@ -182,12 +208,56 @@ public partial class InfoPanel : GameWindow
             if (button.Disabled == train.IsPowered)
                 button.Disabled = !train.IsPowered;
         SetShown(_table, train.IsPowered);
+        SetShown((Control)_callOn.GetParent(), fleet.MayCallOn(train));
         bool canStop = train.Trip is { IsCancelled: false };
         if (_stop.Disabled == canStop)
             _stop.Disabled = !canStop;
         SetShown(_signal, false);
         SetShown(_train, true);
+        SetShown(_place, false);
         Appear();
+    }
+
+    /// <param name="thing">The platform or building of it that was clicked.</param>
+    public void ShowStation(NamedStation station, string thing, string facts)
+    {
+        // While the player writes, the old name must not come back.
+        if (!ReferenceEquals(_shownStation, station) && !(_stationName.HasFocus() && _shownStation?.Id == station.Id))
+        {
+            _shownStation = station;
+            _stationName.Text = station.Name;
+        }
+        (_shownTrain, _shownSignal, _shownCars) = (null, null, null);
+        SetTitle($"Stanice {station.Name}");
+        _state.Text = thing;
+        if (_state.SelfModulate != Colors.White)
+            _state.SelfModulate = Colors.White;
+        _placeFacts.Text = facts;
+        SetShown(_state, true);
+        SetShown(_signal, false);
+        SetShown(_train, false);
+        SetShown(_place, true);
+        Appear();
+    }
+
+    private void Rename()
+    {
+        if (_shownStation is not { } station)
+            return;
+        if (_stationName.Text.Trim() is var name && name != "" && name != station.Name)
+            StationRenamed?.Invoke(station.Id, name);
+        else if (name == "")
+            _stationName.Text = station.Name;
+    }
+
+    private void ForgetStation()
+    {
+        if (_shownStation == null)
+            return;
+        // A name being written counts even if something else is clicked.
+        if (_stationName.HasFocus())
+            _stationName.ReleaseFocus();
+        _shownStation = null;
     }
 
     private void ShowStatistics(Train train, Fleet fleet)
@@ -217,15 +287,17 @@ public partial class InfoPanel : GameWindow
             ? $"{fleet.Interlocking.AspectOf(next.Signal).Describe()}, {Metres(Mathf.Max(0f, next.Distance))}" : "Žádná");
         Set("Cíl", train.Trip is not { } trip ? ""
             : trip.Destination.CoupleTo is { } other && fleet.Trains.TryGetValue(other, out var target) ? target.Name
-            : trip.Destination.PlatformNumber is { } number ? $"Nástupiště {number}"
+            : trip.Destination.PlatformNumber is { } number ? $"{(fleet.Network.Stations.GetValueOrDefault(trip.Destination.StationId ?? 0) is { } station ? $"{station.Name}, n" : "N")}ástupiště {number}"
             : trip.Destination.NodeId == null ? "Místo na trati"
             : fleet.Network.SignalAtEnd(trip.Path[^1]) is { } end ? SignalSettings.NameOf(end.Type) : "Konec koleje");
         Set("Dojezd", train.Trip != null && train.Speed > 1f ? $"asi za {Time(fleet.DistanceLeft(train) / train.Speed)}" : "");
         Set("Ujeto", train.Driven > 0f ? $"{Metres(train.Driven)} za {Time(train.DrivingTime)}" : "");
         Set("Průměrná rychlost", train.DrivingTime > 0f ? $"{train.Driven / train.DrivingTime * 3.6f:0} km/h" : "");
+        Set("Napájení", train.NeededSupply is not { } supply ? "Nafta" : fleet.HasPower(train) ? "Z troleje"
+            : train.Speed > 0f ? "Sběrač stažený, jede setrvačností" : $"Bez proudu, potřebuje trolej {supply}");
         Set("Výkon a tah", $"{train.Power:0} kW, {train.Pull:0} kN");
         var equipment = fleet.Network.Segments[train.Way[^1].Travel.SegmentId].Equipment;
-        string wire = equipment.Catenary switch { Catenary.Dc3kV => "3 kV", Catenary.Ac25kV => "25 kV", _ => "bez troleje" };
+        string wire = equipment.Catenary == Catenary.None ? "bez troleje" : equipment.Catenary.Voltage();
         Set("Kolej pod vlakem", equipment.Etcs ? $"{wire}, ETCS" : wire);
     }
 
@@ -237,6 +309,7 @@ public partial class InfoPanel : GameWindow
 
     public void Clear()
     {
+        ForgetStation();
         (_shownSignal, _shownTrain, _shownCars) = (null, null, null);
         SetShown(this, false);
     }

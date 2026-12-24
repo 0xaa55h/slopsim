@@ -8,13 +8,33 @@ namespace Slopsim.Ui;
 /// <summary>Type and speed of a signal: of the next one to place, or of one that stands already.</summary>
 public sealed class SignalSettings
 {
-    // In the order of the enum.
-    private static readonly (string Icon, string Name)[] Types =
+    // In the order of the enum. Tooltips do not wrap, so lines are kept short.
+    private static readonly (string Icon, string Name, string Use)[] Types =
     [
-        ("signal_entry", "Vjezdové návěstidlo"), ("signal_exit", "Odjezdové návěstidlo"), ("signal_route", "Cestové návěstidlo"),
-        ("signal_block", "Oddílové návěstidlo"), ("signal_distant", "Předvěst"), ("signal_repeater", "Opakovací předvěst"),
-        ("signal_shunting", "Seřaďovací návěstidlo"), ("etcs_stop", "Stop značka ETCS"), ("etcs_block", "Oddílová stop značka ETCS"),
-        ("etcs_location", "Lokalizační značka ETCS"), ("speed_board", "Rychlostník"), ("speed_warning", "Předvěstník"),
+        ("signal_entry", "Vjezdové návěstidlo",
+            "Povoluje vjezd z trati do stanice.\nStojí na trati před první výhybkou stanice.\nRozsvítí ho postavená cesta."),
+        ("signal_exit", "Odjezdové návěstidlo",
+            "Povoluje odjezd ze stanice na trať.\nStojí na konci staniční koleje, před výhybkami.\nRozsvítí ho postavená cesta."),
+        ("signal_route", "Cestové návěstidlo",
+            "Povoluje jízdu z jedné části stanice do další.\nStojí uvnitř větší stanice, mezi vjezdovým a odjezdovým.\nRozsvítí ho postavená cesta."),
+        ("signal_block", "Oddílové návěstidlo",
+            "Dělí trať mezi stanicemi, aby za sebou mohlo jet víc vlaků.\nPřepíná se samo podle toho, jestli je úsek za ním volný.\nV jeho úseku nesmí být výhybka."),
+        ("signal_distant", "Předvěst",
+            "Předem ukazuje, co vlak čeká na dalším hlavním návěstidle.\nStojí před ním na zábrzdnou vzdálenost.\nSama vlak nezastaví."),
+        ("signal_repeater", "Opakovací předvěst",
+            "Opakuje předvěst tam, kde na hlavní návěstidlo není dobře vidět.\nStojí mezi předvěstí a hlavním návěstidlem."),
+        ("signal_shunting", "Seřaďovací návěstidlo",
+            "Povoluje posun, třeba na odstavnou kolej nebo k vagonům.\nCesta, která u něj začíná nebo končí, smí vést i na obsazenou kolej."),
+        ("etcs_stop", "Stop značka ETCS",
+            "Místo, kde má zastavit vlak vedený systémem ETCS.\nVe stanici nahrazuje světelné návěstidlo.\nJízdu povoluje postavená cesta."),
+        ("etcs_block", "Oddílová stop značka ETCS",
+            "Dělí trať s ETCS, aby za sebou mohlo jet víc vlaků.\nNahrazuje oddílové návěstidlo a řídí se sama."),
+        ("etcs_location", "Lokalizační značka ETCS",
+            "Označuje místo na trati s ETCS pro orientaci strojvedoucího.\nVlaky nezastavuje."),
+        ("speed_board", "Rychlostník",
+            "Nejvyšší rychlost trati odtud až k dalšímu rychlostníku."),
+        ("speed_warning", "Předvěstník",
+            "Předem ohlašuje nižší rychlost na dalším rychlostníku.\nStojí před ním na zábrzdnou vzdálenost."),
     ];
 
     private static readonly int[] LightSpeeds = [0, .. TrackSignal.LightSpeeds];
@@ -46,7 +66,7 @@ public sealed class SignalSettings
     /// <param name="prefix">Comes before the names of the buttons.</param>
     public SignalSettings(Container parent, string prefix, int columns)
     {
-        _types = Widgets.IconChoice(parent, $"{prefix}Signal", Types, columns, 34, i => Change(() => Type = (SignalType)i));
+        _types = Widgets.IconChoice(parent, $"{prefix}Signal", Types.Select(t => (t.Icon, $"{t.Name}\n{t.Use}")), columns, 34, i => Change(() => Type = (SignalType)i));
         var row = new HBoxContainer { CustomMinimumSize = new Vector2(0, Widgets.RowHeight) };
         parent.AddChild(row);
         _lights = Widgets.TextChoice(row, $"{prefix}SignalSpeed", "Rychlost", LightSpeeds.Select(s => s == 0 ? "Podle výhybek" : s.ToString()), 0,

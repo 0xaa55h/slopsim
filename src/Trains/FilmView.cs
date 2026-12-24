@@ -1,5 +1,6 @@
 using System.Linq;
 using Godot;
+using Slopsim.Map;
 using Slopsim.Signals;
 using Slopsim.Stations;
 using Slopsim.Tracks;
@@ -33,11 +34,15 @@ public partial class FilmView : Node3D
     [Export] public TrackPanel Panel { get; set; } = null!;
     [Export] public CameraRig Rig { get; set; } = null!;
     [Export] public DirectionalLight3D Sun { get; set; } = null!;
+    [Export] public VegetationView Plants { get; set; } = null!;
 
     /// <summary>The train being watched, if any.</summary>
     public Train? Train { get; private set; }
     public FilmShot Shot { get; private set; }
 
+    private FilmShot CurrentShot => Shot == FilmShot.Cut ? Cuts[_cut].Shot : Shot;
+
+    private float _closeness;
     private readonly Camera3D _camera = new() { Name = "Camera", Near = 0.1f, Far = 5000f };
     private readonly CanvasLayer _overlay = new() { Name = "Overlay", Visible = false };
     private readonly Label _caption = new();
@@ -93,7 +98,7 @@ public partial class FilmView : Node3D
         }
         _angle += (float)delta * 0.12f;
         _caption.Text = $"{Train.Name}: {InfoPanel.Describe(Train, Trains.Fleet.DistanceLeft(Train))}";
-        var shot = Shot == FilmShot.Cut ? Cuts[_cut].Shot : Shot;
+        var shot = CurrentShot;
         if (shot != FilmShot.Cab)
             LeaveCab();
         Aim(Train, shot);
@@ -122,6 +127,7 @@ public partial class FilmView : Node3D
         Train = null;
         LeaveCab();
         SetFilming(false);
+        SetDetail(0f);
     }
 
     private void SetFilming(bool filming)
@@ -130,11 +136,22 @@ public partial class FilmView : Node3D
         Panel.Visible = !filming;
         Rig.SetActive(!filming);
         Tool.Visible = !filming;
+        Trains.ShowsWarnings = !filming;
         Tool.ProcessMode = filming ? ProcessModeEnum.Disabled : ProcessModeEnum.Inherit;
         Signals.ShowsRoutes = !filming;
         // Seen from this near, things look afloat without shadows.
         Sun.ShadowEnabled = filming;
         Sun.DirectionalShadowMaxDistance = 220f;
+        // Four, as is usual, would draw everything near twice more for a difference that is hard to see.
+        Sun.DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel2Splits;
+    }
+
+    /// <param name="closeness">How much nearer things look than with a usual lens, or 0 for no film.</param>
+    private void SetDetail(float closeness)
+    {
+        _closeness = closeness;
+        Detail.Film(GetTree(), closeness > 0f, closeness);
+        Plants.FilmCloseness = closeness;
     }
 
     private void LeaveCab()
@@ -167,6 +184,10 @@ public partial class FilmView : Node3D
     {
         _untilCut = Cuts[_cut].Seconds;
         _spot = null;
+        // From beside the track the train is seen from afar through a long lens. Setting this takes a moment, which a cut hides.
+        float closeness = CurrentShot == FilmShot.Trackside ? 3f : 1f;
+        if (closeness != _closeness)
+            SetDetail(closeness);
     }
 
     private void Aim(Train train, FilmShot shot)

@@ -57,6 +57,22 @@ public static class Widgets
         return button;
     }
 
+    /// <summary>A line to write in. It is the only thing that takes the keyboard, and gives it back when done.</summary>
+    public static LineEdit Entry(string name, string hint, int longest)
+    {
+        var entry = new LineEdit
+        {
+            Name = name, PlaceholderText = hint, MaxLength = longest, FocusMode = Control.FocusModeEnum.Click, CustomMinimumSize = new Vector2(150, RowHeight),
+            ContextMenuEnabled = false, SelectAllOnFocus = true,
+        };
+        entry.EditingToggled += isEditing =>
+        {
+            if (!isEditing && entry.HasFocus())
+                entry.ReleaseFocus();
+        };
+        return entry;
+    }
+
     public static Label Note(string text = "")
     {
         var label = new Label { Text = text, VerticalAlignment = VerticalAlignment.Center };
@@ -89,14 +105,14 @@ public static class Widgets
 
     /// <summary>Tiles in rows of so many columns, named after the key and their number.</summary>
     public static Choice IconChoice(
-        Container parent, string key, IEnumerable<(string Icon, string Name)> icons, int columns, int size, Action<int> picked)
+        Container parent, string key, IEnumerable<(string Icon, string Tooltip)> icons, int columns, int size, Action<int> picked)
     {
         var grid = new GridContainer { Columns = columns };
         grid.AddThemeConstantOverride("h_separation", 1);
         grid.AddThemeConstantOverride("v_separation", 1);
         var buttons = icons.Select((icon, i) =>
         {
-            var button = Icon($"{key}{i}", icon.Icon, icon.Name, size);
+            var button = Icon($"{key}{i}", icon.Icon, icon.Tooltip, size);
             // These have colours of their own.
             foreach (string state in new[] { "normal", "hover", "pressed", "hover_pressed" })
                 button.AddThemeColorOverride($"icon_{state}_color", Colors.White);

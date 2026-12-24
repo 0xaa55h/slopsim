@@ -66,6 +66,8 @@ public partial class TrackDemo : Node
             ("close_end", new(-184, 3, 10), new(-199, 5, 3)), ("close_poles", new(-178, 2.5f, 12), new(-146, 5, 2)),
             ("close_gantry", new(-125, 3, 47.5f), new(-105, 6, 48.5f)), ("close_gantry_end", new(-180, 6, 34), new(-199, 5, 47)),
             ("close_pole_signal", new(-160, 4, 5), new(-150, 5, 6.5f)),
+            ("close_bed_end", new(-203.5f, 1.8f, -3f), new(-199, 0.3f, 1.5f)), ("close_concrete", new(-190, 1.6f, -2.2f), new(-187, 0.4f, 0.4f)),
+            ("close_wood", new(60, 2.2f, -23f), new(64, 0.4f, -27f)), ("close_switch", new(-52, 4f, -6f), new(-42, 0.3f, -1.5f)),
         })
         {
             camera.LookAtFromPosition(from, to);

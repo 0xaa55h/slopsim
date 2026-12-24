@@ -51,7 +51,6 @@ Timetables, reversing on the way, saving.
 
 ## Builder's calls
 
-- Electric locomotives also run without a wire.
 - Turning a signal is refused where another already stands for that direction.
 - Trips use train routes even if they end at a shunting signal.
 
@@ -72,3 +71,28 @@ Requested 2026-12-23.
 - **Driver's view:** from inside the cab, 0.65 m behind the glass, so that the window's edge shows
   around the view. The cab (`CabModel`) has walls and windows but no desk or dials, as requested, and is
   there only while the camera is. A coach that is pushed has no cab: there the camera is before its end.
+
+## Power from the wire
+
+Requested 2026-12-24.
+
+- An electric locomotive works only where the wire above its own middle has a voltage from `VehicleType.Supplies`. Classes 362
+  and 384 take 3 kV and 25 kV, class 163 only 3 kV. Diesel ones work everywhere. The rest of the train may stand anywhere, so
+  coaches can be pushed onto track without a wire.
+- `PowerSupply` decides. A trip is planned only where at least one locomotive has power all the way; a longer way under the
+  right wire is taken if the shortest one lacks it. Otherwise the hint says which voltage is needed.
+- If the wire on the way is changed or removed, the train takes another way or brakes and says why.
+- Any vehicle may be placed without a wire and towed by one that works. The planner's hint warns.
+- Pantographs go up only to a wire the locomotive can use.
+- A red triangle with a lightning bolt hangs over every locomotive of a train in which none has power. It keeps its size on
+  the screen and is hidden in the film view.
+
+## Neutral sections and going on sight (2026-12-24)
+
+- An electric train coasts through a neutral section with its pantograph down. `PowerSupply.Judge` refuses a trip that would stop
+  in one, unless another locomotive of the train has power there.
+- `Driver.HoldBefore` lets a train in only if there is room for all of it beyond and it is fast enough to get through. Otherwise it
+  waits 60 m before the section, where it can gain speed again. A cancelled trip ends beyond the section, not in it.
+- If the track behind a signal is taken, the train waits and its window offers "Vjezd na přivolávací návěst". Only the player can
+  allow that. The train then goes at most 40 km/h up to the next main signal and stops 5 m before standing vehicles, where the
+  trip ends. Coupling works from there.

@@ -5,12 +5,13 @@ using Slopsim.Tracks;
 
 namespace Slopsim.Stations;
 
-/// <summary>Keeps the models of platforms, crosswalks and buffer stops up to date.</summary>
+/// <summary>Keeps the models of platforms, crosswalks, buildings and buffer stops up to date.</summary>
 public partial class StationView : Node3D
 {
     [Export] public TrackView Tracks { get; set; } = null!;
 
-    private readonly Dictionary<int, (Platform Platform, IReadOnlyList<Vector2> Dips, Node3D Model)> _platforms = new();
+    private readonly Dictionary<int, (Platform Platform, IReadOnlyList<Vector2> Dips, FarSide Far, string Station, Node3D Model)> _platforms = new();
+    private readonly Dictionary<int, (StationBuilding Building, float Floor, string Station, Node3D Model)> _buildings = new();
     private readonly Dictionary<int, (Crosswalk Crosswalk, CrosswalkLayout Layout, Node3D Model)> _crosswalks = new();
     private readonly Dictionary<int, (Transform3D Place, bool IsOld, Node3D Model)> _stops = new();
 
@@ -26,16 +27,20 @@ public partial class StationView : Node3D
     private void Refresh()
     {
         RefreshPlatforms();
+        RefreshBuildings();
         RefreshCrosswalks();
         RefreshStops();
     }
 
     private void RefreshPlatforms()
     {
+        // Track beside them may have come or gone, and their station may have another name.
+        var sides = Network.Platforms.Values.ToDictionary(p => p.Id, p => p.FarSide(Network));
         foreach (var (id, shown) in _platforms.ToList())
         {
             if (ReferenceEquals(Network.Platforms.GetValueOrDefault(id), shown.Platform)
-                && shown.Platform.DipsAt(Network.Crosswalks.Values).SequenceEqual(shown.Dips))
+                && shown.Platform.DipsAt(Network.Crosswalks.Values).SequenceEqual(shown.Dips)
+                && sides[id].IsSame(shown.Far) && NameOf(shown.Platform.StationId) == shown.Station)
                 continue;
             shown.Model.QueueFree();
             _platforms.Remove(id);
@@ -45,9 +50,34 @@ public partial class StationView : Node3D
             if (_platforms.ContainsKey(platform.Id))
                 continue;
             var dips = platform.DipsAt(Network.Crosswalks.Values);
-            var model = new PlatformModel(platform, dips);
+            string station = NameOf(platform.StationId);
+            var model = new PlatformModel(platform, dips, sides[platform.Id], station);
             AddChild(model);
-            _platforms[platform.Id] = (platform, dips, model);
+            _platforms[platform.Id] = (platform, dips, sides[platform.Id], station, model);
+        }
+    }
+
+    private string NameOf(int station) => Network.Stations.GetValueOrDefault(station)?.Name ?? "";
+
+    private void RefreshBuildings()
+    {
+        foreach (var (id, shown) in _buildings.ToList())
+        {
+            if (ReferenceEquals(Network.Buildings.GetValueOrDefault(id), shown.Building)
+                && BuildingModel.FloorOf(Network, shown.Building) == shown.Floor && NameOf(shown.Building.StationId) == shown.Station)
+                continue;
+            shown.Model.QueueFree();
+            _buildings.Remove(id);
+        }
+        foreach (var building in Network.Buildings.Values)
+        {
+            if (_buildings.ContainsKey(building.Id))
+                continue;
+            float floor = BuildingModel.FloorOf(Network, building);
+            string station = NameOf(building.StationId);
+            var model = new BuildingModel(building, floor, station);
+            AddChild(model);
+            _buildings[building.Id] = (building, floor, station, model);
         }
     }
 

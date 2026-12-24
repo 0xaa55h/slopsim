@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Godot;
 
@@ -36,7 +37,9 @@ public sealed class ModelBuilder
             (b, d, normal) = (d, b, -normal);
         var surface = glows ? _glowing : _painted;
         // Godot's front faces run clockwise.
-        foreach (var corner in new[] { a, c, b, a, d, c })
+        ReadOnlySpan<Vector3> corners = [a, c, b, a, d, c];
+        // With two corners in one place it is a triangle.
+        foreach (var corner in corners[(a == b || b == c ? 3 : 0)..(c == d || d == a ? 3 : 6)])
         {
             surface.Vertices.Add(corner);
             surface.Normals.Add(normal);

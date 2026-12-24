@@ -21,9 +21,11 @@ public enum StationStyle
 /// </summary>
 /// <param name="Path">The centre of the track, in the order it is walked along.</param>
 /// <param name="Side">1 if the platform is to the right of the path, -1 to the left.</param>
-/// <param name="IsIsland">Whether there is a track along the far edge too.</param>
+/// <param name="Width">Where it is narrowest.</param>
+/// <param name="Widths">Between tracks that are not quite parallel: its width at even steps from its start to its end.</param>
 public sealed record Platform(
-    int Id, int Number, IReadOnlyList<TrackCurve> Path, int Side, float Width, bool IsIsland, StationStyle Style, bool HasRoof)
+    int Id, int Number, IReadOnlyList<TrackCurve> Path, int Side, float Width, StationStyle Style, bool HasRoof,
+    IReadOnlyList<float>? Widths = null, int StationId = 0)
 {
     private const float ModernHeight = 0.55f;
     private const float OldHeight = 0.25f;
@@ -34,7 +36,17 @@ public sealed record Platform(
     /// <summary>From the centre of the track to the edge.</summary>
     public float Edge { get; } = EdgeBeside(Path);
 
-    private readonly Rect2 _bounds = BoundsOf(Path, EdgeBeside(Path) + Width);
+    private readonly Rect2 _bounds = BoundsOf(Path, EdgeBeside(Path) + (Widths?.Max() ?? Width));
+
+    /// <summary>Metres from one edge to the other at a place along it.</summary>
+    public float WidthAt(float along)
+    {
+        if (Widths == null)
+            return Width;
+        float at = Mathf.Clamp(along / Length, 0f, 1f) * (Widths.Count - 1);
+        int before = Mathf.Min((int)at, Widths.Count - 2);
+        return Mathf.Lerp(Widths[before], Widths[before + 1], at - before);
+    }
 
     /// <summary>Height of the surface where nothing lowers it.</summary>
     public float Top => TrackView.RailTop + (Style == StationStyle.Modern ? ModernHeight : OldHeight);
@@ -81,11 +93,41 @@ public sealed record Platform(
             float heading = curve.HeadingAt(along);
             var away = point - curve.PointAt(along);
             float across = away.Dot(TrackCurve.RightOf(heading)) * Side - Edge;
-            if (Mathf.Abs(away.Dot(TrackCurve.Direction(heading))) <= margin + 0.02f && across >= -margin && across <= Width + margin)
+            if (Mathf.Abs(away.Dot(TrackCurve.Direction(heading))) <= margin + 0.02f && across >= -margin && across <= WidthAt(before + along) + margin)
                 return (before + along, across);
             before += curve.Length;
         }
         return null;
+    }
+
+    /// <summary>Looks what there is along the far edge now. Tracks and buildings may have come or gone since it was built.</summary>
+    public FarSide FarSide(TrackNetwork network)
+    {
+        const float step = 1f, buildingWithin = 1.5f;
+        var bounds = _bounds.Grow(Edge);
+        var tracks = network.Segments.Values.Select(s => s.Curve).Where(c => c.MayBeWithin(bounds.GetCenter(), bounds.Size.Length() / 2f)).ToList();
+        int steps = Mathf.Max(1, Mathf.CeilToInt(Length / step));
+        List<Vector2> Where(Func<Vector2, bool> holds)
+        {
+            var parts = new List<Vector2>();
+            float? from = null;
+            for (int i = 0; i <= steps; i++)
+            {
+                float along = Length * i / steps;
+                bool isIn = holds(PointAt(along, WidthAt(along)));
+                if (isIn)
+                    from ??= along;
+                if (from is { } start && (!isIn || i == steps))
+                {
+                    parts.Add(new Vector2(start, along));
+                    from = null;
+                }
+            }
+            return parts;
+        }
+        return new FarSide(
+            Where(point => tracks.Any(c => Mathf.Abs(c.PointAt(c.ClosestDistance(point)).DistanceTo(point) - Edge) < Stations.FarSide.TrackWithin)),
+            Where(point => network.Buildings.Values.Any(b => b.Contains(point, buildingWithin))));
     }
 
     /// <summary>The parts lowered to the level of the rails, where crosswalks lead over the platform.</summary>
@@ -115,6 +157,18 @@ public sealed record Platform(
             height = Mathf.Min(height, Crosswalk.Top + Mathf.Max(0f, Mathf.Max(dip.X - along, along - dip.Y)) * RampSlope);
         return height;
     }
+}
+
+/// <summary>Parts of a platform's far edge, as metres from its start: those with a track beside, and those that lead to a building.</summary>
+public sealed record FarSide(IReadOnlyList<Vector2> Tracks, IReadOnlyList<Vector2> Doors)
+{
+    /// <summary>How far a track may be from where trains would be right beside the edge.</summary>
+    public const float TrackWithin = 0.5f;
+
+    public static readonly FarSide Free = new([], []);
+
+    public bool HasTrack(float along) => Tracks.Any(t => along >= t.X && along <= t.Y);
+    public bool IsSame(FarSide other) => Tracks.SequenceEqual(other.Tracks) && Doors.SequenceEqual(other.Doors);
 }
 
 public static class Ground

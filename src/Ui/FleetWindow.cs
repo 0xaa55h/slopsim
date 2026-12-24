@@ -116,7 +116,7 @@ public partial class FleetWindow : GameWindow
         var row = new Button
         {
             Name = $"Row{car.Id}", ThemeTypeVariation = "RowButton", ToggleMode = true, FocusMode = FocusModeEnum.None,
-            CustomMinimumSize = new Vector2(0f, VehicleType.PictureHeight * PictureScale + 8f), TooltipText = $"{car.Type.Name}\nKlepnutím ho ukážeš na mapě",
+            CustomMinimumSize = new Vector2(0f, VehicleType.PictureHeight * PictureScale + 8f), TooltipText = $"{car.Type.Name}\n{car.Type.Specification}\nKlepnutím ho ukážeš na mapě",
         };
         row.Pressed += () =>
         {

@@ -63,3 +63,23 @@ Changed 2026-12-23 after photographs from the player:
   `_Process` must not write to nodes or materials unless the value really differs.
 - An edit rebuilds only the changed track, and catenary near it.
 - `tests/Benchmark.tscn` measures a large station. Run it alone.
+
+## Closer look at track (2026-12-24)
+
+- `TrackModel` builds a segment: rails with foot, web and a polished head, concrete sleepers with clips or wooden ones with
+  steel plates. Textures (512 pixels, seamless) come from `tools/draw_track_textures.py`; only ballast has a normal map.
+- Ballast runs out in a 0.7 m slope at both ends of every segment. Where track goes on, the slope is hidden under the next
+  bed, so a segment need not know whether it is the last. Slabs and rails are closed upright.
+
+## Neutral sections (2026-12-24)
+
+- 3 kV and 25 kV cannot be joined. The game refuses and asks for a neutral section, it does not insert one by itself.
+- "Neutrální" in the refit tool puts about 100 m into a track; the least is 60 m (our own estimate, not from D1). No switch,
+  platform or main signal may be inside, and none of the signals within 60 m before it, so that trains can gain speed.
+- Changing the voltage changes everything up to the next neutral sections, past signals. `Electrification` plans both.
+- Insulators in the wire show where a section ends.
+- `ElectricSigns` puts up the blue signs of D1 article 396 by itself, for both directions. They hang between the two
+  wires above the middle of the track, 0.56 m from corner to corner (smaller and off the masts as the player asked):
+  prepare to lower (400, 600 or 800 m ahead by line speed, left out where the track before is shorter), lower, raise with the
+  system that starts, and no wire (straight, left, right or all) before switches and where a wire ends. A wire missing only
+  on a branch gets no announcement ahead.

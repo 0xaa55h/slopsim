@@ -33,18 +33,28 @@ internal sealed class Dispatcher(Fleet fleet)
             own.UnionWith(fleet.Trains[target].Segments);
         bool reverses = false;
         float passed = train.Front;
-        var path = FindWay(train.Steps[^1].Travel, passed, destination, own);
+        var path = FindWay(train, false, passed, destination, own);
         if (train.Speed == 0f && (path == null || destination.CoupleTo != null || IsShutIn(train, path, passed, destination)))
         {
             float behind = fleet.LengthOf(train.Steps[0].Travel) - fleet.TailOf(train);
-            if (FindWay(TrackNetwork.Reverse(train.Steps[0].Travel), behind, destination, own) is { } back
+            if (FindWay(train, true, behind, destination, own) is { } back
                 && (path == null || !IsShutIn(train, back, behind, destination)
                     && (destination.CoupleTo == null || LengthOf(back, behind, destination) < LengthOf(path, passed, destination)
                         || IsShutIn(train, path, passed, destination))))
                 (reverses, passed, path) = (true, behind, back);
         }
         if (path == null)
-            return Refuse("Tam se vlak odsud nedostane");
+        {
+            float behind = fleet.LengthOf(train.Steps[0].Travel) - fleet.TailOf(train);
+            bool backs = FindTrack(train, false, train.Front, destination) == null && train.Speed == 0f;
+            float from = backs ? behind : train.Front;
+            var way = FindTrack(train, backs, from, destination, t => IsDark(train, t)) ?? FindTrack(train, backs, from, destination);
+            bool lacksPower = way != null;
+            return Refuse(!lacksPower ? "Tam se vlak odsud nedostane"
+                : Judge(train, way!.Travels, from, destination, backs) == Supply.StopsInNeutral ? "Vlak by zastavil v neutrálním úseku bez proudu"
+                : fleet.HasPower(train) ? $"Cesta tam není celá pod trolejí {train.NeededSupply}"
+                : $"Vlak tu nemá proud, potřebuje trolej {train.NeededSupply}") with { LacksPower = lacksPower };
+        }
         float stop = StopOn(path[^1], destination)!.Value;
         float length = LengthOf(path, passed, destination);
         if (destination.CoupleTo != null)
@@ -73,10 +83,15 @@ internal sealed class Dispatcher(Fleet fleet)
             return;
         trip.UntilDispatch = SecondsBetween;
         trip.Problem = null;
+        trip.MayCallOnAt = null;
         if (!trip.IsStarted && !SetOff(train, trip))
             return;
 
         float reach = Driver.BrakingDistance(train.Speed) + Foresight;
+        // It will only enter a neutral section when it can get out of it.
+        foreach (var gap in fleet.Power.NeutralAhead(train, trip.Path))
+            if (gap.From < reach)
+                reach = Math.Max(reach, gap.To + Foresight);
         float distance = fleet.LengthOf(trip.Path[0]) - train.Front;
         for (int i = 0; i + 1 < trip.Path.Count && distance <= reach; i++)
         {
@@ -92,7 +107,7 @@ internal sealed class Dispatcher(Fleet fleet)
         var leg = LegFrom(trip.Path, next);
         if (signal.IsAutomatic)
             return Interlocking.MayPass(signal) || MayDrawUp(trip, leg);
-        return Interlocking.MayPass(signal) && Interlocking.RouteFrom(signal.Id) is { } route && Leads(route, leg, IsToCouple(trip, leg));
+        return (Interlocking.MayPass(signal) || Interlocking.IsCallingOn(signal)) && Interlocking.RouteFrom(signal.Id) is { } route && Leads(route, leg, IsToCouple(trip, leg));
     }
 
     /// <summary>Whether this leg ends at the train to couple to. It is set as a shunting route, as those may end on taken track.</summary>
@@ -126,19 +141,21 @@ internal sealed class Dispatcher(Fleet fleet)
         if (path.Count == 0 || path[0] != at)
             (path, isWhole) = ([at], false);
         SetPath(trip, path);
-        if (trip.IsCancelled || (isWhole && IsGoal(path[^1], trip.Destination)))
+        // The wire may have been changed along the way.
+        bool leads = isWhole && IsGoal(path[^1], trip.Destination);
+        if (trip.IsCancelled || leads && HasPower(train, path, trip.Stop))
             return;
 
         CancelRoutes(trip);
         trip.IsStarted = false;
         trip.UntilDispatch = 0f;
-        if (FindWay(at, train.Front, trip.Destination, train.Segments.ToHashSet()) is { } other)
+        if (FindWay(train, false, train.Front, trip.Destination, train.Segments.ToHashSet()) is { } other)
         {
             SetPath(trip, other);
             return;
         }
         trip.IsCancelled = true;
-        trip.Problem = "Cesta k cíli už nevede";
+        trip.Problem = leads ? $"Cesta dál není pod trolejí {train.NeededSupply}" : "Cesta k cíli už nevede";
     }
 
     public void End(Train train, string? notice)
@@ -166,7 +183,7 @@ internal sealed class Dispatcher(Fleet fleet)
         if (leg.Count > 1 || trip.Path.Count > 1 && Network.SignalAtEnd(leg[0]) is { IsAutomatic: true })
         {
             var plan = Interlocking.SetTrainRoute(null, leg, own, IsToCouple(trip, leg));
-            if (!plan.IsValid && leg.Count > 1 && Detour(trip, 0, null, own))
+            if (!plan.IsValid && leg.Count > 1 && Detour(train, trip, 0, null, own))
                 plan = Interlocking.SetTrainRoute(null, LegFrom(trip.Path, 0), own, IsToCouple(trip, LegFrom(trip.Path, 0)));
             if (!plan.IsValid)
             {
@@ -200,7 +217,7 @@ internal sealed class Dispatcher(Fleet fleet)
                 route = null;
             }
             // The player has set it, so it takes precedence.
-            else if (!Adopt(trip, route, at))
+            else if (!Adopt(train, trip, route, at))
             {
                 trip.Problem = "Z návěstidla je postavená jiná cesta";
                 return false;
@@ -214,15 +231,24 @@ internal sealed class Dispatcher(Fleet fleet)
         }
 
         var plan = Interlocking.SetTrainRoute(signal, leg, [], IsToCouple(trip, leg));
-        if (!plan.IsValid && Detour(trip, at, signal, train.Segments.ToHashSet()))
+        if (!plan.IsValid && Detour(train, trip, at, signal, train.Segments.ToHashSet()))
             plan = Interlocking.SetTrainRoute(signal, LegFrom(trip.Path, at + 1), [], IsToCouple(trip, LegFrom(trip.Path, at + 1)));
+        if (!plan.IsValid && trip.Destination.CoupleTo == null)
+        {
+            // Never on its own: that is for the player to allow.
+            leg = LegFrom(trip.Path, at + 1);
+            if (trip.CalledOnAt == signal.Id)
+                plan = Interlocking.SetTrainRoute(signal, leg, [], false, true);
+            else if (Interlocking.PlanTrainRoute(signal, leg, [], false, true).IsValid)
+                trip.MayCallOnAt = signal.Id;
+        }
         trip.Problem = plan.Problem;
         trip.Routes.AddRange(plan.Routes);
         return plan.IsValid;
     }
 
     /// <summary>Goes along with another route, if the destination can be reached from its end.</summary>
-    private bool Adopt(Trip trip, Route route, int at)
+    private bool Adopt(Train train, Trip trip, Route route, int at)
     {
         if (route.IsShunting)
             return false;
@@ -232,17 +258,20 @@ internal sealed class Dispatcher(Fleet fleet)
             along = along[..(goal + 1)];
         else
         {
-            var found = PathFinder.Search(Network, Network.Continuations(route.Path[^1]), t => IsGoal(t, trip.Destination), _ => false);
+            var found = PathFinder.Search(Network, Network.Continuations(route.Path[^1]), t => IsGoal(t, trip.Destination), t => IsDark(train, t));
             if (found == null)
                 return false;
             onward = found.Travels;
         }
-        SetPath(trip, [.. trip.Path.Take(at + 1), .. along, .. onward]);
+        List<TrackTravel> path = [.. trip.Path.Take(at + 1), .. along, .. onward];
+        if (!HasPower(train, path, StopOn(path[^1], trip.Destination)!.Value))
+            return false;
+        SetPath(trip, path);
         return true;
     }
 
     /// <summary>Changes the rest of a path so that its next leg avoids taken track. False if there is no reasonable way.</summary>
-    private bool Detour(Trip trip, int at, TrackSignal? signal, IReadOnlySet<int> own)
+    private bool Detour(Train train, Trip trip, int at, TrackSignal? signal, IReadOnlySet<int> own)
     {
         var kept = trip.Path.Take(at + 1).ToList();
         float longest = trip.Path.Skip(at + 1).Sum(fleet.LengthOf) * DetourFactor + DetourMetres;
@@ -255,14 +284,14 @@ internal sealed class Dispatcher(Fleet fleet)
             if (avoided.Count == before)
                 avoided.Add(leg[^1].SegmentId);
             var found = PathFinder.Search(Network, Network.Continuations(kept[^1]),
-                t => IsGoal(t, trip.Destination), t => avoided.Contains(t.SegmentId));
+                t => IsGoal(t, trip.Destination), t => avoided.Contains(t.SegmentId) || IsDark(train, t));
             if (found == null || found.Length > longest)
                 return false;
             leg = LegFrom(found.Travels, 0);
             bool isToCouple = trip.Destination.CoupleTo != null && leg[^1] == found.Travels[^1];
             var plan = signal == null
                 ? Interlocking.PlanTrainRoute(null, [.. kept, .. leg], own, isToCouple) : Interlocking.PlanTrainRoute(signal, leg, [], isToCouple);
-            if (!plan.IsValid)
+            if (!plan.IsValid || !HasPower(train, [.. kept, .. found.Travels], StopOn(found.Travels[^1], trip.Destination)!.Value))
                 continue;
             SetPath(trip, [.. kept, .. found.Travels]);
             return true;
@@ -270,19 +299,45 @@ internal sealed class Dispatcher(Fleet fleet)
         return false;
     }
 
-    /// <summary>The shortest way, or a free one if it is not much longer.</summary>
+    /// <summary>The shortest way on which the train has power, or a free one if it is not much longer.</summary>
+    /// <param name="reverses">The train changes direction first.</param>
     /// <param name="passed">Metres of the first segment that lie behind the leading end.</param>
-    private IReadOnlyList<TrackTravel>? FindWay(TrackTravel from, float passed, Destination destination, IReadOnlySet<int> own)
+    private IReadOnlyList<TrackTravel>? FindWay(Train train, bool reverses, float passed, Destination destination, IReadOnlySet<int> own)
     {
+        bool Works(TrackPath? way) => way != null && Judge(train, way.Travels, passed, destination, reverses) == Supply.Works;
+        var from = LeadingTravel(train, reverses);
+        // The leading end itself may be without a wire, if a locomotive pushes from behind.
+        bool IsAvoided(TrackTravel travel) => travel != from && IsDark(train, travel);
+        var shortest = FindTrack(train, reverses, passed, destination, IsAvoided);
+        if (!Works(shortest))
+            shortest = FindTrack(train, reverses, passed, destination);
+        if (!Works(shortest))
+            return null;
+        var free = FindTrack(train, reverses, passed, destination, t => IsTaken(t.SegmentId, own) || IsAvoided(t));
+        return (Works(free) && free!.Length <= shortest!.Length * DetourFactor + DetourMetres ? free : shortest)!.Travels;
+    }
+
+    /// <summary>The shortest way along the track, with or without power.</summary>
+    private TrackPath? FindTrack(Train train, bool reverses, float passed, Destination destination, Func<TrackTravel, bool>? isBlocked = null)
+    {
+        var from = LeadingTravel(train, reverses);
         // A train standing a little too far is there all the same.
         bool IsEnd(TrackTravel travel) => StopOn(travel, destination) is { } stop
             && (travel != from || stop > passed - Driver.StopBefore - 0.5f);
-        var shortest = PathFinder.Search(Network, [from], IsEnd, _ => false);
-        if (shortest == null)
-            return null;
-        var free = PathFinder.Search(Network, [from], IsEnd, t => IsTaken(t.SegmentId, own));
-        return (free != null && free.Length <= shortest.Length * DetourFactor + DetourMetres ? free : shortest).Travels;
+        return PathFinder.Search(Network, [from], IsEnd, isBlocked ?? (_ => false));
     }
+
+    private static TrackTravel LeadingTravel(Train train, bool reverses) =>
+        reverses ? TrackNetwork.Reverse(train.Steps[0].Travel) : train.Steps[^1].Travel;
+
+    /// <summary>Whether no locomotive of the train would work there, nor could it coast.</summary>
+    private bool IsDark(Train train, TrackTravel travel) => !fleet.Power.MayUse(train, travel.SegmentId);
+
+    private bool HasPower(Train train, IReadOnlyList<TrackTravel> path, float stop) =>
+        fleet.Power.Judge(train, path, train.Front, stop, false) == Supply.Works;
+
+    private Supply Judge(Train train, IReadOnlyList<TrackTravel> way, float passed, Destination destination, bool reverses) =>
+        fleet.Power.Judge(train, way, passed, StopOn(way[^1], destination)!.Value, reverses);
 
     private bool IsTaken(int segmentId, IReadOnlySet<int> own) =>
         !own.Contains(segmentId) && (Interlocking.IsLocked(segmentId) || Interlocking.IsOccupied(segmentId));

@@ -73,3 +73,12 @@ Requested 2026-12-23, after a photograph of 73 54 20-90 307-3 (vagonweb.cz).
   photograph hides. Buffers are kept, so that it can be coupled to any vehicle.
 - **Colours** are sampled from the photograph, brighter than on Bpee237.
 - **Model:** `ComfortJetModel`. `tests/ExpressDemo.tscn` shows both vehicles.
+
+## Class 163 "Peršing"
+
+Requested 2026-12-24: the same model as class 362, but for one voltage only.
+
+- **Published** (Czech Wikipedia): the body of class 363 without the part for 25 kV, 3 kV only, 120 km/h, 3480 kW, 85 t.
+  For the pull the page gives 300 and 285 kN; the game uses 285 kN.
+- **Liveries:** České dráhy corporate as on 163 029-2, green and cream as on 163 048-2 (photographs on Wikimedia Commons).
+- It is `Class362Model` with two more paints, and uses the recording of class 362.

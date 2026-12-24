@@ -27,6 +27,7 @@ public static class TrackPlanner
     public const float Clearance = 3.5f;
     // A little less than where platforms have their edge.
     private const float PlatformClearance = 1.6f;
+    private const float BuildingClearance = 3f;
 
     // Tracks sharing a joint start out on top of each other; let them part within this length.
     private const float PartingLength = 100f;
@@ -219,6 +220,8 @@ public static class TrackPlanner
             return "Vede do kopce u tunelu";
         if (network.Platforms.Values.Any(o => points.Any(p => o.Locate(p.Point, PlatformClearance) != null)))
             return "Vede přes nástupiště";
+        if (network.Buildings.Values.Any(b => points.Any(p => b.Contains(p.Point, BuildingClearance))))
+            return "Vede přes budovu";
 
         foreach (var segment in network.Segments.Values)
         {

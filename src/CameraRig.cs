@@ -60,11 +60,14 @@ public partial class CameraRig : Node3D
 
     public override void _Process(double delta)
     {
+        // Letters typed into a name must not move the map.
+        bool isTyping = GetViewport().GuiGetFocusOwner() is LineEdit || Input.IsKeyPressed(Key.Ctrl);
         // Physical keys, so the WASD cluster works on any keyboard layout.
         var input = new Vector2(
             Axis(Key.A, Key.D),
             Axis(Key.W, Key.S));
-        Pan(input.LimitLength(), (float)delta);
+        if (!isTyping)
+            Pan(input.LimitLength(), (float)delta);
 
         bool moving = Position.DistanceTo(TargetFocus) > TargetSize * Settled
             || Mathf.Abs(_yaw - _targetYaw) > Settled || Mathf.Abs(_camera.Size - TargetSize) > TargetSize * Settled;
@@ -114,8 +117,11 @@ public partial class CameraRig : Node3D
     }
 
     /// <summary>Looks at another place at once, without panning there.</summary>
-    public void JumpTo(Vector3 focus)
+    /// <param name="size">Metres of view height, or null to keep them.</param>
+    public void JumpTo(Vector3 focus, float? size = null)
     {
+        if (size is { } wanted)
+            _camera.Size = TargetSize = Mathf.Clamp(wanted, MinSize, MaxSize);
         Position = TargetFocus = focus;
         _isSettled = false;
     }

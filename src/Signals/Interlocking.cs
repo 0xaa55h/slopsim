@@ -13,6 +13,8 @@ public sealed class Route
     public required int? StartSignal { get; init; }
     public required IReadOnlyList<TrackTravel> Path { get; set; }
     public required bool IsShunting { get; init; }
+    /// <summary>It leads to taken track, so its signal stays at stop and calls the train on.</summary>
+    public bool IsCallOn { get; init; }
     /// <summary>Signalled speed the switches allow; 0 means no restriction.</summary>
     public required int SwitchSpeed { get; init; }
     /// <summary>Open line beyond the end that this route claims the direction of.</summary>
@@ -28,6 +30,16 @@ public sealed class Route
     public bool IsEntered { get; internal set; }
 }
 
+/// <summary>What the interlocking remembers, to be kept in a file.</summary>
+/// <param name="Halves">What segments were split into.</param>
+public sealed record SavedControl(
+    IReadOnlyList<SavedRoute> Routes, IReadOnlyList<int> Occupied, IReadOnlyDictionary<int, int> Switches,
+    IReadOnlyDictionary<int, bool> Directions, IReadOnlyDictionary<int, IReadOnlyList<int>> Halves);
+
+public sealed record SavedRoute(
+    int? StartSignal, IReadOnlyList<TrackTravel> Path, bool IsShunting, bool IsCallOn, int SwitchSpeed, IReadOnlyList<TrackTravel> Line, bool IsOpen,
+    IReadOnlyList<int> Locked, IReadOnlyList<int> Used, bool IsEntered);
+
 /// <summary>Routes that would be set together, or why they cannot be.</summary>
 public sealed record RoutePlan(IReadOnlyList<Route> Routes, IReadOnlyList<TrackTravel> Path, string? Problem)
 {
@@ -42,6 +54,8 @@ public sealed class Interlocking
 {
     /// <summary>In km/h. Drivers cannot read signals reliably at more than this, so track needs ETCS for it.</summary>
     public const int MostWithoutEtcs = 160;
+    /// <summary>For trains that go on sight, in km/h (SŽ D1, article 23).</summary>
+    public const int SpeedOnSight = 40;
 
     public TrackNetwork Network { get; }
 
@@ -75,6 +89,48 @@ public sealed class Interlocking
         network.Changed += OnNetworkChanged;
     }
 
+    public SavedControl Save() => new(
+        _routes.Select(r => new SavedRoute(r.StartSignal, r.Path, r.IsShunting, r.IsCallOn, r.SwitchSpeed, r.Line, r.IsOpen, r.Locked, [.. r.Used], r.IsEntered)).ToList(),
+        [.. _occupied],
+        // Some may still name a leg that is gone.
+        _switches.Where(s => Network.Segments.ContainsKey(s.Value)).ToDictionary(), _directions, _halves.ToDictionary(h => h.Key, h => (IReadOnlyList<int>)[h.Value.First, h.Value.Second]));
+
+    /// <summary>Forgets everything, before the network is replaced.</summary>
+    internal void Clear()
+    {
+        _routes.Clear();
+        _occupied.Clear();
+        _standing = [];
+        _switches.Clear();
+        _directions.Clear();
+        _halves.Clear();
+        _wholes.Clear();
+        _lineSpeeds.Clear();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Continues from what was saved. The network has to be loaded already.</summary>
+    internal void Load(SavedControl saved)
+    {
+        Clear();
+        _routes.AddRange(saved.Routes.Select(r => new Route
+        {
+            StartSignal = r.StartSignal, Path = r.Path, IsShunting = r.IsShunting, IsCallOn = r.IsCallOn, SwitchSpeed = r.SwitchSpeed, Line = r.Line,
+            IsOpen = r.IsOpen, Locked = [.. r.Locked], Used = [.. r.Used], IsEntered = r.IsEntered,
+        }));
+        _occupied.UnionWith(saved.Occupied);
+        foreach (var (node, segment) in saved.Switches)
+            _switches[node] = segment;
+        foreach (var (segment, forward) in saved.Directions)
+            _directions[segment] = forward;
+        foreach (var (whole, halves) in saved.Halves)
+        {
+            _halves[whole] = (halves[0], halves[1]);
+            _wholes[halves[0]] = _wholes[halves[1]] = whole;
+        }
+        Changed?.Invoke();
+    }
+
     public bool IsLocked(int segmentId) => _routes.Any(r => r.Locked.Contains(segmentId));
 
     public Route? RouteFrom(int signalId) => _routes.FirstOrDefault(r => r.StartSignal == signalId && !r.IsEntered);
@@ -83,7 +139,8 @@ public sealed class Interlocking
     /// Works out routes from a signal to a joint that has a signal for the same direction, or is
     /// a track end. Main signals on the way get a route each.
     /// </summary>
-    public RoutePlan Plan(int startSignal, int endNode)
+    /// <param name="callOn">Main signals call trains on where the track is taken.</param>
+    public RoutePlan Plan(int startSignal, int endNode, bool callOn = false)
     {
         var start = Network.Signals[startSignal];
         if (!start.CanStartRoute)
@@ -101,20 +158,22 @@ public sealed class Interlocking
             return Refuse("Tímto směrem tam žádná kolej nevede");
 
         bool shunting = start.Type == SignalType.Shunting || Network.SignalAtEnd(path[^1])?.Type == SignalType.Shunting;
-        return PlanAlong(start, path, shunting, []);
+        return PlanAlong(start, path, shunting, [], callOn && !shunting);
     }
 
     /// <summary>What <see cref="SetTrainRoute"/> would do.</summary>
-    public RoutePlan PlanTrainRoute(TrackSignal? start, IReadOnlyList<TrackTravel> path, IReadOnlyCollection<int> own, bool shunting = false) =>
-        PlanAlong(start, path, shunting, own);
+    public RoutePlan PlanTrainRoute(
+        TrackSignal? start, IReadOnlyList<TrackTravel> path, IReadOnlyCollection<int> own, bool shunting = false, bool callOn = false) =>
+        PlanAlong(start, path, shunting, own, callOn);
 
     /// <summary>
     /// Sets train routes along exactly this way. Without a start signal the way begins under a
     /// standing train, whose own segments are not in its way. Shunting routes may end on taken track.
     /// </summary>
-    public RoutePlan SetTrainRoute(TrackSignal? start, IReadOnlyList<TrackTravel> path, IReadOnlyCollection<int> own, bool shunting = false)
+    public RoutePlan SetTrainRoute(
+        TrackSignal? start, IReadOnlyList<TrackTravel> path, IReadOnlyCollection<int> own, bool shunting = false, bool callOn = false)
     {
-        var plan = PlanTrainRoute(start, path, own, shunting);
+        var plan = PlanTrainRoute(start, path, own, shunting, callOn);
         if (!plan.IsValid)
             return plan;
         if (start == null)
@@ -126,7 +185,7 @@ public sealed class Interlocking
         return plan;
     }
 
-    private RoutePlan PlanAlong(TrackSignal? start, IReadOnlyList<TrackTravel> path, bool shunting, IReadOnlyCollection<int> own)
+    private RoutePlan PlanAlong(TrackSignal? start, IReadOnlyList<TrackTravel> path, bool shunting, IReadOnlyCollection<int> own, bool callOn)
     {
         var routes = new List<Route>();
         var from = start;
@@ -142,13 +201,19 @@ public sealed class Interlocking
             if (from is not { CanStartRoute: false })
             {
                 var line = !shunting && signal is { IsAutomatic: true } ? LineFrom(signal) : [];
-                if (FindConflict(leg, line, shunting && isLast, own) is { } problem)
+                int free = shunting && isLast ? leg.Count - 1 : leg.Count;
+                var problem = FindConflict(leg, line, free, own);
+                bool calls = problem != null && callOn && from is { IsControlled: true };
+                if (calls)
+                    problem = FindConflict(leg, line, AfterLastSwitch(leg), own);
+                if (problem != null)
                     return new RoutePlan([], path, problem);
                 routes.Add(new Route
                 {
                     StartSignal = from?.Id,
                     Path = leg,
                     IsShunting = shunting,
+                    IsCallOn = calls,
                     IsOpen = !IsRouteEnd(path[i]),
                     SwitchSpeed = SpeedOver(leg),
                     Line = line,
@@ -164,9 +229,9 @@ public sealed class Interlocking
     }
 
     /// <summary>Sets every route of the plan for these two places, or none. Returns the plan.</summary>
-    public RoutePlan SetRoute(int startSignal, int endNode)
+    public RoutePlan SetRoute(int startSignal, int endNode, bool callOn = false)
     {
-        var plan = Plan(startSignal, endNode);
+        var plan = Plan(startSignal, endNode, callOn);
         if (plan.IsValid)
             Set(plan);
         return plan;
@@ -193,8 +258,11 @@ public sealed class Interlocking
     }
 
     /// <summary>The speed a route is signalled with: the slower of its signal's setting and its switches.</summary>
-    public int SpeedOf(Route route) => route.StartSignal is { } id
-        ? Slower(Network.Signals[id].Speed, route.SwitchSpeed) : route.SwitchSpeed;
+    public int SpeedOf(Route route)
+    {
+        int speed = route.StartSignal is { } id ? Slower(Network.Signals[id].Speed, route.SwitchSpeed) : route.SwitchSpeed;
+        return route.IsCallOn ? Slower(speed, SpeedOnSight) : speed;
+    }
 
     /// <summary>The speed in km/h that a segment's curve and equipment allow; 0 means no restriction.</summary>
     public int SpeedOn(TrackTravel travel)
@@ -224,7 +292,7 @@ public sealed class Interlocking
     {
         if (Enumerable.Range(0, way.Count - 1).All(i => IsConnected(way[i], way[i + 1])))
             return true;
-        if (FindConflict(way, [], false, []) != null)
+        if (FindConflict(way, [], way.Count, []) != null)
             return false;
         for (int i = 0; i + 1 < way.Count; i++)
             SetSwitch(way[i], way[i + 1]);
@@ -351,6 +419,8 @@ public sealed class Interlocking
                 return IsPassedByRoute(signal) ? SignalAspect.ShuntingAllowed : SignalAspect.ShuntingForbidden;
         }
 
+        if (IsCallingOn(signal))
+            return SignalAspect.CallOn(signal.Type == SignalType.EtcsStop);
         if (!MayPass(signal))
             return signal.Type switch
             {
@@ -404,12 +474,27 @@ public sealed class Interlocking
     {
         if (signal.Type == SignalType.Block && GuardsSwitch(Network.Departures(signal)))
             return "Před výhybkou nesmí stát oddílové návěstidlo, patří sem vjezdové";
+        if (signal.IsMain && MetresToNeutral(signal) < Electrification.RunUp)
+            return $"Neutrální úsek začíná blíž než {Electrification.RunUp:0} m, vlak se k němu nemusí stihnout rozjet";
         if (signal.Type != SignalType.Distant)
             return null;
         var way = WayToNextMain(signal);
         float least = BrakingDistanceBefore(signal);
         return way.Count > 0 && Network.SignalAtEnd(way[^1]) is { IsMain: true } && LengthOf(way) < least
             ? $"Hlavní návěstidlo je blíž než {least:0} m, patří sem opakovací předvěst" : null;
+    }
+
+    private float MetresToNeutral(TrackSignal signal)
+    {
+        float metres = 0f;
+        foreach (var travel in WayToNextMain(signal))
+        {
+            var segment = Network.Segments[travel.SegmentId];
+            if (segment.Equipment.Catenary == Catenary.Neutral)
+                return metres;
+            metres += segment.Curve.Length;
+        }
+        return float.PositiveInfinity;
     }
 
     /// <summary>Whether there is a switch on the way before the next main signal. Block signals must not guard any.</summary>
@@ -429,7 +514,10 @@ public sealed class Interlocking
         return options.Count > 1;
     }
 
-    /// <summary>Whether a train, or a shunting movement, may pass a main signal now.</summary>
+    /// <summary>Whether a main signal lets a train pass at stop, on sight.</summary>
+    public bool IsCallingOn(TrackSignal signal) => RouteFrom(signal.Id) is { IsCallOn: true };
+
+    /// <summary>Whether a train, or a shunting movement, may pass a main signal now. One that calls a train on is still at stop.</summary>
     public bool MayPass(TrackSignal signal)
     {
         if (signal.IsAutomatic)
@@ -438,7 +526,7 @@ public sealed class Interlocking
             return block.Count > 0 && block.All(t => !IsOccupied(t.SegmentId) &&
                 (!_directions.TryGetValue(t.SegmentId, out bool forward) || forward == t.Forward));
         }
-        if (RouteFrom(signal.Id) is not { } route)
+        if (RouteFrom(signal.Id) is not { IsCallOn: false } route)
             return false;
         var needed = route.IsShunting ? route.Path.SkipLast(1) : route.Path;
         return needed.All(t => !IsOccupied(t.SegmentId));
@@ -446,8 +534,18 @@ public sealed class Interlocking
 
     private static RoutePlan Refuse(string problem) => new([], [], problem);
 
+    /// <summary>The index of the first segment from which on there is no switch any more.</summary>
+    private int AfterLastSwitch(IReadOnlyList<TrackTravel> leg)
+    {
+        int first = leg.Count - 1;
+        while (first > 0 && Network.Continuations(leg[first - 1]).Count() == 1 && Network.Continuations(TrackNetwork.Reverse(leg[first])).Count() == 1)
+            first--;
+        return first;
+    }
+
+    /// <param name="free">How many segments from the start of the leg must not have a vehicle on them.</param>
     private string? FindConflict(
-        IReadOnlyList<TrackTravel> leg, IReadOnlyList<TrackTravel> line, bool mayEndOccupied, IReadOnlyCollection<int> own)
+        IReadOnlyList<TrackTravel> leg, IReadOnlyList<TrackTravel> line, int free, IReadOnlyCollection<int> own)
     {
         for (int i = 0; i < leg.Count; i++)
         {
@@ -455,7 +553,7 @@ public sealed class Interlocking
                 continue;
             if (IsLocked(leg[i].SegmentId))
                 return "Kolej je v jiné postavené cestě";
-            if (IsOccupied(leg[i].SegmentId) && !(mayEndOccupied && i == leg.Count - 1))
+            if (i < free && IsOccupied(leg[i].SegmentId))
                 return "Kolej je obsazená";
         }
 

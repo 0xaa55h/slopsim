@@ -26,6 +26,13 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
     private const float WalkWithin = 12f;
     private const int WalkSpeed = 8;
 
+    // Rolling resistance slows a train that coasts through a neutral section.
+    private const float Coasting = 0.02f;
+    // More speed than it takes to get through one, in m/s.
+    private const float CoastingMargin = 0.3f;
+    // Too late to stop where there is room to gain speed again, trains still stop just before it.
+    private const float StopBeforeNeutral = 1f;
+
     // From how far drivers read the lights of the next signal.
     private const float Sight = 250f;
     // Trains on two tracks that part at a switch are clear of each other this far apart.
@@ -44,7 +51,14 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
     public Progress Drive(Train train, float seconds, List<int> entered)
     {
         var trip = train.Trip!;
-        var (free, isLast) = LookAhead(train, trip);
+        var neutral = fleet.Power.NeutralAhead(train, trip.Path);
+        var (free, isLast) = LookAhead(train, trip, neutral);
+        if (!trip.IsCancelled && HoldBefore(train, neutral, free) is var (place, reason))
+        {
+            (free, isLast) = (place, false);
+            if (train.Speed == 0f)
+                trip.Problem = reason;
+        }
 
         float allowed = Mathf.Min(train.AllowedSpeed / KmhPerMs, SpeedToStopIn(free));
         foreach (var (distance, limit) in _limits)
@@ -54,10 +68,13 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
         }
         float before = train.Speed;
         float slowed = before - (trip.IsCancelled ? Braking : EmergencyBraking) * seconds;
-        if (trip.IsCancelled)
+        // Even then it does not stop where it could not set off again.
+        if (trip.IsCancelled && !IsIn(neutral, BrakingDistance(before)))
             allowed = 0f;
-        train.Speed = before < allowed
-            ? Mathf.Min(allowed, before + AccelerationOf(train) * seconds) : Mathf.Max(allowed, slowed);
+        var engines = before < allowed ? fleet.Power.Available(train) : default;
+        train.Speed = before >= allowed ? Mathf.Max(allowed, slowed)
+            : engines.Power <= 0f ? Mathf.Max(0f, before - Coasting * seconds)
+            : Mathf.Min(allowed, before + AccelerationOf(train, engines.Power, engines.Pull) * seconds);
 
         float metres = (before + train.Speed) / 2f * seconds;
         bool stops = metres >= free - 0.01f;
@@ -76,8 +93,41 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
         if (stops && isLast && !trip.IsCancelled)
             return Progress.Arrived;
         if (train.Speed == 0f)
-            trip.Problem ??= "Čeká na volnou kolej";
+            trip.Problem ??= IsIn(neutral, 0f) ? "Vlak zůstal stát bez proudu" : "Čeká na volnou kolej";
         return metres > 0f ? Progress.Moving : Progress.Standing;
+    }
+
+    private static bool IsIn(IReadOnlyList<PowerSupply.Gap> neutral, float metres) => neutral.Any(g => g.From < metres && g.To > metres);
+
+    /// <summary>
+    /// Metres to where a train has to wait before a neutral section, and why: it could not go on beyond
+    /// it yet, or it is too slow to get through. Null if it may go on, or cannot stop any more.
+    /// </summary>
+    private (float Metres, string Reason)? HoldBefore(Train train, IReadOnlyList<PowerSupply.Gap> neutral, float free)
+    {
+        foreach (var gap in neutral)
+        {
+            if (gap.From <= 0f)
+                continue;
+            if (free <= gap.From)
+                return null;
+            bool isShut = free < gap.To;
+            float entry = train.Speed * train.Speed + 2f * AccelerationOf(train, train.Power, train.Pull) * gap.From;
+            float needed = Mathf.Sqrt(2f * Coasting * (gap.To - gap.From)) + CoastingMargin;
+            if (!isShut && entry >= needed * needed)
+                continue;
+            // A train that is braking for this place already is always a little faster than it should be.
+            float least = 0.8f * BrakingDistance(train.Speed) - 0.2f;
+            float metres = gap.From - Electrification.RunUp;
+            if (train.Speed == 0f)
+                metres = Mathf.Max(0f, metres);
+            else if (metres < least)
+                metres = gap.From - StopBeforeNeutral;
+            if (metres < least)
+                continue;
+            return (metres, isShut ? "Čeká před neutrálním úsekem, až za ním bude volno" : "Do neutrálního úseku se vlak nestihne rozjet");
+        }
+        return null;
     }
 
     /// <summary>Changes a standing train's direction.</summary>
@@ -93,7 +143,7 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
     /// <summary>Finds out the speed allowed where a train stands.</summary>
     public void Settle(Train train)
     {
-        train.SectionSpeed = 0;
+        (train.SectionSpeed, train.IsOnSight) = (0, false);
         train.Switches.Clear();
         train.LineSpeed = Interlocking.LineSpeedOn(train.Steps[^1].Travel);
         train.Steps = train.Steps.Select(s => s with { Limit = LimitOn(train, s.Travel) }).ToList();
@@ -102,12 +152,15 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
     /// <summary>
     /// Metres the train may still go and whether its trip ends there. Collects the speed limits on the way.
     /// </summary>
-    private (float Free, bool IsLast) LookAhead(Train train, Trip trip)
+    private (float Free, bool IsLast) LookAhead(Train train, Trip trip, IReadOnlyList<PowerSupply.Gap> neutral)
     {
         _limits.Clear();
         var path = trip.Path;
         int line = train.LineSpeed;
         float horizon = BrakingDistance(train.Speed) + 50f + (trip.Destination.CoupleTo == null ? 0f : ShuntingWithin);
+        // It has to know what is beyond a neutral section before it comes there.
+        if (neutral.Count > 0)
+            horizon = Mathf.Max(horizon, BrakingDistance(train.Speed) + Electrification.RunUp + neutral[0].To + 50f);
         float ahead = fleet.LengthOf(path[0]) - train.Front;
         for (int i = 0; ; i++)
         {
@@ -124,7 +177,8 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
                     return (gap, true);
                 }
                 if (!isLast || at - StopBefore < trip.Stop)
-                    return (start + at - StopBefore, false);
+                    // On sight a train goes as far as there is room.
+                    return (start + at - StopBefore, train.IsOnSight && other.Trip == null);
             }
             if (isLast)
                 return (start + trip.Stop, true);
@@ -185,7 +239,13 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
     /// </summary>
     private void Pass(Train train, Trip trip, TrackSignal signal)
     {
-        (train.SectionSpeed, train.MaySectionRise) = (0, false);
+        (train.SectionSpeed, train.MaySectionRise, train.IsOnSight) = (0, false, Interlocking.IsCallingOn(signal));
+        if (train.IsOnSight)
+        {
+            // Up to the next main signal.
+            train.SectionSpeed = Interlocking.SpeedAt(signal);
+            return;
+        }
         int speed = Interlocking.SpeedAt(signal);
         if (speed == 0)
             return;
@@ -259,9 +319,9 @@ internal sealed class Driver(Fleet fleet, Dispatcher dispatcher)
     private static float SpeedToStopIn(float metres) => Mathf.Sqrt(2f * Braking * Mathf.Max(0f, metres));
 
     /// <summary>What the engines manage: full pull at first, then ever less as power is what limits them.</summary>
-    private static float AccelerationOf(Train train)
+    private static float AccelerationOf(Train train, float power, float most)
     {
-        float pull = Mathf.Min(train.Pull, train.Power / Mathf.Max(train.Speed, 0.1f));
+        float pull = Mathf.Min(most, power / Mathf.Max(train.Speed, 0.1f));
         return Mathf.Min(MostAcceleration, pull / train.Mass);
     }
 }

@@ -44,6 +44,31 @@ Build, run, take a screenshot, and test tile conversion and camera limits.
 
 Texture look, noise settings, speeds, zoom range and test setup.
 
+## Vegetation
+
+Added 2026-12-24. Hills stay out for now.
+
+- Spruces, oaks, birches and bushes grow by themselves, in woods and scattered, from the map's seed (`Vegetation`).
+- None grow within reach of track, platforms, buildings, crosswalks and tunnels; tall ones keep further
+  away. They come back when the thing is removed. Those that grew by themselves are not saved.
+- **Planting** (Y): one at a time, or all within 10, 25 or 50 m; dragging works as a brush. Spruce, oak, birch, bush or
+  a mixture; R takes another look. Planted ones may stand nearer to things, as near as their leaves allow.
+- **Felling** is part of Remove (X), with the same circles. Dragging fells only trees, never track.
+- A stroke undoes in one step. A game keeps the planted ones, and the cells of the wild ones that were felled.
+- Grass is part of the ground and cannot be planted.
+- Grass tufts are drawn only near the camera. Seen from high above, trees have fewer faces.
+
+## What films leave out
+
+Added 2026-12-24, when films stuttered: cab and chase took 17 to 20 ms of the graphics card for a picture, now 6 to 8.
+`tests/FilmBenchmark.tscn` measures every shot; `-- parts` tells what each part of the picture costs.
+
+- `Detail` leaves out sleepers and balises from 280 m on and shows plain bars for lattice masts from 260 m on. Beside the
+  track, where the lens is long, all of it reaches three times as far.
+- Trees are simple beyond 60 m, have no shadow beyond 180 m, and bushes end at 500 m, measured from their 256 m square.
+- Track, wires and grass cast no shadow. The sun has two shadow maps instead of four.
+- Long segments are divided into rows of up to 150 m. The view from above leaves nothing out.
+
 ## Shaking ground in the film view
 
 Fixed 2026-12-23. The ground was two triangles 4 km long and straight ballast was two as long as the track.

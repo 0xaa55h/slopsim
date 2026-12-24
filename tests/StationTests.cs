@@ -23,6 +23,85 @@ public static class StationTests
         DeadEnds(check);
         Masts(check);
         Roofs(check);
+        Islands(check);
+        Names(check);
+        Buildings(check);
+    }
+
+    private static void Islands(Action<bool, string> check)
+    {
+        // The second track comes nearer by a metre, as after a bend.
+        var uneven = Lines(0);
+        Lay(uneven, new(-200, 9), new(0, 9));
+        // Not through the planner, which would keep it parallel.
+        var bend = TrackCurve.Tangent(new(0, 9), 0f, new(100, 8))!.Value;
+        uneven.Build(uneven.AnchorAt(new Vector2(0, 9), 1f), TrackAnchor.Free(bend.End), [bend], default);
+        var plan = Plan(uneven, new(-80, 0), new(80, 6), 1, Modern);
+        check(plan is { IsValid: true, IsIsland: true } && plan.Platform!.WidthAt(0) > plan.Platform.WidthAt(plan.Platform.Length) + 0.3f,
+            $"between tracks that come nearer it gets narrower ({plan.Platform?.WidthAt(0):0.00} to {plan.Platform?.WidthAt(plan.Platform.Length):0.00} m)");
+        var built = uneven.Add(plan.Platform!);
+        check(built.FarSide(uneven) is { Tracks: [{ X: 0f } all] } && all.Y > built.Length - 0.1f, "with an edge along both, all the way");
+        check(built.Locate(new(-60, 7.2f)) != null && built.Locate(new(75, 7.2f)) == null, "and is no wider than there is room");
+
+        var siding = Lines(0);
+        Lay(siding, new(-200, 9), new(0, 9));
+        var half = siding.Add(Plan(siding, new(-80, 0), new(80, 6), 1, Modern).Platform!);
+        check(half.FarSide(siding).Tracks is [{ X: 0f, Y: > 75f and < 85f }], "where the other track ends, so does its edge");
+
+        var network = Lines(0);
+        var lone = network.Add(Plan(network, new(-80, 0), new(80, 3), 1, Modern).Platform!);
+        check(lone.FarSide(network).Tracks.Count == 0, "beside one track there is one edge");
+        var anchor = TrackGuides.Snap(network, new(-90, 7.6f), 3f, 5f);
+        check(anchor.Guide == null || Mathf.Abs(anchor.Position.Y) < 5.1f, "past its end a new track keeps the usual distance");
+        anchor = TrackGuides.Snap(network, new(-70, 7.9f), 3f, 5f);
+        check(anchor.Guide != null && Mathf.Abs(anchor.Position.Y - (4f + 2 * 1.67f)) < 0.01f, $"but along its back it snaps to where trains can stop ({anchor.Position.Y:0.00})");
+        Lay(network, new(-200, 4f + 2 * 1.67f), new(200, 4f + 2 * 1.67f));
+        check(lone.FarSide(network).Tracks is [var second] && second.Y - second.X > lone.Length - 0.1f, "then the platform serves both");
+        var stop = Destination.AtPlatform(network, new(0, 5.4f), null, 40f);
+        check(stop?.Stops.All(s => Mathf.Abs(s.Point.Y - 7.34f) < 0.02f) == true, "and trains stop at either");
+    }
+
+    private static void Names(Action<bool, string> check)
+    {
+        var network = Lines(0, 10);
+        var first = network.Add(Plan(network, new(-50, 0), new(50, 9), 1, Modern).Platform!);
+        var second = network.Add(Plan(network, new(-50, 0), new(50, -3), -1, Modern).Platform!);
+        check(network.Stations.Count == 1 && first.StationId == second.StationId && second.Number == 2, "platforms near each other are one station");
+        Lay(network, new(700, 0), new(1000, 0));
+        var far = network.Add(Plan(network, new(750, 0), new(850, 3), 1, Old).Platform!);
+        check(network.Stations.Count == 2 && far is { Number: 1 } && network.Stations.Values.Select(s => s.Name).Distinct().Count() == 2, "one far away has its own name and numbers");
+        network.RenameStation(far.StationId, "  Horní Dolní ");
+        check(network.Stations[far.StationId].Name == "Horní Dolní" && network.Undo() && network.Stations[far.StationId].Name != "Horní Dolní", "it can be renamed, which undoes");
+        network.RenameStation(far.StationId, " ");
+        check(network.Stations[far.StationId].Name != "", "but not to nothing");
+        network.RemovePlatform(far.Id);
+        check(network.Stations.Count == 1, "a station goes with the last thing in it");
+    }
+
+    private static void Buildings(Action<bool, string> check)
+    {
+        var network = Lines(0);
+        var platform = network.Add(Plan(network, new(-60, 0), new(60, 3), 1, Modern).Platform!);
+        foreach (var kind in Enum.GetValues<BuildingKind>())
+        {
+            var plan = BuildingPlanner.Plan(network, new(0, 12), kind, 0);
+            float front = plan.Building.Place.Y - plan.Building.Size.Y / 2f;
+            check(plan.IsValid && plan.Building.StationId == platform.StationId && Mathf.Abs(front - 5.82f) < 0.02f
+                && TrackCurve.Direction(plan.Building.Facing).Y < -0.99f, $"{kind} stands right behind the platform and faces it ({front:0.00}, {plan.Problem})");
+        }
+        var house = network.Add(BuildingPlanner.Plan(network, new(0, 12), BuildingKind.Country, 0).Building);
+        check(BuildingModel.FloorOf(network, house) == platform.Top, "its floor is level with the platform");
+        check(platform.FarSide(network).Doors is [var door] && Mathf.Abs(door.Y - door.X - house.Size.X) < 3.5f, "and the railing is open in front of it");
+        check(house.Contains(new(9, 12)) && !house.Contains(new(11, 12)) && house.Points(2f).All(p => house.Contains(p, 0.01f)), "it covers its ground");
+        check(!BuildingPlanner.Plan(network, new(8, 13), BuildingKind.SignalBox, 0).IsValid, "two do not overlap");
+        check(!Lay(network, new(-100, 14), new(100, 14)), "no track leads through it");
+        var alone = BuildingPlanner.Plan(network, new(150, -3), BuildingKind.SignalBox, 0);
+        check(alone.IsValid && alone.Building.Place.Y < -7f && TrackCurve.Direction(alone.Building.Facing).Y > 0.99f, "beside a track it keeps clear of it and faces it");
+        var turned = BuildingPlanner.Plan(network, new(150, -30), BuildingKind.Country, 1);
+        check(turned.IsValid && Mathf.Abs(TrackCurve.Direction(turned.Building.Facing).X) > 0.99f, "it can be turned");
+        check(BuildingPlanner.Plan(network, new(500, 500), BuildingKind.Town, 0) is { IsValid: true, Building.StationId: 0 }, "far from everything it begins a new station");
+        network.RemoveBuilding(house.Id);
+        check(network.Buildings.Count == 0 && network.Undo() && network.Buildings.Count == 1, "removing it undoes");
     }
 
     private static void Roofs(Action<bool, string> check)
@@ -69,7 +148,7 @@ public static class StationTests
     {
         var single = Lines(0);
         var plan = Plan(single, new(-50, 0), new(50, 7), 1, Modern);
-        check(plan is { IsValid: true, Platform: { IsIsland: false, Width: 4f } p } && Mathf.Abs(p.Length - 100) < 0.1f, "a platform beside one track");
+        check(plan is { IsValid: true, IsIsland: false, Platform: { Width: 4f } p } && Mathf.Abs(p.Length - 100) < 0.1f, "a platform beside one track");
         check(plan.Platform!.Locate(new(0, 3)) is { } place && Mathf.Abs(place.Along - 50) < 0.1f && Mathf.Abs(place.Across - 1.33f) < 0.01f,
             "places on it are measured from its start and edge");
         check(plan.Platform.Locate(new(0, -3)) == null && plan.Platform.Locate(new(60, 3)) == null, "it is only on its side and as long as it is");
@@ -79,11 +158,13 @@ public static class StationTests
         check(Plan(single, new(0, 0), new(50, 3), 1, Modern with { Width = 6f }).Platform!.Width == 6f, "its width can be chosen");
 
         var pair = Lines(0, 10);
-        var island = Plan(pair, new(-50, 0), new(50, 9), 1, Modern).Platform!;
-        check(island.IsIsland && Mathf.Abs(island.Width - (10 - 2 * 1.67f)) < 0.02f, $"it fills the room between two tracks ({island.Width:0.00} m)");
+        var between = Plan(pair, new(-50, 0), new(50, 9), 1, Modern);
+        var island = between.Platform!;
+        check(between.IsIsland && Mathf.Abs(island.Width - (10 - 2 * 1.67f)) < 0.02f, $"it fills the room between two tracks ({island.Width:0.00} m)");
         check(!Plan(Lines(0, 5), new(-50, 0), new(50, 3), 1, Modern).IsValid, "a modern one needs more than 5 m between the tracks");
-        check(Plan(Lines(0, 5), new(-50, 0), new(50, 3), 1, Old) is { IsValid: true, Platform.IsIsland: true }, "an old one fits there");
-        check(Plan(pair, new(-50, 0), new(50, 3), 1, Modern with { Width = 3f }).Platform is { IsIsland: false, Width: 3f }, "a narrow one leaves the rest free");
+        check(Plan(Lines(0, 5), new(-50, 0), new(50, 3), 1, Old) is { IsValid: true, IsIsland: true }, "an old one fits there");
+        check(Plan(pair, new(-50, 0), new(50, 3), 1, Modern with { Width = 3f }) is { IsIsland: true, Platform: { } full } && full.Width == island.Width,
+            "whatever width was chosen");
 
         var bent = new TrackNetwork();
         Lay(bent, new(0, 0), new(100, 0));

@@ -10,7 +10,6 @@
 [ext_resource type="Script" path="res://src/Tracks/TrackView.cs" id="7"]
 [ext_resource type="Script" path="res://src/Tracks/TrackTool.cs" id="8"]
 [ext_resource type="Script" path="res://src/Tracks/TrackPanel.cs" id="9"]
-[ext_resource type="Texture2D" path="res://textures/ballast.png" id="10"]
 
 [ext_resource type="Script" path="res://src/Signals/SignalView.cs" id="11"]
 
@@ -21,6 +20,10 @@
 [ext_resource type="Script" path="res://src/Trains/FilmView.cs" id="14"]
 
 [ext_resource type="Script" path="res://src/Stations/StationView.cs" id="15"]
+
+[ext_resource type="Script" path="res://src/Map/VegetationView.cs" id="16"]
+
+[ext_resource type="Script" path="res://src/Saves/SaveView.cs" id="17"]
 
 [sub_resource type="ShaderMaterial" id="ground"]
 shader = ExtResource("3")
@@ -46,7 +49,6 @@ script = ExtResource("2")
 
 [node name="Tracks" type="Node3D" parent="."]
 script = ExtResource("7")
-BallastTexture = ExtResource("10")
 
 [node name="Signals" type="Node3D" parent="." node_paths=PackedStringArray("Tracks")]
 script = ExtResource("11")
@@ -59,13 +61,14 @@ Signals = NodePath("../Signals")
 [node name="TrackPanel" type="CanvasLayer" parent="."]
 script = ExtResource("9")
 
-[node name="TrackTool" type="Node3D" parent="." node_paths=PackedStringArray("View", "SignalView", "Trains", "Panel", "Rig")]
+[node name="TrackTool" type="Node3D" parent="." node_paths=PackedStringArray("View", "SignalView", "Trains", "Panel", "Rig", "Plants")]
 script = ExtResource("8")
 View = NodePath("../Tracks")
 SignalView = NodePath("../Signals")
 Trains = NodePath("../Trains")
 Panel = NodePath("../TrackPanel")
 Rig = NodePath("../CameraRig")
+Plants = NodePath("../Vegetation")
 
 [node name="Tunnels" type="Node3D" parent="." node_paths=PackedStringArray("Terrain", "Tracks", "Panel", "Camera")]
 script = ExtResource("12")
@@ -79,6 +82,20 @@ GrassTexture = ExtResource("4")
 script = ExtResource("15")
 Tracks = NodePath("../Tracks")
 
+[node name="Vegetation" type="Node3D" parent="." node_paths=PackedStringArray("Terrain", "Tracks", "Rig")]
+script = ExtResource("16")
+Terrain = NodePath("../Terrain")
+Tracks = NodePath("../Tracks")
+Rig = NodePath("../CameraRig")
+
+[node name="Saves" type="Node" parent="." node_paths=PackedStringArray("Terrain", "Trains", "Panel", "Tool", "Rig")]
+script = ExtResource("17")
+Terrain = NodePath("../Terrain")
+Trains = NodePath("../Trains")
+Panel = NodePath("../TrackPanel")
+Tool = NodePath("../TrackTool")
+Rig = NodePath("../CameraRig")
+
 [node name="Sun" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-55, 20, 0)
 light_color = Color(1, 0.96, 0.88, 1)
@@ -86,7 +103,7 @@ light_color = Color(1, 0.96, 0.88, 1)
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("environment")
 
-[node name="Film" type="Node3D" parent="." node_paths=PackedStringArray("Trains", "Signals", "Tool", "Panel", "Rig", "Sun")]
+[node name="Film" type="Node3D" parent="." node_paths=PackedStringArray("Trains", "Signals", "Tool", "Panel", "Rig", "Sun", "Plants")]
 script = ExtResource("14")
 Trains = NodePath("../Trains")
 Signals = NodePath("../Signals")
@@ -94,3 +111,4 @@ Tool = NodePath("../TrackTool")
 Panel = NodePath("../TrackPanel")
 Rig = NodePath("../CameraRig")
 Sun = NodePath("../Sun")
+Plants = NodePath("../Vegetation")

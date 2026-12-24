@@ -96,6 +96,10 @@ public sealed class OverheadPlanner
     private bool IsFreeEnd(TrackSegment segment, bool end) =>
         !_network.Continuations(Towards(segment, end)).Any(t => IsWired(_network.Segments[t.SegmentId]));
 
+    /// <summary>Whether a neutral section ends here, at a wire with voltage.</summary>
+    private bool IsCut(TrackSegment segment, bool end) => segment.Equipment.Catenary == Catenary.Neutral
+        && _network.SegmentsAt(end ? segment.EndNode : segment.StartNode).Any(s => s.Equipment.Catenary.IsLive());
+
     private Dictionary<int, OverheadLine> PlanAll()
     {
         var wired = _tracks.Select(t => t.Segment).Where(IsWired).ToList();
@@ -111,6 +115,11 @@ public sealed class OverheadPlanner
         // Signals need masts at exact places, free ends nearly so. The rest makes do with what there is.
         var signals = _network.Signals.Values.Where(s => s.IsHung).GroupBy(s => s.NodeId)
             .ToDictionary(g => g.Key, g => g.Select(_network.HeadingOf).ToList());
+        // So does the electric sign at either end of a neutral section, on any side.
+        foreach (var segment in wired.Where(s => s.Equipment.Catenary == Catenary.Neutral))
+            foreach (bool end in new[] { false, true })
+                if (IsCut(segment, end))
+                    signals.TryAdd(end ? segment.EndNode : segment.StartNode, []);
         var held = new HashSet<int>();
         foreach (var segment in wired)
         {
@@ -174,7 +183,7 @@ public sealed class OverheadPlanner
             return new OverheadLine(s,
                 free[s.Id].Start && hangs.Count > 0 ? hangs[0].Along : 0f,
                 free[s.Id].End && hangs.Count > 0 ? hangs[^1].Along : s.Curve.Length,
-                _supports[s.Id].Select(x => x.Support).OrderBy(x => x.Along).ToList(), hangs);
+                _supports[s.Id].Select(x => x.Support).OrderBy(x => x.Along).ToList(), hangs, IsCut(s, false), IsCut(s, true));
         });
     }
 
@@ -325,9 +334,10 @@ public sealed class OverheadPlanner
                 s.Curve.PointAt(s.Curve.ClosestDistance(foot)).DistanceTo(foot) < clearance);
         }
 
-        // Masts stand on platforms only where they have to.
+        // Masts stand on platforms only where they have to, and in buildings hardly ever.
         bool IsOffPlatforms(float offset) =>
-            !_network.Platforms.Values.Any(p => p.Locate(centre + right * offset, PlatformMargin) != null);
+            !_network.Platforms.Values.Any(p => p.Locate(centre + right * offset, PlatformMargin) != null)
+            && !_network.Buildings.Values.Any(b => b.Contains(centre + right * offset, PlatformMargin));
 
         var group = GroupAround(segment, at, centre, heading, local);
         var wired = group.Where(c => IsWired(c.Segment)).ToList();

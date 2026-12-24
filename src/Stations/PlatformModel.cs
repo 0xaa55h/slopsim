@@ -28,7 +28,7 @@ public partial class PlatformModel : Node3D
     // The roof starts this far from the ends.
     private const float RoofFrom = 3f;
     // Height of a name board for its width.
-    private const float BoardShape = 0.23f;
+    private const float BoardShape = 0.30f;
 
     private static readonly StandardMaterial3D Paving = Textured("paving", 1.6f);
     private static readonly StandardMaterial3D Gravel = Textured("gravel", 4f);
@@ -55,17 +55,20 @@ public partial class PlatformModel : Node3D
 
     private readonly Platform _platform;
     private readonly IReadOnlyList<Vector2> _dips;
+    private readonly FarSide _far;
+    private readonly string _station;
     private readonly LongMesh _strips = new();
     private readonly ModelBuilder _parts = new();
     private readonly Random _random;
 
     private float Length => _platform.Length;
-    private float Width => _platform.Width;
-    private float Middle => _platform.Width / 2f;
+    /// <summary>Metres across at a place along the platform.</summary>
+    private delegate float Line(float along);
 
-    public PlatformModel(Platform platform, IReadOnlyList<Vector2> dips)
+    /// <param name="station">The name on its signs.</param>
+    public PlatformModel(Platform platform, IReadOnlyList<Vector2> dips, FarSide far, string station)
     {
-        (_platform, _dips) = (platform, dips);
+        (_platform, _dips, _far, _station) = (platform, dips, far, station);
         _random = new Random(platform.Id);
         Name = $"Platform{platform.Id}";
         if (platform.Style == StationStyle.Modern)
@@ -77,8 +80,26 @@ public partial class PlatformModel : Node3D
     }
 
     // Godot needs one without parameters.
-    public PlatformModel() : this(new Platform(0, 1, [new TrackCurve(Vector2.Zero, 0f, 20f, 0f)], 1, 4f, false, StationStyle.Modern, false), [])
+    public PlatformModel() : this(new Platform(0, 1, [new TrackCurve(Vector2.Zero, 0f, 20f, 0f)], 1, 4f, StationStyle.Modern, false), [], FarSide.Free, "")
     {
+    }
+
+    private float WidthAt(float along) => _platform.WidthAt(along);
+    private float MiddleAt(float along) => _platform.WidthAt(along) / 2f;
+
+    /// <summary>Where furniture stands: in the middle between two tracks, otherwise along the back.</summary>
+    private float Behind(float along, float fromBack) => _far.HasTrack(along) ? MiddleAt(along) : WidthAt(along) - fromBack;
+
+    private static Line Near(float across) => _ => across;
+    private Line Far(float across) => along => WidthAt(along) - across;
+
+    /// <summary>The platform cut where a track along its far edge begins or ends.</summary>
+    private IEnumerable<(List<float> Stations, bool HasTrack)> Parts(List<float> stations)
+    {
+        var cuts = _far.Tracks.SelectMany(t => new[] { t.X, t.Y }).Prepend(0f).Append(Length).Distinct().Order().ToList();
+        foreach (var (from, to) in cuts.Zip(cuts.Skip(1)))
+            if (to - from > 0.01f)
+                yield return ([from, .. stations.Where(s => s > from + 0.005f && s < to - 0.005f), to], _far.HasTrack((from + to) / 2f));
     }
 
     private float HeightAt(float along) => _platform.HeightAt(along, _dips);
@@ -113,6 +134,8 @@ public partial class PlatformModel : Node3D
                 stations.Add(before + curve.Length * i / steps);
             before += curve.Length;
         }
+        if (withRamps && _platform.Widths is { } widths)
+            stations.AddRange(widths.Select((_, i) => Length * i / (widths.Count - 1)));
         if (withRamps)
             foreach (var dip in _dips)
                 stations.AddRange([dip.X - _platform.RampLength, dip.X, dip.Y, dip.Y + _platform.RampLength]);
@@ -131,24 +154,26 @@ public partial class PlatformModel : Node3D
     /// A strip all along the platform between two lines, each given by metres across and metres
     /// below the surface; null is the ground.
     /// </summary>
-    private void Strip(Material material, List<float> stations, float acrossA, float? belowA, float acrossB, float? belowB, Vector2 outward)
+    private void Strip(Material material, List<float> stations, Line acrossA, float? belowA, Line acrossB, float? belowB, Vector2 outward)
     {
-        float width = new Vector2(acrossB - acrossA, (belowA ?? _platform.Top) - (belowB ?? _platform.Top)).Length();
         for (int i = 0; i + 1 < stations.Count; i++)
         {
             float from = stations[i], to = stations[i + 1];
-            Vector3 Point(float along, float across, float? below) => At(along, across, below is { } depth ? HeightAt(along) - depth : 0f);
+            float start = acrossA(from);
+            float width = new Vector2(acrossB(from) - start, (belowA ?? _platform.Top) - (belowB ?? _platform.Top)).Length();
+            Vector3 Point(float along, Line across, float? below) => At(along, across(along), below is { } depth ? HeightAt(along) - depth : 0f);
             var frame = FrameAt(from, 0f, 0f);
             _strips.Face(material, Point(from, acrossA, belowA), Point(to, acrossA, belowA), Point(to, acrossB, belowB), Point(from, acrossB, belowB),
-                new Vector2(from, acrossA), new Vector2(to, acrossA + width), frame.Basis * new Vector3(outward.X, outward.Y, 0f));
+                new Vector2(from, start), new Vector2(to, start + width), frame.Basis * new Vector3(outward.X, outward.Y, 0f));
         }
     }
 
-    private void EndWalls(Material material, float from, float to)
+    private void EndWalls(Material material, float inset)
     {
         foreach (bool end in new[] { false, true })
         {
             float along = end ? Length : 0f;
+            float from = inset, to = WidthAt(along) - (_far.HasTrack(along) ? inset : 0f);
             var (curve, at) = _platform.CurveAt(along);
             var outward = TrackMesher.ToWorld(TrackCurve.Direction(curve.HeadingAt(at))) * (end ? 1f : -1f);
             _strips.Face(material, At(along, from, 0f), At(along, to, 0f), At(along, to, HeightAt(along)), At(along, from, HeightAt(along)),
@@ -161,7 +186,7 @@ public partial class PlatformModel : Node3D
         var stations = Stations(0f, Length, 3f, true);
         float inner = CopingWidth + TactileWidth + LineWidth;
         // Mirrored if there is a track on the other side too.
-        void Edge(Func<float, float> across, float outward)
+        void Edge(List<float> stations, Func<float, Line> across, float outward)
         {
             Strip(Coping, stations, across(0f), 0f, across(CopingWidth), 0f, Vector2.Down);
             Strip(Coping, stations, across(0f), 0f, across(0f), CopingDepth, new Vector2(outward, 0f));
@@ -174,32 +199,34 @@ public partial class PlatformModel : Node3D
             }
             Strip(YellowLine, stations, across(inner - LineWidth), 0f, across(inner), 0f, Vector2.Down);
             // Joints between the wall's blocks.
-            foreach (float along in TrackMesher.Spread(Length, 2f))
+            foreach (float along in TrackMesher.Spread(Length, 2f).Where(a => a >= stations[0] && a <= stations[^1]))
             {
                 float height = HeightAt(along) - CopingDepth;
-                _parts.Box(Moved(FrameAt(along, across(0.12f), 0f), 0f, height / 2f, 0f), new Vector3(0.03f, height, 0.05f), Joint);
+                _parts.Box(Moved(FrameAt(along, across(0.12f)(along), 0f), 0f, height / 2f, 0f), new Vector3(0.03f, height, 0.05f), Joint);
             }
         }
 
-        Edge(a => a, -1f);
-        float back = Width;
-        if (_platform.IsIsland)
+        Edge(stations, Near, -1f);
+        foreach (var (part, hasTrack) in Parts(stations))
         {
-            Edge(a => Width - a, 1f);
-            back = Width - inner;
+            if (hasTrack)
+            {
+                Edge(part, Far, 1f);
+            }
+            else
+            {
+                Strip(Wall, part, Far(0f), 0f, Far(0f), null, new Vector2(1f, 0f));
+                float from = part[0], length = part[^1] - from;
+                Railing(Enumerable.Range(0, Mathf.CeilToInt(length / 2f) + 1).Select(i => from + length * i / Mathf.CeilToInt(length / 2f))
+                    .Select(a => (a, WidthAt(a) - 0.08f)).ToList(), true);
+            }
+            Strip(Paving, part, Near(inner), 0f, Far(hasTrack ? inner : 0f), 0f, Vector2.Down);
         }
-        else
-        {
-            Strip(Wall, stations, Width, 0f, Width, null, new Vector2(1f, 0f));
-        }
-        Strip(Paving, stations, inner, 0f, back, 0f, Vector2.Down);
-        EndWalls(Wall, 0.12f, _platform.IsIsland ? Width - 0.12f : Width);
+        EndWalls(Wall, 0.12f);
 
-        if (!_platform.IsIsland)
-            Railing(TrackMesher.Spread(Length, Length / Mathf.CeilToInt(Length / 2f)).Select(a => (a, Width - 0.08f)).ToList());
         foreach (float along in new[] { 0.08f, Length - 0.08f })
             if (!IsLowered(along))
-                Railing([(along, 0.95f), (along, Middle), (along, _platform.IsIsland ? Width - 0.95f : Width - 0.08f)]);
+                Railing([(along, 0.95f), (along, MiddleAt(along)), (along, WidthAt(along) - (_far.HasTrack(along) ? 0.95f : 0.08f))], false);
 
         if (_platform.HasRoof && Length > 2f * RoofFrom + PillarSpacing)
             BuildRoof();
@@ -210,9 +237,11 @@ public partial class PlatformModel : Node3D
     }
 
     /// <summary>Posts with two rails, left out where people cross.</summary>
-    private void Railing(IReadOnlyList<(float Along, float Across)> posts)
+    /// <param name="hasDoors">It runs along the back, where buildings may open onto the platform.</param>
+    private void Railing(IReadOnlyList<(float Along, float Across)> posts, bool hasDoors)
     {
-        bool IsOpen(float along) => _dips.Any(d => along > d.X - 0.2f && along < d.Y + 0.2f);
+        bool IsOpen(float along) => _dips.Any(d => along > d.X - 0.2f && along < d.Y + 0.2f)
+            || hasDoors && _far.Doors.Any(d => along > d.X && along < d.Y);
         for (int i = 0; i < posts.Count; i++)
         {
             var (along, across) = posts[i];
@@ -228,7 +257,7 @@ public partial class PlatformModel : Node3D
         }
     }
 
-    private float RoofEdge => Mathf.Min(RoofMost, RoofLow + (Middle - RoofInset) * 0.28f);
+    private static float RoofEdge(float middle) => Mathf.Min(RoofMost, RoofLow + (middle - RoofInset) * 0.28f);
 
     /// <summary>Height above the ground that is free below a platform's roof and its beams, or null if no roof is there.</summary>
     public static float? RoofOver(Platform platform, float along, float across)
@@ -237,9 +266,8 @@ public partial class PlatformModel : Node3D
         if (!platform.HasRoof || platform.Length <= 2f * RoofFrom + PillarSpacing
             || along < RoofFrom - margin || along > platform.Length - RoofFrom + margin)
             return null;
-        float middle = platform.Width / 2f;
-        float edge = Mathf.Min(RoofMost, RoofLow + (middle - RoofInset) * 0.28f);
-        return platform.Top + Mathf.Lerp(RoofLow, edge, Mathf.Clamp(Mathf.Abs(across - middle) / (middle - RoofInset), 0f, 1f)) - beams;
+        float middle = platform.WidthAt(along) / 2f;
+        return platform.Top + Mathf.Lerp(RoofLow, RoofEdge(middle), Mathf.Clamp(Mathf.Abs(across - middle) / (middle - RoofInset), 0f, 1f)) - beams;
     }
 
     private void BuildRoof()
@@ -250,57 +278,68 @@ public partial class PlatformModel : Node3D
         float top = _platform.Top;
         foreach (int way in new[] { -1, 1 })
         {
-            float outer = Middle + way * (Middle - RoofInset);
+            float Outer(float along) => MiddleAt(along) + way * (MiddleAt(along) - RoofInset);
             for (int i = 0; i + 1 < stations.Count; i++)
             {
                 var (a, b) = (stations[i], stations[i + 1]);
+                float middleA = MiddleAt(a), middleB = MiddleAt(b), outerA = Outer(a), outerB = Outer(b);
+                float edgeA = top + RoofEdge(middleA), edgeB = top + RoofEdge(middleB);
                 // Corrugated sheets, seen from afar as light and darker stripes.
                 var color = i % 2 == 0 ? Sheet : Sheet.Darkened(0.10f);
                 foreach (var (lift, up, tone) in new[] { (thickness, 1f, color), (0f, -1f, color.Darkened(0.12f)) })
-                    _parts.Face(At(a, Middle, top + RoofLow + lift), At(b, Middle, top + RoofLow + lift), At(b, outer, top + RoofEdge + lift),
-                        At(a, outer, top + RoofEdge + lift), Vector3.Up * up, tone);
-                _parts.Face(At(a, outer, top + RoofEdge), At(b, outer, top + RoofEdge), At(b, outer, top + RoofEdge + thickness),
-                    At(a, outer, top + RoofEdge + thickness), FrameAt(a, 0f, 0f).Basis.X * way, Steel);
+                    _parts.Face(At(a, middleA, top + RoofLow + lift), At(b, middleB, top + RoofLow + lift), At(b, outerB, edgeB + lift),
+                        At(a, outerA, edgeA + lift), Vector3.Up * up, tone);
+                _parts.Face(At(a, outerA, edgeA), At(b, outerB, edgeB), At(b, outerB, edgeB + thickness),
+                    At(a, outerA, edgeA + thickness), FrameAt(a, 0f, 0f).Basis.X * way, Steel);
                 // Beams along the roof.
-                float half = Mathf.Lerp(Middle, outer, 0.6f), under = Mathf.Lerp(RoofLow, RoofEdge, 0.6f) - 0.05f;
-                _parts.Bar(At(a, half, top + under), At(b, half, top + under), 0.10f, Dark);
+                _parts.Bar(At(a, Mathf.Lerp(middleA, outerA, 0.6f), Mathf.Lerp(top + RoofLow, edgeA, 0.6f) - 0.05f),
+                    At(b, Mathf.Lerp(middleB, outerB, 0.6f), Mathf.Lerp(top + RoofLow, edgeB, 0.6f) - 0.05f), 0.10f, Dark);
                 if (way > 0)
-                    _parts.Bar(At(a, Middle, top + RoofLow), At(b, Middle, top + RoofLow), 0.16f, Steel);
+                    _parts.Bar(At(a, middleA, top + RoofLow), At(b, middleB, top + RoofLow), 0.16f, Steel);
             }
             foreach (float end in new[] { from, to })
-                _parts.Bar(At(end, Middle, top + RoofLow + 0.03f), At(end, outer, top + RoofEdge + 0.03f), 0.10f, Steel);
+                _parts.Bar(At(end, MiddleAt(end), top + RoofLow + 0.03f), At(end, Outer(end), top + RoofEdge(MiddleAt(end)) + 0.03f), 0.10f, Steel);
         }
 
         var pillars = TrackMesher.Spread(to - from, PillarSpacing).Select(a => ClearOfPeople(from + a)).ToList();
         for (int i = 0; i < pillars.Count; i++)
         {
-            float along = pillars[i], foot = HeightAt(along);
-            var frame = FrameAt(along, Middle, 0f);
+            float along = pillars[i], foot = HeightAt(along), middle = MiddleAt(along), edge = RoofEdge(middle);
+            var frame = FrameAt(along, middle, 0f);
             _parts.Box(Moved(frame, 0f, (foot + top + RoofLow) / 2f, 0f), new Vector3(0.20f, top + RoofLow - foot, 0.26f), Dark);
             _parts.Box(Moved(frame, 0f, foot + 0.08f, 0f), new Vector3(0.36f, 0.16f, 0.42f), Dark);
             foreach (int way in new[] { -1, 1 })
             {
-                float reach = way * (Middle - RoofInset - 0.25f);
-                Bar(frame, new Vector3(0f, top + RoofLow - 0.35f, 0f), new Vector3(reach, top + RoofEdge - 0.12f, 0f), 0.14f, Dark);
+                float reach = way * (middle - RoofInset - 0.25f);
+                Bar(frame, new Vector3(0f, top + RoofLow - 0.35f, 0f), new Vector3(reach, top + edge - 0.12f, 0f), 0.14f, Dark);
                 // Lamps halfway to the next pillar.
                 if (i + 1 < pillars.Count)
-                    Lamp((along + pillars[i + 1]) / 2f, Middle + way * (Middle - RoofInset) * 0.35f, top + Mathf.Lerp(RoofLow, RoofEdge, 0.35f) - 0.04f);
+                    Lamp((along + pillars[i + 1]) / 2f, middle + way * (middle - RoofInset) * 0.35f, top + Mathf.Lerp(RoofLow, edge, 0.35f) - 0.04f);
+            }
+            // To be read from the trains.
+            if (i % 3 == 1 && i + 1 < pillars.Count)
+            {
+                float between = (along + pillars[i + 1]) / 2f;
+                var hung = FrameAt(between, MiddleAt(between), 0f);
+                NameBoard(hung, top + 2.55f, 2.4f, Mathf.Pi / 2f);
+                foreach (float at in new[] { -0.9f, 0.9f })
+                    Bar(hung, new Vector3(0f, top + 2.85f, at), new Vector3(0f, top + RoofLow, at), 0.04f, Dark);
             }
             if (i % 2 == 0)
                 Sector(frame, foot, top, (char)('A' + Math.Min(i / 2, 25)));
-            else if (i % 4 == 1 && Width >= 4.5f)
+            else if (i % 4 == 1 && 2f * middle >= 4.5f)
                 Departures(along, top);
             if (i % 2 == 1 && !IsLowered(along - 2.2f, 1.2f) && along > 5f)
-                Bench(along - 2.2f, Middle);
+                Bench(along - 2.2f, MiddleAt(along - 2.2f));
         }
         foreach (bool end in new[] { false, true })
         {
             float along = end ? to - 0.1f : from + 0.1f;
             const float post = 2.2f;
-            float board = Mathf.Min(2.4f, Width - 1.4f);
-            NameBoard(FrameAt(along, Middle, 0f), top + post + board * BoardShape / 2f, board, $"Nástupiště {_platform.Number}", 0f, White);
+            float board = Mathf.Min(2.4f, WidthAt(along) - 1.4f);
+            NameBoard(FrameAt(along, MiddleAt(along), 0f), top + post + board * BoardShape / 2f, board, 0f);
             if (!IsLowered(along))
-                _parts.Box(Moved(FrameAt(along, Middle, 0f), 0f, top + post / 2f, 0f), new Vector3(0.18f, post, 0.10f), White);
+                _parts.Box(Moved(FrameAt(along, MiddleAt(along), 0f), 0f, top + post / 2f, 0f), new Vector3(0.18f, post, 0.10f), White);
         }
     }
 
@@ -335,7 +374,8 @@ public partial class PlatformModel : Node3D
     {
         foreach (int way in new[] { -1, 1 })
         {
-            var frame = FrameAt(along, Middle + way * (Middle - RoofInset) * 0.55f, 0f);
+            float middle = MiddleAt(along);
+            var frame = FrameAt(along, middle + way * (middle - RoofInset) * 0.55f, 0f);
             const float up = 2.55f;
             _parts.Box(Moved(frame, 0f, top + up, 0f), new Vector3(1.3f, 0.42f, 0.16f), Blue.Darkened(0.35f));
             foreach (float at in new[] { -0.5f, 0.5f })
@@ -354,14 +394,13 @@ public partial class PlatformModel : Node3D
     /// <summary>Lamps, benches and signs of a platform without a roof.</summary>
     private void FurnishOpen()
     {
-        float behind = _platform.IsIsland ? Middle : Width - 0.5f;
         var lamps = TrackMesher.Spread(Length, 25f).ToList();
         for (int i = 0; i < lamps.Count; i++)
         {
             float along = ClearOfPeople(lamps[i]), foot = HeightAt(along);
-            var frame = FrameAt(along, behind, foot);
+            var frame = FrameAt(along, Behind(along, 0.5f), foot);
             _parts.Cylinder(frame.Origin, frame * new Vector3(0f, 5f, 0f), 0.06f, Steel, 8);
-            foreach (int way in _platform.IsIsland ? new[] { -1, 1 } : [-1])
+            foreach (int way in _far.HasTrack(along) ? new[] { -1, 1 } : [-1])
             {
                 Bar(frame, new Vector3(0f, 4.95f, 0f), new Vector3(way * 0.9f, 5.05f, 0f), 0.06f, Steel);
                 _parts.Box(Moved(frame, way * 0.75f, 5.03f, 0f), new Vector3(0.6f, 0.07f, 0.24f), Dark);
@@ -370,30 +409,36 @@ public partial class PlatformModel : Node3D
             }
             float bench = along + 6f;
             if (bench < Length - 1.5f && !IsLowered(bench, 1.2f))
-                Bench(bench, _platform.IsIsland ? Middle : Width - 0.6f);
+                Bench(bench, Behind(bench, 0.6f));
         }
         int signs = Mathf.Max(1, Mathf.RoundToInt(Length / 80f));
         foreach (float at in TrackMesher.Spread(Length, Length / signs))
         {
             // Not at the lamp that may stand in the middle.
             float along = ClearOfPeople(at + 3f), foot = HeightAt(along);
-            var frame = FrameAt(along, behind, foot);
+            var frame = FrameAt(along, Behind(along, 0.5f), foot);
             foreach (float post in new[] { -1f, 1f })
                 Bar(frame, new Vector3(0f, 0f, post), new Vector3(0f, 2.9f, post), 0.08f, Steel);
-            NameBoard(frame, 2.6f, 2.4f, $"Nástupiště {_platform.Number}", Mathf.Pi / 2f, White);
+            NameBoard(frame, 2.6f, 2.4f, Mathf.Pi / 2f);
         }
     }
 
-    /// <summary>A blue board with a pale rim, to be read from both sides.</summary>
-    private void NameBoard(Transform3D frame, float up, float width, string text, float turn, Color ink)
+    /// <summary>A blue board with a pale rim, to be read from both sides: the station's name, and below it the platform's number.</summary>
+    private void NameBoard(Transform3D frame, float up, float width, float turn)
     {
+        bool isOld = _platform.Style == StationStyle.Old;
+        string name = isOld ? _station.ToUpperInvariant() : _station;
+        string note = $"{(isOld ? "nástupiště" : "Nástupiště")} {(isOld ? Roman(_platform.Number) : _platform.Number.ToString())}";
+        // Letters are a little more than half as wide as they are tall.
+        float tall = Mathf.Min(width * 0.15f, (width - 0.2f) / (0.62f * Mathf.Max(name.Length, 1)));
         var board = Moved(frame, 0f, up, 0f) * new Transform3D(new Basis(Vector3.Up, turn), Vector3.Zero);
         float height = width * BoardShape;
         _parts.Box(board, new Vector3(width, height, 0.06f), White);
         foreach (int face in new[] { -1, 1 })
         {
             _parts.Box(Moved(board, 0f, 0f, face * 0.025f), new Vector3(width - 0.06f, height - 0.06f, 0.03f), Blue);
-            AddLabel(text, Moved(board, 0f, 0f, face * 0.05f), face > 0 ? 0f : Mathf.Pi, width * 0.155f, ink);
+            AddLabel(name, Moved(board, 0f, height * 0.13f, face * 0.05f), face > 0 ? 0f : Mathf.Pi, tall, White);
+            AddLabel(note, Moved(board, 0f, -height * 0.29f, face * 0.05f), face > 0 ? 0f : Mathf.Pi, width * 0.07f, White);
         }
     }
 
@@ -420,7 +465,7 @@ public partial class PlatformModel : Node3D
 
     private void GritBin(float along)
     {
-        var frame = FrameAt(along, Middle, HeightAt(along));
+        var frame = FrameAt(along, MiddleAt(along), HeightAt(along));
         _parts.Box(Moved(frame, 0f, 0.36f, 0f), new Vector3(0.62f, 0.64f, 1.0f), Yellow);
         _parts.Box(Moved(frame, 0f, 0.74f, 0f), new Vector3(0.74f, 0.14f, 1.14f), Yellow.Lightened(0.1f));
     }
@@ -428,47 +473,43 @@ public partial class PlatformModel : Node3D
     private void BuildOld()
     {
         var stations = Stations(0f, Length, 3f, true);
-        float back = Width;
-        void Edge(Func<float, float> across, float outward)
+        void Edge(List<float> stations, Func<float, Line> across, float outward)
         {
             Strip(OldEdge, stations, across(0f), 0f, across(OldCoping), 0f, Vector2.Down);
             Strip(OldEdge, stations, across(0f), 0f, across(0f), 0.16f, new Vector2(outward, 0f));
             Strip(OldEdge, stations, across(0f), 0.16f, across(0.06f), 0.16f, Vector2.Up);
             Strip(OldWall, stations, across(0.06f), 0.16f, across(0.06f), null, new Vector2(outward, 0f));
             // The blocks of the edge do not quite meet, and grass grows in some of the joints.
-            foreach (float along in TrackMesher.Spread(Length, 1.2f))
+            foreach (float along in TrackMesher.Spread(Length, 1.2f).Where(a => a >= stations[0] && a <= stations[^1]))
             {
                 if (_dips.Any(d => along > d.X && along < d.Y))
                     continue;
-                var frame = FrameAt(along, across(OldCoping / 2f), HeightAt(along));
+                var frame = FrameAt(along, across(OldCoping / 2f)(along), HeightAt(along));
                 _parts.Box(Moved(frame, 0f, -0.075f, 0f), new Vector3(OldCoping + 0.01f, 0.16f, 0.035f), OldJoint);
                 if (_random.NextSingle() < 0.22f)
-                    Tuft(along, across(OldCoping + 0.05f), 0.5f + _random.NextSingle());
+                    Tuft(along, across(OldCoping + 0.05f)(along), 0.5f + _random.NextSingle());
             }
         }
-        Edge(a => a, -1f);
-        if (_platform.IsIsland)
+        Edge(stations, Near, -1f);
+        foreach (var (part, hasTrack) in Parts(stations))
         {
-            Edge(a => Width - a, 1f);
-            back -= OldCoping;
+            if (hasTrack)
+                Edge(part, Far, 1f);
+            else
+                Strip(Gravel, part, Far(0f), 0f, Far(-OldSlope), null, new Vector2(0.4f, 1f));
+            Strip(Gravel, part, Near(OldCoping), 0f, Far(hasTrack ? OldCoping : 0f), 0f, Vector2.Down);
         }
-        else
-        {
-            Strip(Gravel, stations, Width, 0f, Width + OldSlope, null, new Vector2(0.4f, 1f));
-        }
-        Strip(Gravel, stations, OldCoping, 0f, back, 0f, Vector2.Down);
-        EndWalls(OldWall, 0.06f, _platform.IsIsland ? Width - 0.06f : Width);
+        EndWalls(OldWall, 0.06f);
 
-        float room = back - OldCoping;
+        float room = _platform.Width - 2f * OldCoping;
         for (int i = 0; i < Length * room / 14f; i++)
             Tuft(_random.NextSingle() * Length, OldCoping + _random.NextSingle() * room, 0.8f + _random.NextSingle());
 
-        float behind = _platform.IsIsland ? Middle : Width - 0.4f;
         var lamps = TrackMesher.Spread(Length, 35f).Select(ClearOfPeople).ToList();
         for (int i = 0; i < lamps.Count; i++)
         {
             float along = lamps[i];
-            var frame = FrameAt(along, behind, HeightAt(along));
+            var frame = FrameAt(along, Behind(along, 0.4f), HeightAt(along));
             _parts.Cylinder(frame.Origin, frame * new Vector3(0f, 4.4f, 0f), 0.07f, Steel, 8);
             Bar(frame, new Vector3(0f, 4.4f, 0f), new Vector3(-0.35f, 4.75f, 0f), 0.07f, Steel);
             Bar(frame, new Vector3(-0.35f, 4.75f, 0f), new Vector3(-0.95f, 4.80f, 0f), 0.07f, Steel);
@@ -476,12 +517,12 @@ public partial class PlatformModel : Node3D
             Vector3 On(float x, float z) => frame * new Vector3(-0.95f + x, 4.715f, z);
             _parts.Face(On(-0.25f, -0.1f), On(0.25f, -0.1f), On(0.25f, 0.1f), On(-0.25f, 0.1f), Vector3.Down, Lit, true);
             if (i == 0 || i == lamps.Count - 1)
-                NameBoard(frame, 3.0f, 1.7f, $"NÁSTUPIŠTĚ {Roman(_platform.Number)}", 0f, White);
+                NameBoard(frame, 3.0f, 2f, 0f);
             float bench = along + 5f;
-            if (Width >= 2.2f && bench < Length - 1.5f && !IsLowered(bench, 1.2f))
-                Bench(bench, _platform.IsIsland ? Middle : Width - 0.5f);
+            if (_platform.Width >= 2.2f && bench < Length - 1.5f && !IsLowered(bench, 1.2f))
+                Bench(bench, Behind(bench, 0.5f));
         }
-        if (!_platform.IsIsland && Width >= 2f)
+        if (_far.Tracks.Count == 0 && _far.Doors.Count == 0 && _platform.Width >= 2f)
             RustyRail();
     }
 
@@ -498,10 +539,10 @@ public partial class PlatformModel : Node3D
         for (int i = 0; i <= 4; i++)
         {
             float along = from + i * 2f, foot = HeightAt(along);
-            _parts.Bar(At(along, Width - 0.1f, foot), At(along, Width - 0.1f, foot + 1f), 0.05f, Rust);
+            _parts.Bar(At(along, WidthAt(along) - 0.1f, foot), At(along, WidthAt(along) - 0.1f, foot + 1f), 0.05f, Rust);
             if (i < 4)
                 foreach (float up in new[] { 0.5f, 1f })
-                    _parts.Bar(At(along, Width - 0.1f, foot + up), At(along + 2f, Width - 0.1f, foot + up), 0.05f, Rust);
+                    _parts.Bar(At(along, WidthAt(along) - 0.1f, foot + up), At(along + 2f, WidthAt(along + 2f) - 0.1f, foot + up), 0.05f, Rust);
         }
     }
 

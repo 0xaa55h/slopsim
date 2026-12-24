@@ -7,12 +7,13 @@ using Slopsim.Tracks;
 namespace Slopsim.Stations;
 
 /// <summary>A platform to build, if there is no problem. What there is of it can be shown in any case.</summary>
-public sealed record PlatformPlan(Platform? Platform, string? Problem)
+/// <param name="IsIsland">It lies between two tracks, with an edge along both.</param>
+public sealed record PlatformPlan(Platform? Platform, string? Problem, bool IsIsland = false)
 {
     public bool IsValid => Problem == null;
 }
 
-/// <summary>What the player wants. Without a width the platform fills the room up to the next track.</summary>
+/// <summary>What the player wants. The width is for platforms beside one track; between two they fill the room.</summary>
 public readonly record struct PlatformWish(StationStyle Style, bool HasRoof, float? Width);
 
 /// <summary>Finds the shape of a platform along a track, from where the player began to where the mouse is.</summary>
@@ -25,6 +26,10 @@ public static class PlatformPlanner
     // Tracks further apart than this do not share a platform.
     private const float WidestIsland = 14f;
     private const float EvenWithin = 0.3f;
+    // Sine of the angle within which two tracks run side by side.
+    private const float ParallelWithin = 0.03f;
+    // Metres it may get wider for every metre along.
+    private const float MostTaper = 0.2f;
 
     public static float LeastWidth(StationStyle style) => style == StationStyle.Modern ? 2.4f : 1.2f;
     private static float UsualWidth(StationStyle style) => style == StationStyle.Modern ? 4f : 3f;
@@ -40,24 +45,37 @@ public static class PlatformPlanner
             return new PlatformPlan(null, $"Kratší než {MinLength:0} m");
 
         int side = toward.Dot(TrackCurve.RightOf(path[0].Heading)) >= 0f ? 1 : -1;
-        var (width, isIsland, problem) = Measure(network, path, segments, side, wish);
-        var platform = new Platform(0, NextNumber(network), path, side, Mathf.Max(width, 0.5f), isIsland, wish.Style, wish.HasRoof);
+        var (widths, isIsland) = Measure(network, path, segments, side, wish);
+        float width = widths.Min(), needed = LeastWidth(wish.Style);
+        string? problem = width >= needed ? null
+            : FormattableString.Invariant($"Není tu místo: {Mathf.Max(0f, width):0.0} m, nejméně {needed:0.0} m").Replace('.', ',');
+        bool isEven = widths.Max() - width < EvenWithin || problem != null;
+        var platform = new Platform(0, 1, path, side, Mathf.Max(width, 0.5f), wish.Style, wish.HasRoof, isEven ? null : widths);
+        if (NamedStation.Near(network, NamedStation.PointsOf(platform)) is { } station)
+            platform = platform with { StationId = station.Id, Number = NextNumber(network, station.Id) };
         const float limit = TileGrid.HalfWorldSize;
         if (Points(platform).Any(p => Mathf.Abs(p.X) > limit || Mathf.Abs(p.Y) > limit))
             problem = "Mimo mapu";
-        return new PlatformPlan(platform, problem);
+        // Trains would have no power there to set off again.
+        if (segments.Select(id => network.Segments[id]).Where(s => s.Equipment.Catenary == Catenary.Neutral).Any(s => IsAlong(path, s.Curve)))
+            problem = "Nástupiště nesmí být u neutrálního úseku";
+        return new PlatformPlan(platform, problem, isIsland);
     }
 
-    private static int NextNumber(TrackNetwork network)
+    private static bool IsAlong(IReadOnlyList<TrackCurve> path, TrackCurve track) => path.SelectMany(c => Enumerable.Range(0, 11).Select(i => c.PointAt(c.Length * i / 10f)))
+        .Any(p => track.ClosestDistance(p) is var along && along > 0.5f && along < track.Length - 0.5f && track.PointAt(along).DistanceTo(p) < 0.1f);
+
+    private static int NextNumber(TrackNetwork network, int station)
     {
-        var taken = network.Platforms.Values.Select(p => p.Number).ToHashSet();
+        var taken = network.Platforms.Values.Where(p => p.StationId == station).Select(p => p.Number).ToHashSet();
         return Enumerable.Range(1, taken.Count + 1).First(n => !taken.Contains(n));
     }
 
     private static IEnumerable<Vector2> Points(Platform platform) =>
         from i in Enumerable.Range(0, 11)
-        from across in new[] { 0f, platform.Width }
-        select platform.PointAt(platform.Length * i / 10f, across);
+        let along = platform.Length * i / 10f
+        from across in new[] { 0f, platform.WidthAt(along) }
+        select platform.PointAt(along, across);
 
     /// <summary>
     /// The way along the tracks that ends nearest to the mouse. The mouse may well be closer to
@@ -97,31 +115,40 @@ public static class PlatformPlanner
         return best;
     }
 
-    /// <summary>How wide it can be, and whether it reaches the edge of another track all along.</summary>
-    private static (float Width, bool IsIsland, string? Problem) Measure(
+    /// <summary>
+    /// Its width at even steps, and whether it lies between two tracks. There it reaches both, also
+    /// where one of them comes nearer; where the other one leads away it stays as wide as it was.
+    /// </summary>
+    private static (IReadOnlyList<float> Widths, bool IsIsland) Measure(
         TrackNetwork network, IReadOnlyList<TrackCurve> path, HashSet<int> own, int side, PlatformWish wish)
     {
-        float edge = Platform.EdgeBeside(path);
-        float least = float.PositiveInfinity, most = 0f;
-        bool onlyTracks = true;
-        foreach (var curve in path)
+        float edge = Platform.EdgeBeside(path), length = path.Sum(c => c.Length);
+        int steps = Mathf.Max(1, Mathf.CeilToInt(length / SampleStep));
+        // Only its line along the track matters here.
+        var line = new Platform(0, 0, path, side, 1f, wish.Style, false);
+        var rooms = new List<(float Room, bool IsTrack, bool IsParallel)>();
+        for (int i = 0; i <= steps; i++)
         {
-            int steps = Mathf.Max(1, Mathf.CeilToInt(curve.Length / SampleStep));
-            for (int i = 0; i <= steps; i++)
-            {
-                float along = curve.Length * i / steps;
-                var (room, isTrack) = RoomAt(network, curve.PointAt(along), TrackCurve.RightOf(curve.HeadingAt(along)) * side, edge, own);
-                (least, most) = (Mathf.Min(least, room), Mathf.Max(most, room));
-                onlyTracks &= isTrack;
-            }
+            var (curve, along) = line.CurveAt(length * i / steps);
+            float heading = curve.HeadingAt(along);
+            var outward = TrackCurve.RightOf(heading) * side;
+            var (room, isTrack) = RoomAt(network, curve.PointAt(along), outward, edge, own);
+            bool isParallel = isTrack && network.Find(curve.PointAt(along) + outward * (2f * edge + room), edge) is { } beside
+                && Mathf.Abs(Mathf.Sin(network.Segments[beside.SegmentId].Curve.HeadingAt(beside.Distance) - heading)) < ParallelWithin;
+            rooms.Add((room, isTrack, isParallel));
         }
-        bool hasTrackBeside = onlyTracks && most - least < EvenWithin;
-        float wanted = wish.Width ?? (hasTrackBeside ? least : UsualWidth(wish.Style));
-        float width = Mathf.Min(wanted, least);
-        float needed = LeastWidth(wish.Style);
-        string? problem = width >= needed ? null
-            : FormattableString.Invariant($"Není tu místo: {Mathf.Max(0f, width):0.0} m, nejméně {needed:0.0} m").Replace('.', ',');
-        return (width, hasTrackBeside && width >= least - 0.01f, problem);
+        // A single place may be parallel by chance, as in the middle of a bend.
+        bool isIsland = rooms.Count(r => r.IsParallel) >= rooms.Count / 4f;
+        float most = isIsland ? rooms.Where(r => r.IsParallel).Max(r => r.Room) : wish.Width ?? UsualWidth(wish.Style);
+        var widths = rooms.Select(r => Mathf.Min(r.Room, most)).ToArray();
+        if (!isIsland)
+            return (Enumerable.Repeat(widths.Min(), 2).ToList(), false);
+        float taper = MostTaper * length / steps;
+        for (int i = 1; i < widths.Length; i++)
+            widths[i] = Mathf.Min(widths[i], widths[i - 1] + taper);
+        for (int i = widths.Length - 2; i >= 0; i--)
+            widths[i] = Mathf.Min(widths[i], widths[i + 1] + taper);
+        return (widths, true);
     }
 
     /// <summary>Metres from the edge to whatever is in the way on that side.</summary>
@@ -138,7 +165,7 @@ public static class PlatformPlanner
         bool IsBuiltUp(float across)
         {
             var point = centre + outward * (edge + across);
-            return network.Platforms.Values.Any(p => p.Locate(point) != null) || network.Obstacles.Any(o => o.HasPoint(point));
+            return network.Platforms.Values.Any(p => p.Locate(point) != null) || network.Buildings.Values.Any(b => b.Contains(point)) || network.Obstacles.Any(o => o.HasPoint(point));
         }
 
         for (float across = 0f; across <= WidestIsland; across += step)

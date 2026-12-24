@@ -113,6 +113,8 @@ public static class CrosswalkPlanner
             return Refuse("Musí končit mezi kolejemi");
         if (network.Obstacles.Any(o => o.HasPoint(made.From) || o.HasPoint(made.To)))
             return Refuse("Vede do kopce u tunelu");
+        if (network.Buildings.Values.Any(b => b.Contains(made.From) || b.Contains(made.To)))
+            return Refuse("Vede do budovy");
         for (float along = 0f; along <= made.Length; along += 0.5f)
             if (network.Crosswalks.Values.Any(c => c.Contains(made.PointAt(along), Crosswalk.HalfWidth + 0.1f)))
                 return Refuse("Tady už přechod je");

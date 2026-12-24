@@ -16,6 +16,7 @@ public partial class SignalView : Node3D
 
     public Interlocking Interlocking { get; private set; } = null!;
     public SignalPaint Paint { get; } = new();
+    public ElectricSignView ElectricSigns { get; private set; } = null!;
 
     private readonly Dictionary<TrackSignal, (SignalMount Mount, float Ground, float? Room, bool IsFaced, SignalModel Model)> _models = new();
     private Node3D _ribbons = new();
@@ -37,6 +38,7 @@ public partial class SignalView : Node3D
         Interlocking = new Interlocking(Tracks.Network);
         Interlocking.Changed += Refresh;
         AddChild(_ribbons);
+        AddChild(ElectricSigns = new ElectricSignView(Tracks, Interlocking));
     }
 
     public override void _Process(double delta)

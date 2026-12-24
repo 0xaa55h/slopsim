@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Godot;
+using Slopsim.Map;
 using Slopsim.Signals;
 using Slopsim.Stations;
 
@@ -34,8 +35,17 @@ public sealed record TrackAnchor(
     public static TrackAnchor Free(Vector2 position) => new(position, []);
 }
 
+/// <summary>A part of a segment, in metres from its start, and what it is to be fitted with.</summary>
+public readonly record struct RefitPart(int SegmentId, float From, float To, TrackEquipment Equipment);
+
 /// <summary>One new track: where it starts and ends, and the curves between.</summary>
 public sealed record TrackJob(TrackAnchor Start, TrackAnchor End, IReadOnlyList<TrackCurve> Curves);
+
+/// <summary>Everything a network consists of, to be kept in a file.</summary>
+public sealed record SavedNetwork(
+    IReadOnlyList<TrackNode> Nodes, IReadOnlyList<TrackSegment> Segments, IReadOnlyList<TrackSignal> Signals, IReadOnlyList<Platform> Platforms,
+    IReadOnlyList<Crosswalk> Crosswalks, IReadOnlyList<StationBuilding> Buildings, IReadOnlyList<NamedStation> Stations,
+    IReadOnlyList<Vector2> BareSpots, int NextId, IReadOnlyList<Plant>? Planted = null, IReadOnlyList<Vector2>? Felled = null);
 
 /// <summary>Joints, segments, signals and what belongs to stations, with undo. Segments are immutable: any change makes a new record.</summary>
 public sealed class TrackNetwork
@@ -46,15 +56,25 @@ public sealed class TrackNetwork
         ImmutableDictionary<int, TrackSignal> Signals,
         ImmutableDictionary<int, Platform> Platforms,
         ImmutableDictionary<int, Crosswalk> Crosswalks,
-        ImmutableList<Vector2> BareSpots);
+        ImmutableDictionary<int, StationBuilding> Buildings,
+        ImmutableDictionary<int, NamedStation> Stations,
+        ImmutableList<Vector2> BareSpots,
+        ImmutableHashSet<Plant> Planted,
+        ImmutableHashSet<Vector2I> Felled);
 
-    private State _state = new(
+    private static readonly State Empty = new(
         ImmutableDictionary<int, TrackNode>.Empty,
         ImmutableDictionary<int, TrackSegment>.Empty,
         ImmutableDictionary<int, TrackSignal>.Empty,
         ImmutableDictionary<int, Platform>.Empty,
         ImmutableDictionary<int, Crosswalk>.Empty,
-        ImmutableList<Vector2>.Empty);
+        ImmutableDictionary<int, StationBuilding>.Empty,
+        ImmutableDictionary<int, NamedStation>.Empty,
+        ImmutableList<Vector2>.Empty,
+        ImmutableHashSet<Plant>.Empty,
+        ImmutableHashSet<Vector2I>.Empty);
+
+    private State _state = Empty;
     // From a track to the masts that belong to it.
     private const float MastReach = 4f;
 
@@ -74,9 +94,18 @@ public sealed class TrackNetwork
     public IReadOnlyDictionary<int, TrackSignal> Signals => _state.Signals;
     public IReadOnlyDictionary<int, Platform> Platforms => _state.Platforms;
     public IReadOnlyDictionary<int, Crosswalk> Crosswalks => _state.Crosswalks;
+    public IReadOnlyDictionary<int, StationBuilding> Buildings => _state.Buildings;
+    /// <summary>The names of stations, which come and go with their platforms and buildings.</summary>
+    public IReadOnlyDictionary<int, NamedStation> Stations => _state.Stations;
 
     /// <summary>Where the player wants no mast of the catenary.</summary>
     public IReadOnlyList<Vector2> BareSpots => _state.BareSpots;
+
+    /// <summary>Trees and bushes the player has planted.</summary>
+    public IReadOnlySet<Plant> Planted => _state.Planted;
+
+    /// <summary>The cells of those that grew by themselves until the player felled them.</summary>
+    public IReadOnlySet<Vector2I> Felled => _state.Felled;
 
     /// <summary>Ground no track may cross.</summary>
     public IReadOnlyList<Rect2> Obstacles => _obstacles;
@@ -89,6 +118,27 @@ public sealed class TrackNetwork
         if (_undo.Count > 0)
             throw new InvalidOperationException("Map track must come before the player's.");
         AddSegment(curve, AddNode(curve.Start, curve.Heading).Id, AddNode(curve.End, curve.EndHeading).Id, equipment, true);
+        Changed?.Invoke();
+    }
+
+    public SavedNetwork Save() => new(
+        [.. _state.Nodes.Values], [.. _state.Segments.Values], [.. _state.Signals.Values], [.. _state.Platforms.Values],
+        [.. _state.Crosswalks.Values], [.. _state.Buildings.Values], [.. _state.Stations.Values], _state.BareSpots, _nextId,
+        [.. _state.Planted], [.. _state.Felled.Select(c => new Vector2(c.X, c.Y))]);
+
+    /// <summary>Puts another network in the place of this one. There is no way back to it by undoing.</summary>
+    public void Load(SavedNetwork saved)
+    {
+        _undo.Clear();
+        // Whoever shows it must not take new things for old ones that had the same number.
+        _state = Empty;
+        Changed?.Invoke();
+        _state = new State(
+            saved.Nodes.ToImmutableDictionary(n => n.Id), saved.Segments.ToImmutableDictionary(s => s.Id), saved.Signals.ToImmutableDictionary(s => s.Id),
+            saved.Platforms.ToImmutableDictionary(p => p.Id), saved.Crosswalks.ToImmutableDictionary(c => c.Id),
+            saved.Buildings.ToImmutableDictionary(b => b.Id), saved.Stations.ToImmutableDictionary(s => s.Id), [.. saved.BareSpots],
+            [.. saved.Planted ?? []], [.. (saved.Felled ?? []).Select(c => (Vector2I)c)]);
+        _nextId = saved.NextId;
         Changed?.Invoke();
     }
 
@@ -226,7 +276,7 @@ public sealed class TrackNetwork
     }
 
     /// <summary>Segments that touch a joint, from an index made anew whenever the track has changed.</summary>
-    private IReadOnlyList<TrackSegment> SegmentsAt(int nodeId)
+    public IReadOnlyList<TrackSegment> SegmentsAt(int nodeId)
     {
         if (!ReferenceEquals(_indexed, _state.Segments))
         {
@@ -332,21 +382,32 @@ public sealed class TrackNetwork
         return from;
     }
 
-    /// <summary>Refits track. This also puts back masts that the player has taken away along it.</summary>
-    public void SetEquipment(IReadOnlyCollection<int> segmentIds, TrackEquipment equipment)
+    /// <summary>Refits whole segments.</summary>
+    public void SetEquipment(IReadOnlyCollection<int> segmentIds, TrackEquipment equipment) =>
+        Refit(segmentIds.Select(id => new RefitPart(id, 0f, _state.Segments[id].Curve.Length, equipment)).ToList());
+
+    /// <summary>
+    /// Refits parts of different segments as one undoable step, dividing those that are not refitted
+    /// whole. This also puts back masts that the player has taken away along them.
+    /// </summary>
+    public void Refit(IReadOnlyList<RefitPart> parts)
     {
-        var refitted = segmentIds.Select(id => _state.Segments[id]).ToList();
-        var changed = refitted.Where(s => s.Equipment != equipment).ToList();
-        var bare = _state.BareSpots.RemoveAll(spot => refitted.Any(s => IsBeside(s, spot)));
+        var bare = _state.BareSpots.RemoveAll(spot => parts.Any(p => IsBeside(_state.Segments[p.SegmentId], spot)));
+        var changed = parts.Where(p => _state.Segments[p.SegmentId].Equipment != p.Equipment).ToList();
         if (changed.Count == 0 && bare.Count == _state.BareSpots.Count)
             return;
         _undo.Push(_state);
-        _state = _state with
+        _state = _state with { BareSpots = bare };
+        foreach (var part in changed)
         {
-            Segments = _state.Segments.SetItems(
-                changed.Select(s => KeyValuePair.Create(s.Id, s with { Equipment = equipment }))),
-            BareSpots = bare,
-        };
+            int id = part.SegmentId;
+            // From the far end, so that the other distance stays right.
+            if (part.To < _state.Segments[id].Curve.Length)
+                id = Split(new TrackPosition(id, part.To)).First;
+            if (part.From > 0f)
+                id = Split(new TrackPosition(id, part.From)).Second;
+            _state = _state with { Segments = _state.Segments.SetItem(id, _state.Segments[id] with { Equipment = part.Equipment }) };
+        }
         Changed?.Invoke();
     }
 
@@ -372,12 +433,37 @@ public sealed class TrackNetwork
         Changed?.Invoke();
     }
 
-    /// <summary>Adds a planned platform. It gets its own id.</summary>
+    /// <summary>Adds a planned platform. It gets its own id, and a new station if it belongs to none.</summary>
     public Platform Add(Platform planned)
     {
-        var platform = planned with { Id = _nextId++ };
-        Replace(_state with { Platforms = _state.Platforms.Add(platform.Id, platform) });
+        var (stations, station) = StationFor(planned.StationId);
+        var platform = planned with { Id = _nextId++, StationId = station };
+        Replace(_state with { Platforms = _state.Platforms.Add(platform.Id, platform), Stations = stations });
         return platform;
+    }
+
+    /// <summary>Adds a planned building in the same way.</summary>
+    public StationBuilding Add(StationBuilding planned)
+    {
+        var (stations, station) = StationFor(planned.StationId);
+        var building = planned with { Id = _nextId++, StationId = station };
+        Replace(_state with { Buildings = _state.Buildings.Add(building.Id, building), Stations = stations });
+        return building;
+    }
+
+    private (ImmutableDictionary<int, NamedStation> Stations, int Id) StationFor(int id)
+    {
+        if (_state.Stations.ContainsKey(id))
+            return (_state.Stations, id);
+        id = _nextId++;
+        return (_state.Stations.Add(id, new NamedStation(id, NamedStation.NextName(_state.Stations.Values))), id);
+    }
+
+    public void RenameStation(int id, string name)
+    {
+        name = name.Trim();
+        if (name != "" && _state.Stations.TryGetValue(id, out var station) && station.Name != name)
+            Replace(_state with { Stations = _state.Stations.SetItem(id, station with { Name = name }) });
     }
 
     /// <summary>Adds a planned crosswalk. It gets its own id.</summary>
@@ -388,12 +474,32 @@ public sealed class TrackNetwork
         return crosswalk;
     }
 
-    public void RemovePlatform(int id) => Replace(_state with { Platforms = _state.Platforms.Remove(id) });
+    public void RemovePlatform(int id) => Replace(WithoutEmptyStations(_state with { Platforms = _state.Platforms.Remove(id) }));
+
+    public void RemoveBuilding(int id) => Replace(WithoutEmptyStations(_state with { Buildings = _state.Buildings.Remove(id) }));
+
+    private static State WithoutEmptyStations(State state)
+    {
+        var used = state.Platforms.Values.Select(p => p.StationId).Concat(state.Buildings.Values.Select(b => b.StationId)).ToHashSet();
+        return state with { Stations = state.Stations.RemoveRange(state.Stations.Keys.Where(id => !used.Contains(id))) };
+    }
 
     public void RemoveCrosswalk(int id) => Replace(_state with { Crosswalks = _state.Crosswalks.Remove(id) });
 
     /// <summary>Takes away the mast or gantry with a foot here.</summary>
     public void RemoveMast(Vector2 foot) => Replace(_state with { BareSpots = _state.BareSpots.Add(foot) });
+
+    /// <summary>Plants some trees and bushes and fells others.</summary>
+    /// <param name="continues">Belongs to the last change, so that one step undoes both.</param>
+    public void ChangePlants(IReadOnlyCollection<Plant> planted, IReadOnlyCollection<Plant> felled, bool continues = false)
+    {
+        var grown = felled.Where(p => !_state.Planted.Contains(p)).Select(p => Vegetation.CellOf(p.Place));
+        var next = _state with { Planted = _state.Planted.Except(felled).Union(planted), Felled = _state.Felled.Union(grown) };
+        if (!continues)
+            _undo.Push(_state);
+        _state = next;
+        Changed?.Invoke();
+    }
 
     private static bool IsBeside(TrackSegment segment, Vector2 spot) => segment.Curve.MayBeWithin(spot, MastReach)
         && segment.Curve.PointAt(segment.Curve.ClosestDistance(spot)).DistanceTo(spot) < MastReach;
@@ -438,10 +544,10 @@ public sealed class TrackNetwork
         // Look the track up by place: the other end may have just split this segment.
         var found = Find(anchor.Position, 0.5f)
             ?? throw new InvalidOperationException("The track to attach to is gone.");
-        return Split(found);
+        return Split(found).Node;
     }
 
-    private TrackNode Split(TrackPosition position)
+    private (TrackNode Node, int First, int Second) Split(TrackPosition position)
     {
         var segment = _state.Segments[position.SegmentId];
         var (first, second) = segment.Curve.Split(position.Distance);
@@ -450,7 +556,7 @@ public sealed class TrackNetwork
         int firstId = AddSegment(first, segment.StartNode, node.Id, segment.Equipment, segment.Fixed);
         int secondId = AddSegment(second, node.Id, segment.EndNode, segment.Equipment, segment.Fixed);
         SegmentSplit?.Invoke(segment.Id, firstId, secondId);
-        return node;
+        return (node, firstId, secondId);
     }
 
     private TrackNode AddNode(Vector2 position, float heading)

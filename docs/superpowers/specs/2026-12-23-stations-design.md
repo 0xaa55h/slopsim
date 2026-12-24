@@ -11,6 +11,10 @@ roof, old gravel ones, buffer stops at dead ends, and crosswalks over the tracks
   **Old:** gravel behind concrete blocks, 250 mm above the rails.
 - **Width:** by default it fills the room up to the next track, or is 4 m (old: 3 m) where there is none.
   A modern one needs 2.4 m, so tracks 6 m apart. An old one needs 1.2 m and fits between tracks 5 m apart.
+- **Between two tracks** (since 2026-12-24) it always reaches both, whatever width was chosen, and gets wider or
+  narrower with the room between them. There is an edge wherever a track runs beside it and a railing elsewhere.
+  That is worked out from the track there is, so laying a second track along the back of a platform takes the
+  railing away. New track snaps to the right distance there.
 - The edge is 1.67 m from the centre of the track, more in curves.
 - It keeps its own copy of the track's shape, so it stays when the track is divided or removed.
   No new track may lead through it.
@@ -34,6 +38,18 @@ A trip can end at a platform (`Destination.AtPlatform`): point at it or at the t
 whole train stops at the end nearest to the mouse or in the middle. A train longer than the
 platform stops with its front at the platform's end, and never beyond a signal that stands there.
 
+## Buildings and names
+
+Added 2026-12-24.
+
+- **Buildings** (I): country station, town station, modern hall and signal box. One click behind a platform puts it right
+  at the platform's back, level with it, and opens the railing in front. Beside track alone it keeps clear of the
+  track and faces it. R turns it. No track, mast or crosswalk may go through it.
+- **Names:** whatever stands within 250 m belongs to one station, which gets a name by itself and numbers its own
+  platforms. The name is on the signs of the platforms, on the buildings and in trips.
+- Click a platform or a building, without a tool, to rename the station or remove that thing. A station
+  vanishes with the last thing in it.
+
 ## Not yet
 
-Passengers, timetables, station names, station buildings, underpasses.
+Passengers, timetables, underpasses.

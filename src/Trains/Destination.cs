@@ -18,6 +18,9 @@ public sealed record Destination(int? NodeId, IReadOnlyList<StopPoint> Stops, in
     /// <summary>The standing train to couple to. The stops are its two ends.</summary>
     public int? CoupleTo { get; init; }
 
+    /// <summary>The station the platform belongs to.</summary>
+    public int? StationId { get; init; }
+
     // A train may stop at either end of a platform or in its middle if it leaves at least this much free.
     private const float RoomToChoose = 20f;
     // Metres beyond a signal within which a train stops before it instead.
@@ -41,7 +44,8 @@ public sealed record Destination(int? NodeId, IReadOnlyList<StopPoint> Stops, in
     {
         foreach (var platform in network.Platforms.Values)
             if (platform.Locate(point) is { } on)
-                return AlongEdge(network, platform, platform.IsIsland && on.Across > platform.Width / 2f, on.Along, trainLength);
+                return on.Across > platform.WidthAt(on.Along) / 2f && AlongEdge(network, platform, true, on.Along, trainLength) is { } far
+                    ? far : AlongEdge(network, platform, false, on.Along, trainLength);
         if (beside is not { } place)
             return null;
         var track = network.Segments[place.SegmentId].Curve.PointAt(place.Distance);
@@ -49,7 +53,7 @@ public sealed record Destination(int? NodeId, IReadOnlyList<StopPoint> Stops, in
         {
             if (platform.Locate(track, platform.Edge + SameTrack) is not { } off)
                 continue;
-            bool isFar = platform.IsIsland && Mathf.Abs(off.Across - platform.Width - platform.Edge) < SameTrack;
+            bool isFar = Mathf.Abs(off.Across - platform.WidthAt(off.Along) - platform.Edge) < SameTrack;
             if (isFar || Mathf.Abs(off.Across + platform.Edge) < SameTrack)
                 return AlongEdge(network, platform, isFar, off.Along, trainLength);
         }
@@ -62,19 +66,18 @@ public sealed record Destination(int? NodeId, IReadOnlyList<StopPoint> Stops, in
         float middle = platform.Length / 2f;
         if (platform.Length - trainLength >= RoomToChoose)
             middle = new[] { middle, half, platform.Length - half }.MinBy(m => Mathf.Abs(m - along));
-        float across = isFar ? platform.Width + platform.Edge : -platform.Edge;
         var stops = new List<StopPoint>();
         foreach (int way in new[] { 1, -1 })
         {
             float front = Mathf.Clamp(middle + way * half, 0f, platform.Length);
-            if (network.Find(platform.PointAt(front, across), SameTrack) is not { } place)
+            if (network.Find(platform.PointAt(front, isFar ? platform.WidthAt(front) + platform.Edge : -platform.Edge), SameTrack) is not { } place)
                 continue;
             var (curve, at) = platform.CurveAt(front);
             var track = network.Segments[place.SegmentId].Curve;
             bool forward = way * Mathf.Cos(curve.HeadingAt(at) - track.HeadingAt(place.Distance)) > 0f;
             stops.Add(BeforeSignal(network, new TrackTravel(place.SegmentId, forward), place.Distance));
         }
-        return stops.Count == 0 ? null : new(null, stops, platform.Number);
+        return stops.Count == 0 ? null : new(null, stops, platform.Number) { StationId = platform.StationId };
     }
 
     /// <summary>Moves a stop that is just beyond a main signal to before it.</summary>

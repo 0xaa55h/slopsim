@@ -23,6 +23,13 @@ public partial class TrainSound : AudioStreamPlayer3D
 
     public Train Train { get; init; } = null!;
 
+    /// <summary>How fast the time passes. Silent in a pause, and quieter when it runs faster, as many trains set off one after another.</summary>
+    public int TimeSpeed
+    {
+        get => _timeSpeed;
+        set => (_timeSpeed, StreamPaused) = (value, value == 0);
+    }
+
     /// <summary>The part before the repeating one is being played.</summary>
     public bool IsSettingOff => Playing && _played < _setOffLength;
 
@@ -30,6 +37,7 @@ public partial class TrainSound : AudioStreamPlayer3D
     private float _played;
     private float _lastSpeed;
     private float _loudness;
+    private int _timeSpeed = 1;
 
     /// <summary>The sound of a train's first engine that has one, or null if none does.</summary>
     public static TrainSound? For(Train train)
@@ -52,6 +60,8 @@ public partial class TrainSound : AudioStreamPlayer3D
 
     public override void _Process(double delta)
     {
+        if (TimeSpeed == 0)
+            return;
         float speed = Train.Speed, change = speed - _lastSpeed;
         if (_lastSpeed == 0f && speed > 0f)
             SetOff();
@@ -60,13 +70,13 @@ public partial class TrainSound : AudioStreamPlayer3D
             return;
 
         float target = change > 0f ? 1f : change < 0f || speed == 0f ? Braking * Mathf.Min(1f, speed / Slow) : Steady;
-        _loudness = Mathf.MoveToward(_loudness, target, LoudnessEasing * (float)delta);
+        _loudness = Mathf.MoveToward(_loudness, target, LoudnessEasing * TimeSpeed * (float)delta);
         if (speed == 0f && _loudness == 0f)
         {
             Stop();
             return;
         }
-        VolumeLinear = _loudness;
+        VolumeLinear = _loudness / Mathf.Sqrt(TimeSpeed);
 
         // The hum of the converter while setting off has a pitch of its own, whatever the speed.
         _played += (float)delta * PitchScale;
@@ -78,7 +88,8 @@ public partial class TrainSound : AudioStreamPlayer3D
     {
         _played = 0f;
         PitchScale = 1f;
-        VolumeLinear = _loudness = 1f;
+        _loudness = 1f;
+        VolumeLinear = 1f / Mathf.Sqrt(TimeSpeed);
         Play();
     }
 }

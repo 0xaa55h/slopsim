@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Godot;
+using Slopsim.Saves;
+using Slopsim.Map;
 using Slopsim.Signals;
 using Slopsim.Stations;
 using Slopsim.Tracks;
@@ -28,15 +30,26 @@ public partial class TestRunner : Node
             {
                 TestTileGrid();
                 TrackTests.Run(Check);
+                ElectrificationTests.Run(Check);
                 SignalTests.Run(Check);
                 LayingTests.Run(Check);
                 StationTests.Run(Check);
                 TrainTests.Run(Check);
+                VegetationTests.Run(Check);
+                VegetationTests.RunPlanting(Check);
             }
             if (Runs("trips"))
+            {
                 TripTests.Run(Check);
+                SaveTests.Run(Check);
+            }
             if (Runs("scene"))
+            {
+                // Whoever works on this computer meanwhile must not play along.
+                GetWindow().MousePassthrough = true;
+                GetWindow().Unfocusable = true;
                 await TestMainScene();
+            }
         }
         catch (Exception e)
         {
@@ -125,6 +138,158 @@ public partial class TestRunner : Node
         rig.ZoomBy(8);
         await Frames(150);
         var origin = new Vector2(rig.Position.X, rig.Position.Z);
+
+        // It has moved to behind the platform.
+        async Task ClickBuilding()
+        {
+            var place = network.Buildings.Values.Single().Place - origin;
+            await Click(place.X, place.Y);
+        }
+
+        async Task TestStation(Node main, TrackNetwork network, TrackTool tool)
+        {
+            var info = main.GetNode<TrackPanel>("TrackPanel").Info;
+            await Tap(Key.B);
+            await Click(-35, 3);
+            await Click(15, 3);
+            await Tap(Key.I);
+            await Press("BuildingKind3");
+            await Click(-10, 9);
+            Check(network.Buildings.Values.SingleOrDefault() is { Kind: BuildingKind.SignalBox } box
+                && box.StationId == network.Platforms.Values.Single().StationId, "a click puts up a building of the station");
+            await Tap(Key.Escape);
+            await ClickBuilding();
+            Check(tool.SelectedBuilding != null && info.Visible, "a click selects it");
+            var entry = (LineEdit)main.FindChild("StationName", true, false);
+            entry.GrabFocus();
+            entry.Text = "Wsetín";
+            var focus = main.GetNode<CameraRig>("CameraRig").TargetFocus;
+            foreach (bool pressed in new[] { true, false })
+            {
+                Send(new InputEventKey { Keycode = Key.W, PhysicalKeycode = Key.W, Unicode = 'w', Pressed = pressed });
+                await Frames(4);
+            }
+            Check(main.GetNode<CameraRig>("CameraRig").TargetFocus == focus && tool.Mode == TrackMode.Off, "writing its name does not move the map");
+            entry.Text = "Vsetín";
+            await Click(-10, 3);
+            Check(network.Stations.Values.Single().Name == "Vsetín" && tool.SelectedPlatform != null && !entry.HasFocus(), "the new name holds once the map is clicked");
+            Check(main.FindChildren("*", "", true, false).OfType<Label3D>().Count(l => l.Text == "Vsetín") >= 3, "it is on the signs and on the building");
+            await Press("RemovePlace");
+            Check(network.Platforms.Count == 0 && !info.Visible, "the window removes what is selected");
+            await UndoKey();
+            Check(network.Platforms.Count == 1, "which undoes");
+        }
+
+        async Task TestPlants(Node main, TrackNetwork network, TrackTool tool)
+        {
+            var plants = main.GetNode<VegetationView>("Vegetation");
+            await Tap(Key.Y);
+            await Press("PlantKind4");
+            await Click(-30, -28);
+            Check(network.Planted.SingleOrDefault() is { Kind: PlantKind.Bush }, "a click plants a bush");
+            await Press("PlantKind1");
+            await Press("PlantReach1");
+            await Click(10, -32);
+            int planted = network.Planted.Count;
+            Check(planted > 4 && plants.Within(origin + new Vector2(10, -32), 10f).Count >= planted - 1, $"or a circle of trees ({planted})");
+            await UndoKey();
+            Check(network.Planted.Count == 1, "which undoes in one step");
+            // Dragging, as with a brush.
+            foreach (int x in new[] { -20, -10, 0, 10 })
+            {
+                var at = OnScreen(new Vector2(x, -36));
+                if (x == -20)
+                    Send(new InputEventMouseButton { Position = at, GlobalPosition = at, ButtonIndex = MouseButton.Left, Pressed = true });
+                Send(new InputEventMouseMotion { Position = at, GlobalPosition = at, ButtonMask = MouseButtonMask.Left });
+                await Frames(2);
+                if (x == 10)
+                    Send(new InputEventMouseButton { Position = at, GlobalPosition = at, ButtonIndex = MouseButton.Left, Pressed = false });
+            }
+            await Frames(2);
+            int row = network.Planted.Count;
+            Check(row > planted * 1.5f, $"dragging plants a row of them ({row})");
+
+            await Tap(Key.X);
+            await Press("PlantReach0");
+            var tree = network.Planted.First(p => p.Kind == PlantKind.Spruce);
+            // Where its middle is seen, which is not where it stands.
+            await ClickAt(GetViewport().GetFinalTransform() * camera.UnprojectPosition(TrackMesher.ToWorld(tree.Place, tree.Size / 2f)), MouseButton.Left);
+            Check(network.Planted.Count == row - 1, "remove fells the tree that is clicked");
+            int segments = network.Segments.Count;
+            await Press("PlantReach3");
+            await Click(-5, -34);
+            Check(network.Planted.Count < 3 && network.Segments.Count == segments, "or all in a circle, but no track");
+            await UndoKey();
+            Check(network.Planted.Count == row - 1, "which undoes");
+            var game = Saves.SavedGame.Read(Saves.SavedGame.Of(1, null, main.GetNode<FleetView>("Trains").Fleet).Write());
+            Check(game.Network.Planted!.ToHashSet().SetEquals(network.Planted), "they are saved");
+            await UndoKey();
+            await UndoKey();
+            await UndoKey();
+            Check(network.Planted.Count == 0, "all undone");
+            await Press("PlantReach0");
+            await Tap(Key.Escape);
+        }
+
+        async Task TestTime(Node main)
+        {
+            var trains = main.GetNode<FleetView>("Trains");
+            bool Shows(int i) => ((Button)main.FindChild($"Time{i}", true, false)).ButtonPressed;
+            Check(trains.TimeSpeed == 1 && Shows(1), $"time passes as it does ({trains.TimeSpeed}, {Shows(1)})");
+            await Tap(Key.Space);
+            Check(trains.TimeSpeed == 0 && Shows(0) && !Shows(1), "Space pauses");
+            await Press("Time3");
+            Check(trains.TimeSpeed == 10 && Shows(3), "a button makes it faster");
+            await Tap(Key.Space);
+            await Tap(Key.Space);
+            Check(trains.TimeSpeed == 10, "after a pause it is as fast as before");
+            await Tap(Key.Key1);
+            Check(trains.TimeSpeed == 1 && Shows(1), "1 brings it back");
+        }
+
+        async Task TestSaving(Node main, TrackNetwork network, TrackTool tool)
+        {
+            var saves = main.GetNode<SaveView>("Saves");
+            saves.Folder = $"user://test_saves_{OS.GetProcessId()}";
+            string place = ProjectSettings.GlobalizePath(saves.Folder);
+            var fleet = main.GetNode<FleetView>("Trains").Fleet;
+            try
+            {
+                var rig = main.GetNode<CameraRig>("CameraRig");
+                var (focus, size) = (rig.TargetFocus, rig.TargetSize);
+                await Press("ShowSaves");
+                await Press("SaveGame");
+                Check(System.IO.Directory.GetFiles(place).Length == 1, "a button saves the game");
+                int segments = network.Segments.Count, signals = network.Signals.Count;
+                await Tap(Key.X);
+                await ClickBuilding();
+                await Tap(Key.Escape);
+                network.Remove(network.Segments.Keys.ToList());
+                rig.JumpTo(new Vector3(500, 0, 500), 300f);
+                await Frames(2);
+                Check(network.Segments.Count == 4 && network.Buildings.Count == 0, "then everything is torn down");
+                await Press("Load0");
+                Check(network.Segments.Count == segments && network.Signals.Count == signals && network.Buildings.Count == 1 && network.Platforms.Count == 1, "loading brings it back");
+                Check(rig.TargetFocus.IsEqualApprox(focus) && rig.TargetSize == size && !main.GetNode<TrackPanel>("TrackPanel").Saves.Visible, "with the view it was saved with");
+                foreach (var thing in new Action[] { () => network.RemoveBuilding(network.Buildings.Keys.Single()), () => network.RemovePlatform(network.Platforms.Keys.Single()) })
+                    thing();
+                foreach (bool pressed in new[] { true, false })
+                    Send(new InputEventKey { Keycode = Key.S, PhysicalKeycode = Key.S, CtrlPressed = true, Pressed = pressed });
+                await Frames(3);
+                Check(System.IO.Directory.GetFiles(place).Length == 1 && !System.IO.File.ReadAllText(System.IO.Directory.GetFiles(place)[0]).Contains("Vsetín"), "Ctrl+S saves over it");
+                await Press("ShowSaves");
+                await Press("Delete0");
+                Check(System.IO.Directory.GetFiles(place).Length == 1, "deleting asks first");
+                await Press("Delete0");
+                Check(System.IO.Directory.GetFiles(place).Length == 0, "and then deletes");
+                await Press("ShowSaves");
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(place))
+                    System.IO.Directory.Delete(place, true);
+            }
+        }
 
         async Task ClickAt(Vector2 screen, MouseButton button)
         {
@@ -340,6 +505,22 @@ public partial class TestRunner : Node
         await Click(40, -45);
         await Click(0, 0, MouseButton.Right);
         Check(Laid() == tracks + 2, "two parallel tracks for a crossover");
+        await Tap(Key.P);
+        await Press("Catenary3");
+        await Click(0, -45);
+        Catenary WireAt(float x) => network.Segments[network.Find(origin + new Vector2(x, -45), 1f)!.Value.SegmentId].Equipment.Catenary;
+        Check(WireAt(0) == Catenary.Neutral, "a click makes a neutral section");
+        var beyond = new TrackCurve(origin + new Vector2(40, -45), 0f, 60f, 0f);
+        network.Build(network.AnchorAt(beyond.Start, 1f), TrackAnchor.Free(beyond.End), [beyond], new TrackEquipment(Catenary.Ac25kV));
+        await Frames(3);
+        var boards = main.GetNode<SignalView>("Signals").ElectricSigns;
+        Check(boards.Signs.Count() == 3, $"signs appear by themselves where the wire goes on ({boards.Signs.Count()})");
+        var board = boards.Signs.First();
+        Check(boards.FindUnder(camera.UnprojectPosition(boards.PlaceOf(board)), camera) != null, "the mouse finds them");
+        await UndoKey();
+        await UndoKey();
+        Check(WireAt(0) == Catenary.Ac25kV && boards.Signs.Count() == 0, "undo takes both back");
+        await Press("Catenary2");
         var fleet = main.GetNode<FleetView>("Trains").Fleet;
         await Tap(Key.L);
         await Click(0, -50);
@@ -354,16 +535,31 @@ public partial class TestRunner : Node
         await Click(0, -50);
         await UndoKey();
         Check(fleet.Trains.Count == 0 && Laid() == tracks + 2, "undo takes back the locomotive before any track");
-        await Press("Vehicle2");
+        await Press("Vehicle362_regiojet");
         await Press("Car0");
-        await Press("Vehicle1");
+        await Press("Vehicle362_cd");
         Check(panel.Vehicles.SequenceEqual([VehicleType.EsoRegioJet, VehicleType.EsoCeskeDrahy]), "the planner adds and takes away vehicles");
-        await Press("Vehicle5");
-        Check(panel.Vehicles.Count == 3 && panel.Vehicles[2] == VehicleType.Bpee, "it offers a coach");
-        await Press("Car2");
+        await Press("Family1");
+        await Press("Vehiclebpee_cd");
+        Check(panel.Vehicles.Count == 3 && panel.Vehicles[2] == VehicleType.Bpee, "it offers coaches in a group of their own");
+        await Press("Family0");
+        await Press("KindElectric1");
+        await Press("Vehicle754_white");
+        await Press("KindElectric0");
+        await Press("ModelElectric1");
+        await Press("Vehicle163_green");
+        Check(panel.Vehicles.Skip(3).SequenceEqual([VehicleType.BrejlovecWhiteCabs, VehicleType.PershingGreen]), "and locomotives by their drive, class and livery");
+        for (int i = 4; i >= 2; i--)
+            await Press($"Car{i}");
         await Click(-15, -50);
         var train = fleet.Trains.Values.Single();
         Check(train.Vehicles.Count == 2 && tool.SelectedTrain == train, "the planned train is placed and selected");
+        var view = main.GetNode<FleetView>("Trains");
+        Check(train.Cars.All(c => !view.IsWarned(c.Id)), "locomotives under the right wire carry no warning");
+        network.SetEquipment(train.Segments.ToList(), default);
+        Check(train.Cars.All(c => view.IsWarned(c.Id)), "without the wire they do");
+        network.Undo();
+        Check(train.Cars.All(c => !view.IsWarned(c.Id)), "until it is back");
         var sound = main.GetNode<TrainSound>($"Trains/Sound{train.Id}");
         Check(!sound.Playing, "a standing train is silent");
         await Press("SendTrain");
@@ -474,6 +670,11 @@ public partial class TestRunner : Node
             await UndoKey();
         Check(network.Platforms.Count == 0 && network.Crosswalks.Count == 0 && Laid() == tracks, "all of which undoes");
         await Tap(Key.Escape);
+
+        await TestStation(main, network, tool);
+        await TestPlants(main, network, tool);
+        await TestTime(main);
+        await TestSaving(main, network, tool);
 
         // A still mouse must cost nothing, a moved camera must still update the preview.
         await Tap(Key.X);

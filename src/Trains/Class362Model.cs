@@ -15,10 +15,14 @@ public enum Livery
     CeskeDrahy,
     /// <summary>RegioJet yellow with dark grey, as on 362 219.</summary>
     RegioJet,
+    /// <summary>Class 163 in green with a cream band, as on 163 048.</summary>
+    PershingGreen,
+    /// <summary>Class 163 in the corporate livery with red number plates, as on 163 029.</summary>
+    PershingCeskeDrahy,
 }
 
 /// <summary>
-/// Škoda 69E, class 362 "Eso". Heights are above the rail top. Published sizes: 16.8 m over
+/// Škoda 69E, class 362 "Eso", and class 163 "Peršing", which has the same body. Heights are above the rail top. Published sizes: 16.8 m over
 /// buffers, 2.94 m wide, 4.625 m high with pantographs down, bogie pivots 8.3 m and bogie axles
 /// 3.2 m apart. The rest is measured on photographs, of which the closest to a side view shows
 /// 162 114, whose body is the same.
@@ -94,7 +98,7 @@ public partial class Class362Model : VehicleModel
         public Action<Class362Model>? AddLettering { get; init; }
     }
 
-    private static readonly Paint[] Paints = [Original(), CeskeDrahy(), RegioJet()];
+    private static readonly Paint[] Paints = [Original(), CeskeDrahy(), RegioJet(), PershingGreen(), CeskeDrahy() with { Number = "163 029-2", EndNumber = null }];
 
     private static Paint Original()
     {
@@ -125,6 +129,16 @@ public partial class Class362Model : VehicleModel
             new(0.30f, 0.35f, 0.39f))
         {
             Mask = grey, LampBand = new(0.55f, 0.57f, 0.58f), AddLettering = m => m.AddRegioJetLettering(),
+        };
+    }
+
+    private static Paint PershingGreen()
+    {
+        Color green = new(0.02f, 0.40f, 0.29f), cream = new(0.93f, 0.87f, 0.68f), roof = new(0.68f, 0.69f, 0.67f);
+        var side = new Bands(green, cream, green, roof);
+        return new Paint("163 048-2", new Bands(green, cream, green, green), side, side, roof, green, new(0.19f, 0.14f, 0.12f))
+        {
+            WindowFrame = cream, AddLettering = m => m.AddPershingLettering(),
         };
     }
 
@@ -538,6 +552,16 @@ public partial class Class362Model : VehicleModel
         {
             Add(At(way * (ShapeAt(1.85f).Width + 0.05f), 1.80f, -way * 2.1f), Aside(way), 0.73f);
             Add(At(-0.12f * way, 1.90f, (ShapeAt(1.90f).Length + 0.05f) * way), Ahead(way), 0.24f);
+        }
+    }
+
+    /// <summary>A black logo on the cream band of the ends and sides.</summary>
+    private void AddPershingLettering()
+    {
+        foreach (int way in new[] { -1, 1 })
+        {
+            AddCeskeDrahyLogo(At(0f, 1.90f, (ShapeAt(1.90f).Length + 0.05f) * way), Ahead(way), 0.50f, Black);
+            AddCeskeDrahyLogo(At(way * (ShapeAt(1.90f).Width + 0.05f), 1.90f, -way * 3.2f), Aside(way), 0.50f, Black);
         }
     }
 

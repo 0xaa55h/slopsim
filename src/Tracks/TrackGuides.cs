@@ -16,6 +16,7 @@ public static class TrackGuides
     private const float OnLine = 0.1f;
     // Ends are what the player most often aims for.
     private const float NodeAdvantage = 1f;
+    private const float PlatformAdvantage = 0.5f;
     private const float DirectionRange = 300f;
     private static readonly float DirectionSnap = Mathf.DegToRad(2.5f);
 
@@ -58,6 +59,23 @@ public static class TrackGuides
             bestDistance = distance;
             best = new TrackAnchor(beside, [heading, heading + Mathf.Pi],
                 Guide: new TrackGuide(new TrackPosition(segment.Id, along), offset));
+        }
+        // Along the back of a platform, so that trains stop at both of its edges.
+        foreach (var platform in network.Platforms.Values)
+        {
+            if (platform.Widths != null || platform.Locate(point, platform.Edge + range) is not { } at || at.Along < 0f || at.Along > platform.Length)
+                continue;
+            float across = platform.Width + platform.Edge;
+            var beside = platform.PointAt(at.Along, across);
+            float distance = beside.DistanceTo(point);
+            if (distance - PlatformAdvantage >= bestDistance || network.Find(beside, 1f) != null
+                || network.Find(platform.PointAt(at.Along, -platform.Edge), OnLine) is not { } reference)
+                continue;
+            bestDistance = distance - PlatformAdvantage;
+            var curve = network.Segments[reference.SegmentId].Curve;
+            float heading = curve.HeadingAt(reference.Distance);
+            float offset = (beside - curve.PointAt(reference.Distance)).Dot(TrackCurve.RightOf(heading));
+            best = new TrackAnchor(beside, [heading, heading + Mathf.Pi], Guide: new TrackGuide(reference, offset));
         }
         return best;
     }

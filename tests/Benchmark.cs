@@ -101,6 +101,13 @@ public partial class Benchmark : Node
         for (int i = 0; i < 5; i++)
             network.Build([Job(new Vector2(-900, 200 + i * 20), new Vector2(-800, 200 + i * 20))], default);
         GD.Print($"one edit: {clock.Elapsed.TotalMilliseconds / 5:0.0} ms");
+        clock.Restart();
+        for (int i = 0; i < 5; i++)
+        {
+            var at = new Vector2(-700 + i * 60, 420);
+            network.ChangePlants(Map.PlantPlanner.PlanMany(network, [], null, at, 50f), [], i > 0);
+        }
+        GD.Print($"one stroke of trees, 50 m wide: {clock.Elapsed.TotalMilliseconds / 5:0.0} ms, {network.Planted.Count} trees");
     }
 
     private static TrackJob Job(Vector2 from, Vector2 to) =>

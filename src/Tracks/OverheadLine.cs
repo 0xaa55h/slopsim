@@ -21,11 +21,13 @@ public sealed record WireSupport(float Along, IReadOnlyList<float> Feet, float B
 public readonly record struct WireHang(float Along, float Holder, bool IsFromBeam);
 
 /// <summary>The catenary of one segment, with the masts that this segment owns.</summary>
+/// <param name="IsCutAtStart">An insulator keeps voltage out of it there: it is neutral and the wire before it is not.</param>
 public sealed record OverheadLine(
-    TrackSegment Segment, float WireFrom, float WireTo, IReadOnlyList<WireSupport> Supports, IReadOnlyList<WireHang> Hangs)
+    TrackSegment Segment, float WireFrom, float WireTo, IReadOnlyList<WireSupport> Supports, IReadOnlyList<WireHang> Hangs,
+    bool IsCutAtStart = false, bool IsCutAtEnd = false)
 {
     /// <summary>Whether it would look the same.</summary>
     public bool IsSame(OverheadLine other) => ReferenceEquals(Segment, other.Segment)
-        && WireFrom == other.WireFrom && WireTo == other.WireTo && Hangs.SequenceEqual(other.Hangs)
+        && (IsCutAtStart, IsCutAtEnd) == (other.IsCutAtStart, other.IsCutAtEnd) && WireFrom == other.WireFrom && WireTo == other.WireTo && Hangs.SequenceEqual(other.Hangs)
         && Supports.Count == other.Supports.Count && Supports.Zip(other.Supports).All(p => p.First.IsSame(p.Second));
 }

@@ -55,7 +55,7 @@ public partial class Consist : PanelContainer
             }
             var car = PictureOf(cars[i].Type, cars[i].IsTurned, _scale);
             car.Name = $"Car{i}";
-            car.TooltipText = $"{(cars[i].Id > 0 ? $"Vůz {cars[i].Id}: " : "")}{cars[i].Type.Name}{(help == "" ? "" : $"\n{help}")}";
+            car.TooltipText = $"{(cars[i].Id > 0 ? $"Vůz {cars[i].Id}: " : "")}{cars[i].Type.Name}\n{cars[i].Type.Specification}{(help == "" ? "" : $"\n{help}")}";
             car.Pressed += () => picked(at);
             _cars.AddChild(car);
         }

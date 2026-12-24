@@ -19,6 +19,7 @@ parallel to other track; every map has two double-track tunnels to connect to.
 
 - Two portals on opposite edges, west and east or north and south, chosen with their
   place along the edge by the map seed.
+- The portal is a rounded concrete tube, cut at a slant, in a smooth hill (since 2026-12-24). Lamps inside.
 - Two tracks each, 5 m apart. They cannot be removed or undone, but can be refitted.
 - No track through the hill. H moves the camera from tunnel to tunnel.
 

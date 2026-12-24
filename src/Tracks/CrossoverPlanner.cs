@@ -147,7 +147,7 @@ public static class CrossoverPlanner
             s.Curve.PointAt(s.Curve.ClosestDistance(p)).DistanceTo(p) < TrackPlanner.Clearance));
     }
 
-    /// <summary>Looks like the first track, but has only the wiring that both have.</summary>
+    /// <summary>Looks like the first track, but has only the wiring that both have, so it never joins two voltages.</summary>
     private static TrackEquipment SharedEquipment(TrackNetwork network, TrackPosition first, TrackPosition second)
     {
         var a = network.Segments[first.SegmentId].Equipment;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 
 namespace Slopsim.Tracks;
@@ -10,7 +11,6 @@ public static class TrackMesher
     private const float MaxStep = 3f;
     // Straight track needs no more pieces for its shape, but textures jitter on very long triangles.
     private const float MaxStraightStep = 20f;
-    private const float TextureMetres = 4f;
 
     public static Vector3 ToWorld(Vector2 ground, float height = 0f) => new(ground.X, height, ground.Y);
 
@@ -25,15 +25,23 @@ public static class TrackMesher
 
     /// <summary>
     /// Sweeps cross-section outlines along the curve. Outline points are (metres right, height),
-    /// listed left to right over the top.
+    /// listed left to right over the top. Texture coordinates are metres.
     /// </summary>
-    public static ArrayMesh Sweep(TrackCurve curve, Material material, params Vector2[][] outlines)
+    public static ArrayMesh Sweep(TrackCurve curve, Material material, params Vector2[][] outlines) => Sweep(curve, material, null, outlines);
+
+    /// <summary>The same with faces at both ends. Outlines have to be symmetrical.</summary>
+    /// <param name="endSlope">Metres over which the ends run out to the ground, or 0 if they are upright.</param>
+    public static ArrayMesh SweepClosed(TrackCurve curve, Material material, float endSlope, params Vector2[][] outlines) =>
+        Sweep(curve, material, endSlope, outlines);
+
+    private static ArrayMesh Sweep(TrackCurve curve, Material material, float? endSlope, Vector2[][] outlines)
     {
         int steps = Mathf.Max(1, Mathf.CeilToInt(curve.Length / (curve.IsStraight ? MaxStraightStep : MaxStep)));
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
         var uvs = new List<Vector2>();
         var indices = new List<int>();
+        var frames = Enumerable.Range(0, steps + 1).Select(i => Place(curve, curve.Length * i / steps)).ToArray();
 
         foreach (var outline in outlines)
         {
@@ -43,9 +51,8 @@ public static class TrackMesher
                 var right = outline[edge + 1];
                 var across = (right - left).Normalized();
                 int first = vertices.Count;
-                for (int i = 0; i <= steps; i++)
+                foreach (var frame in frames)
                 {
-                    var frame = Place(curve, curve.Length * i / steps);
                     var normal = frame.Basis * new Vector3(-across.Y, across.X, 0f);
                     foreach (var corner in new[] { left, right })
                     {
@@ -53,7 +60,7 @@ public static class TrackMesher
                         vertices.Add(vertex);
                         normals.Add(normal);
                         // World-aligned, so overlapping beds at switches look like one.
-                        uvs.Add(new Vector2(vertex.X, vertex.Z) / TextureMetres);
+                        uvs.Add(new Vector2(vertex.X, vertex.Z));
                     }
                 }
                 for (int i = 0; i < steps; i++)
@@ -62,18 +69,66 @@ public static class TrackMesher
                     indices.AddRange([at, at + 2, at + 3, at, at + 3, at + 1]);
                 }
             }
+            if (endSlope is { } slope)
+            {
+                Close(outline, frames[^1], slope);
+                Close(outline, frames[0].RotatedLocal(Vector3.Up, Mathf.Pi), slope);
+            }
         }
 
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
         arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
+        // The way the texture's width runs, for materials with a map of normals.
+        arrays[(int)Mesh.ArrayType.Tangent] = Enumerable.Repeat(new[] { 1f, 0f, 0f, 1f }, vertices.Count).SelectMany(t => t).ToArray();
         arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
         arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         mesh.SurfaceSetMaterial(0, material);
         return mesh;
+
+        void Close(Vector2[] outline, Transform3D frame, float slope)
+        {
+            float foot = outline[0].Y;
+            // On a slope the outline's top reaches out to the ground while its foot stays.
+            Vector3 Out(Vector2 point) => frame * new Vector3(point.X, foot, -slope);
+            Vector3 On(Vector2 point) => frame * new Vector3(point.X, point.Y, 0f);
+            if (slope > 0f)
+            {
+                for (int i = 0; i + 1 < outline.Length; i++)
+                {
+                    var (left, right) = (outline[i], outline[i + 1]);
+                    if (left.Y > foot && right.Y > foot)
+                        Fan(On(left), On(right), Out(right), Out(left));
+                    else if (left.Y > foot)
+                        Fan(On(left), On(right), Out(left));
+                    else
+                        Fan(On(left), On(right), Out(right));
+                }
+                return;
+            }
+            // Bands between the left and the right half.
+            for (int i = 0; i < outline.Length / 2 - 1; i++)
+                Fan(On(outline[i + 1]), On(outline[^(i + 2)]), On(outline[^(i + 1)]), On(outline[i]));
+        }
+
+        // Corners run anticlockwise, seen from outside.
+        void Fan(params Vector3[] corners)
+        {
+            var normal = (corners[1] - corners[0]).Cross(corners[2] - corners[0]).Normalized();
+            int first = vertices.Count;
+            foreach (var corner in corners)
+            {
+                vertices.Add(corner);
+                normals.Add(normal);
+                // Upright faces would only show one line of a texture seen from above.
+                uvs.Add(normal.Y > 0.1f ? new Vector2(corner.X, corner.Z) : new Vector2(corner.X + corner.Z, corner.Y));
+            }
+            for (int i = 1; i + 1 < corners.Length; i++)
+                indices.AddRange([first, first + i + 1, first + i]);
+        }
     }
 
     public static Vector2[] Box(float centre, float width, float bottom, float top) =>

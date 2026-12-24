@@ -17,7 +17,8 @@ public static class TripTests
     private const float West = Mathf.Pi;
     private const float Tick = 1 / 30f;
 
-    internal static readonly VehicleType Eso = VehicleType.EsoOriginal;
+    // Most of these tracks have no wire, as that matters only to PowerTests.
+    internal static readonly VehicleType Eso = VehicleType.EsoOriginal with { Supplies = [] };
     internal static readonly VehicleType Wagon = VehicleType.Bpee with { TopSpeed = 120 };
 
     public static void Run(Action<bool, string> check)
@@ -36,6 +37,8 @@ public static class TripTests
         PastSwitches(check);
         Protecting(check);
         CouplingTests.Run(check);
+        PowerTests.Run(check);
+        CallOnTests.Run(check);
     }
 
     internal static Train Place(Station s, Fleet fleet, float x, bool east, params VehicleType[] vehicles)
@@ -142,7 +145,7 @@ public static class TripTests
     /// <summary>More than 160 km/h needs ETCS, a fast train and gentle curves.</summary>
     private static void Fast(Action<bool, string> check)
     {
-        var express = VehicleType.Vectron;
+        var express = VehicleType.Vectron with { Supplies = [] };
         float Fastest(bool etcs, int board, float radius)
         {
             var network = new TrackNetwork();
@@ -455,7 +458,7 @@ public static class TripTests
         {
             bool arrived = By(x, z, who) is { } to && fleet.Send(who, to).IsValid && Wait(fleet, 200f, () => who.Trip == null);
             float nose = Nose(fleet, who).X;
-            check(arrived && who.Notice == $"Stojí u nástupiště {platform.Number}" && Mathf.Abs(nose - expected) < 0.2f, $"{what} ({nose:0.0})");
+            check(arrived && who.Notice == $"Stojí u nástupiště {platform.Number}, {s.Network.Stations[platform.StationId].Name}" && Mathf.Abs(nose - expected) < 0.2f, $"{what} ({nose:0.0})");
         }
 
         check(By(0, 15, train) == null && By(-500, 0, train) == null, "no platform is beside other track");

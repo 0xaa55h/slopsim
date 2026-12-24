@@ -29,6 +29,9 @@ public readonly record struct SignalAspect(
     /// <summary>The light added to an ETCS stop marker.</summary>
     public static readonly SignalAspect EtcsProceed = new(Blue: Lamp.Slow);
 
+    /// <summary>Lets a train pass at stop, on sight (SŽ D1, article 138). An ETCS stop marker shows only the white light.</summary>
+    public static SignalAspect CallOn(bool isMarker) => new(Red: isMarker ? Lamp.Off : Lamp.On, White: Lamp.Slow);
+
     /// <summary>The upper light. Speed 0 means no restriction at the next signal.</summary>
     public static SignalAspect Expecting(bool nextStops, int nextSpeed) => nextStops
         ? new(UpperYellow: Lamp.On)
@@ -69,6 +72,8 @@ public readonly record struct SignalAspect(
     {
         if (this == Dark)
             return "Zhaslé";
+        if (White == Lamp.Slow)
+            return "Přivolávací návěst";
         if (Red != Lamp.Off)
             return "Stůj";
         if (Blue == Lamp.On)

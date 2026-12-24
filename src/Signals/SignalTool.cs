@@ -14,6 +14,8 @@ public sealed class SignalTool(
     // Signals to be hung up go to a mast that stands already, if it is this near.
     private const float MastSnap = 12f;
 
+    public const string InNeutral = "V neutrálním úseku nesmí stát hlavní návěstidlo, vlak by u něj zůstal bez proudu";
+
     /// <summary>The signal a route is being set from.</summary>
     public TrackSignal? RouteStart { get; private set; }
 
@@ -44,7 +46,7 @@ public sealed class SignalTool(
         {
             case TrackMode.Signal:
                 var anchor = SignalAnchor(ground, range);
-                if (Network.CanPlaceSignal(anchor) && !IsWrongBlock(anchor, HeadingAt(anchor, ground)))
+                if (Network.CanPlaceSignal(anchor) && !IsWrongBlock(anchor, HeadingAt(anchor, ground)) && !IsInNeutral(anchor))
                     Network.PlaceSignal(anchor, HeadingAt(anchor, ground), panel.SignalType, panel.SignalSpeed, panel.IsSignalHung);
                 break;
             case TrackMode.Route:
@@ -81,6 +83,9 @@ public sealed class SignalTool(
             _ghost.Visible = false;
     }
 
+    // The player has to ask for it, as it leads to taken track.
+    private static bool WantsCallOn => Input.IsKeyPressed(Key.Shift);
+
     private void ClickRoute(Vector2 ground, float range)
     {
         if (RouteStart == null)
@@ -96,7 +101,7 @@ public sealed class SignalTool(
                 RouteStart = start;
             return;
         }
-        if (FindEnd(ground, range) is { } end && Interlocking.SetRoute(RouteStart.Id, end).IsValid)
+        if (FindEnd(ground, range) is { } end && Interlocking.SetRoute(RouteStart.Id, end, WantsCallOn).IsValid)
             RouteStart = null;
     }
 
@@ -122,8 +127,10 @@ public sealed class SignalTool(
         _ghost.Transform = SignalView.PlaceFor(_ghost, anchor.Position, heading, SignalView.GroundBeside(Network, anchor.Position, heading));
         _ghost.Visible = true;
         // Shows which way the trains it is for are going.
-        bool isWrong = IsWrongBlock(anchor, heading);
-        highlight(new TrackCurve(anchor.Position, heading, ArrowLength, 0f), !isWrong);
+        bool isWrong = IsWrongBlock(anchor, heading), isInNeutral = IsInNeutral(anchor);
+        highlight(new TrackCurve(anchor.Position, heading, ArrowLength, 0f), !isWrong && !isInNeutral);
+        if (isInNeutral)
+            return InNeutral;
         if (isWrong)
             return "Je tu výhybka před dalším hlavním návěstidlem. Postav sem vjezdové, nebo ho nejdřív dej před výhybku";
         return panel.IsSignalHung && mount == SignalMount.Ground
@@ -142,11 +149,14 @@ public sealed class SignalTool(
         }
         if (FindEnd(ground, range) is not { } end)
             return "Klepni na cílové návěstidlo nebo konec koleje";
-        var plan = Interlocking.Plan(RouteStart.Id, end);
+        var plan = Interlocking.Plan(RouteStart.Id, end, WantsCallOn);
         foreach (var travel in plan.Path)
             highlight(Network.Segments[travel.SegmentId].Curve, plan.IsValid);
         if (!plan.IsValid)
-            return plan.Problem!;
+            return !WantsCallOn && Interlocking.Plan(RouteStart.Id, end, true).IsValid
+                ? $"{plan.Problem}. Se Shiftem dovolíš vjezd na přivolávací návěst" : plan.Problem!;
+        if (plan.Routes.Any(r => r.IsCallOn))
+            return $"Klepnutím dovolíš jízdu na přivolávací návěst: podle rozhledu, nejvýš {Interlocking.SpeedOnSight} km/h";
         int slowest = plan.Routes.Select(Interlocking.SpeedOf).Where(s => s > 0).DefaultIfEmpty(0).Min();
         return slowest == 0 ? "Klepnutím postavíš cestu" : $"Klepnutím postavíš cestu, {slowest} km/h";
     }
@@ -173,6 +183,10 @@ public sealed class SignalTool(
         bool isForward = Mathf.Cos(Network.Segments[place.SegmentId].Curve.HeadingAt(place.Distance) - heading) > 0f;
         return Interlocking.GuardsSwitch([new TrackTravel(place.SegmentId, isForward)]);
     }
+
+    /// <summary>Whether a train could be made to stand where it has no power.</summary>
+    private bool IsInNeutral(TrackAnchor anchor) =>
+        new TrackSignal(0, 0, true, panel.SignalType).IsMain && Electrification.IsInsideNeutral(Network, anchor);
 
     private TrackSignal? FindStart(Vector2 ground, float range) => Network.Signals.Values
         .Where(s => s.CanStartRoute && view.FootOf(s).DistanceTo(ground) <= range)

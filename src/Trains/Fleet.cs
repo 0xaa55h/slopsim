@@ -8,6 +8,23 @@ using Slopsim.Tracks;
 
 namespace Slopsim.Trains;
 
+/// <summary>All trains and where they are, to be kept in a file.</summary>
+public sealed record SavedFleet(IReadOnlyList<SavedTrain> Trains, int NextId, int NextCar);
+
+public sealed record SavedCar(int Id, string Type, bool IsTurned);
+
+/// <param name="Limits">Speeds that hold until the train has passed a place, which is metres ahead of its leading end.</param>
+public sealed record SavedTrain(
+    int Id, IReadOnlyList<SavedCar> Cars, IReadOnlyList<TrainStep> Steps, float Front, bool IsReversed, float Speed, float Driven, float DrivingTime,
+    string? Notice, int LineSpeed, int SectionSpeed, bool IsOnSight, bool MaySectionRise, IReadOnlyList<SavedLimit> Limits, SavedTrip? Trip);
+
+public sealed record SavedLimit(int Speed, float End);
+
+/// <param name="Routes">Their numbers in the list of all routes.</param>
+public sealed record SavedTrip(
+    Destination Destination, IReadOnlyList<TrackTravel> Path, float Stop, string? Problem, bool IsStarted, bool IsCancelled,
+    int? MayCallOnAt, int? CalledOnAt, IReadOnlyList<int> Routes, float UntilDispatch);
+
 /// <summary>All trains. Puts them on the track, keeps them there when it is edited and reports what they occupy.</summary>
 public sealed class Fleet
 {
@@ -26,6 +43,7 @@ public sealed class Fleet
     public IReadOnlyDictionary<int, Train> Trains => _trains;
     public Interlocking Interlocking { get; }
     public TrackNetwork Network => Interlocking.Network;
+    internal PowerSupply Power { get; }
 
     private readonly Dictionary<int, Train> _trains = new();
     // Tells where a leading end was when its segment is replaced.
@@ -38,9 +56,57 @@ public sealed class Fleet
     public Fleet(Interlocking interlocking)
     {
         Interlocking = interlocking;
+        Power = new PowerSupply(this);
         _dispatcher = new Dispatcher(this);
         _driver = new Driver(this, _dispatcher);
         Network.Changed += OnNetworkChanged;
+    }
+
+    public SavedFleet Save()
+    {
+        var routes = Interlocking.Routes.ToList();
+        return new SavedFleet(_trains.Values.Select(t => new SavedTrain(
+            t.Id, t.Cars.Select(c => new SavedCar(c.Id, c.Type.Icon, c.IsTurned)).ToList(), t.Steps, t.Front, t.IsReversed, t.Speed, t.Driven, t.DrivingTime,
+            t.Notice, t.LineSpeed, t.SectionSpeed, t.IsOnSight, t.MaySectionRise, t.Switches.Select(s => new SavedLimit(s.Speed, s.End)).ToList(),
+            t.Trip is not { } trip ? null : new SavedTrip(
+                trip.Destination, trip.Path, trip.Stop, trip.Problem, trip.IsStarted, trip.IsCancelled, trip.MayCallOnAt, trip.CalledOnAt,
+                trip.Routes.Select(r => routes.IndexOf(r)).Where(i => i >= 0).ToList(), trip.UntilDispatch))).ToList(), _nextId, _nextCar);
+    }
+
+    /// <summary>Takes all trains off, before the network is replaced.</summary>
+    internal void Clear()
+    {
+        _trains.Clear();
+        _fronts.Clear();
+        Report();
+    }
+
+    /// <summary>Puts trains back where they were. The network and the interlocking have to be loaded already.</summary>
+    internal void Load(SavedFleet saved)
+    {
+        Clear();
+        foreach (var known in saved.Trains)
+        {
+            var train = new Train(known.Id, known.Cars.Select(c => new Car(c.Id, VehicleType.All.First(v => v.Icon == c.Type), c.IsTurned)).ToList())
+            {
+                Steps = [.. known.Steps], Front = known.Front, IsReversed = known.IsReversed, Speed = known.Speed, Driven = known.Driven,
+                DrivingTime = known.DrivingTime, Notice = known.Notice, LineSpeed = known.LineSpeed, SectionSpeed = known.SectionSpeed,
+                IsOnSight = known.IsOnSight, MaySectionRise = known.MaySectionRise,
+            };
+            train.Switches.AddRange(known.Limits.Select(l => new SwitchLimit(l.Speed, l.End)));
+            if (known.Trip is { } trip)
+            {
+                train.Trip = new Trip(new TripPlan(trip.Destination, trip.Path, trip.Stop, false, 0f, null))
+                {
+                    Problem = trip.Problem, IsStarted = trip.IsStarted, IsCancelled = trip.IsCancelled, MayCallOnAt = trip.MayCallOnAt,
+                    CalledOnAt = trip.CalledOnAt, UntilDispatch = trip.UntilDispatch,
+                };
+                train.Trip.Routes.AddRange(trip.Routes.Select(i => Interlocking.Routes[i]));
+            }
+            _trains.Add(train.Id, train);
+        }
+        (_nextId, _nextCar) = (saved.NextId, saved.NextCar);
+        Report();
     }
 
     /// <summary>Why this train cannot be put here, with its middle at the position, or null if it can.</summary>
@@ -247,6 +313,21 @@ public sealed class Fleet
         return plan;
     }
 
+    /// <summary>
+    /// Whether a train waits only because the track beyond the signal is taken, so that the signal
+    /// could call it on.
+    /// </summary>
+    public bool MayCallOn(Train train) => train.Trip is { IsCancelled: false, MayCallOnAt: not null };
+
+    /// <summary>Lets a train go on sight onto the taken track behind the signal before it.</summary>
+    public void CallOn(Train train)
+    {
+        if (!MayCallOn(train))
+            return;
+        var trip = train.Trip!;
+        (trip.CalledOnAt, trip.MayCallOnAt, trip.UntilDispatch) = (trip.MayCallOnAt, null, 0f);
+    }
+
     /// <summary>Makes a train brake and forget its destination.</summary>
     public void Stop(Train train)
     {
@@ -277,6 +358,13 @@ public sealed class Fleet
         }
         return null;
     }
+
+    /// <summary>Whether a locomotive of the train has a wire it can use, or needs none.</summary>
+    public bool HasPower(Train train) => Power.Available(train).Power > 0f;
+
+    /// <summary>The wire these vehicles would need to go from a place where they have none, or null if they can.</summary>
+    public string? FindMissingSupply(TrackPosition place, IReadOnlyList<VehicleType> vehicles) =>
+        vehicles.Any(v => v.WorksUnder(Network.Segments[place.SegmentId].Equipment.Catenary)) ? null : PowerSupply.NeedOf(vehicles);
 
     /// <summary>Metres left to the destination.</summary>
     public float DistanceLeft(Train train) => train.Trip is not { } trip ? 0f
@@ -343,8 +431,10 @@ public sealed class Fleet
                     _dispatcher.End(train, "Zapřaženo");
                     Couple(train, _trains[target]);
                 }
+                else if (progress == Progress.Arrived && DistanceLeft(train) > 1f)
+                    _dispatcher.End(train, "Dojel ke stojícím vozům");
                 else if (progress == Progress.Arrived)
-                    _dispatcher.End(train, train.Trip.Destination.PlatformNumber is { } number ? $"Stojí u nástupiště {number}" : "V cíli");
+                    _dispatcher.End(train, train.Trip.Destination.PlatformNumber is { } number ? $"Stojí u nástupiště {number}{(Network.Stations.GetValueOrDefault(train.Trip.Destination.StationId ?? 0) is { } station ? $", {station.Name}" : "")}" : "V cíli");
                 else if (train.Trip.IsCancelled && train.Speed == 0f)
                     _dispatcher.End(train, train.Trip.Problem);
             }
@@ -403,7 +493,7 @@ public sealed class Fleet
     }
 
     /// <summary>A place under the train, metres behind the first vehicle's outer end, and the way that vehicle faces.</summary>
-    private (Vector2 Point, float Heading, int SegmentId) PlaceAt(Train train, float metres)
+    internal (Vector2 Point, float Heading, int SegmentId) PlaceAt(Train train, float metres)
     {
         float along = train.Front - (train.IsReversed ? train.Length - metres : metres);
         int step = train.Steps.Count - 1;

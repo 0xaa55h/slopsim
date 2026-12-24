@@ -67,6 +67,11 @@ public static class TrainTests
         check(Mathf.IsEqualApprox(stances[0].Middle.X, 58.4f) && Mathf.IsEqualApprox(stances[1].Middle.X, 41.6f), "vehicles stand buffer to buffer, first one leading");
         check(fleet.Find(new Vector2(40, 0)) == pair && fleet.Find(new Vector2(60, 0)) == pair, "a train is found by any vehicle");
         check(VehicleType.All.All(v => v.PivotSpacing < v.Length && v.IsPowered == (v.Pull > 0f)), "every vehicle in the catalogue makes sense");
+        check(VehicleType.All.All(v => v.IsPowered == (v.Kind is VehicleKind.Electric or VehicleKind.Diesel) && (v.Kind == VehicleKind.Electric) == (v.Supplies.Count > 0)
+            && v.IsPowered == (v.Purpose == "")), "electric ones know their voltages and wagons their purpose");
+        check(VehicleType.All.Select(v => v.Icon).Distinct().Count() == VehicleType.All.Count, "and each has its own picture");
+        check(VehicleType.PershingGreen.Specification.Contains("pod trolejí 3 kV\nNejvýš 120 km/h, výkon 3\u00a0480 kW, tah 285 kN\nDélka 16,8 m, hmotnost 85 t"),
+            VehicleType.PershingGreen.Specification.Replace('\n', '|'));
         check(VehicleType.All.Where(v => v.IsPowered).All(HasCab), "and every locomotive has a cab");
         var express = Line().Item3.Place(On(80), true, [VehicleType.Vectron, VehicleType.Bmpz, VehicleType.Bmpz]);
         check(Mathf.IsEqualApprox(express.Vehicles.Sum(v => v.Length), 71.98f) && express.Vehicles.Min(v => v.TopSpeed) == 230, "a ComfortJet train is made for 230 km/h");

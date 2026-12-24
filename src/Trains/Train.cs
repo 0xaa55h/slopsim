@@ -20,6 +20,8 @@ public sealed record TripPlan(
     Destination Destination, IReadOnlyList<TrackTravel> Path, float Stop, bool Reverses, float Length, string? Problem)
 {
     public bool IsValid => Problem == null;
+    /// <summary>There would be a way if only the train had power all along it.</summary>
+    public bool LacksPower { get; init; }
 }
 
 /// <summary>One vehicle on the map. Keeps its number whichever train it is in.</summary>
@@ -46,6 +48,11 @@ public sealed class Trip(TripPlan plan)
     /// <summary>The train is braking, and the trip ends when it stands.</summary>
     public bool IsCancelled { get; internal set; }
 
+    /// <summary>The signal before taken track that could call the train on, if the player wishes.</summary>
+    internal int? MayCallOnAt { get; set; }
+    /// <summary>The signal at which the player has allowed that.</summary>
+    internal int? CalledOnAt { get; set; }
+
     internal List<Route> Routes { get; } = [];
     internal float UntilDispatch { get; set; }
 }
@@ -63,10 +70,13 @@ public sealed class Train
     /// <summary>In km/h.</summary>
     public int TopSpeed { get; private set; }
     public float Mass { get; private set; }
+    /// <summary>Of all locomotives, whether or not they have a wire they can use.</summary>
     public float Power { get; private set; }
     public float Pull { get; private set; }
     /// <summary>Without a locomotive it only stands where it was left.</summary>
     public bool IsPowered => Power > 0f;
+    /// <summary>The voltages its locomotives work with, or null if it can go without a wire.</summary>
+    public string? NeededSupply => PowerSupply.NeedOf(Vehicles);
 
     /// <summary>In metres per second.</summary>
     public float Speed { get; internal set; }
@@ -97,6 +107,8 @@ public sealed class Train
     internal int LineSpeed { get; set; }
     /// <summary>Speed the last main signal gives up to the next one; 0 if none.</summary>
     internal int SectionSpeed { get; set; }
+    /// <summary>The last main signal called it on: something may stand on the track ahead.</summary>
+    internal bool IsOnSight { get; set; }
     /// <summary>The next main signal may raise it once the driver sees it.</summary>
     internal bool MaySectionRise { get; set; }
     /// <summary>What main signals give for the switches just behind them.</summary>

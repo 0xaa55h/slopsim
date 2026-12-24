@@ -74,7 +74,7 @@ public partial class TripDemo : Node
         PointAt(new Vector2(45, 0));
         await Shoot("planner_empty");
         var panel = main.GetNode<TrackPanel>("TrackPanel");
-        foreach (string add in new[] { "Vehicle1", "Vehicle5", "Vehicle5" })
+        foreach (string add in new[] { "Vehicle362_cd", "Family1", "Vehiclebpee_cd", "Vehiclebpee_cd" })
         {
             ((BaseButton)panel.FindChild(add, true, false)).EmitSignal(BaseButton.SignalName.Pressed);
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);

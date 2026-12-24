@@ -13,7 +13,8 @@ public sealed class OverheadModel
     public const float BeamBottom = 8.1f;
     public const float BeamDepth = 0.5f;
 
-    private const float CarrierHeight = 7.4f;
+    /// <summary>The upper wire, which carries the one that trains touch.</summary>
+    public const float CarrierHeight = 7.4f;
     public const float BeamTop = 8.65f;
     public const float PoleHeight = 8.2f;
     private const float PoleWidth = 0.38f;
@@ -33,14 +34,34 @@ public sealed class OverheadModel
     private static readonly Color WarningYellow = new(0.95f, 0.78f, 0.08f);
     private static readonly Color WarningBlack = new(0.08f, 0.08f, 0.08f);
 
+    // A neutral section's insulators, from its end.
+    private const float CutFrom = 1.5f;
+    private const float CutLength = 1.4f;
+
     private static readonly StandardMaterial3D Wire = new() { AlbedoColor = new Color(0.16f, 0.17f, 0.18f), Roughness = 1f };
 
+    // Metres from which plain bars stand for all the lattice in a film.
+    private const float LatticeSeen = 260f;
+
+    /// <summary>What something looks like, and what stands for it far away.</summary>
+    private sealed record Part(Mesh Near, Mesh Far);
+
     /// <summary>The parts of one power system. Every mast of a kind shares a mesh.</summary>
-    private sealed record Parts(Mesh Pole, Mesh Tower, Mesh TautTower, Mesh Beam, Mesh PoleArm, Mesh BeamArm);
+    private sealed record Parts(Part Pole, Part Tower, Part TautTower, Part Beam, Part PoleArm, Part BeamArm);
 
     private readonly Parts _dc = CreateParts(MastDc, 0.35f);
     // Higher voltage needs longer insulators.
     private readonly Parts _ac = CreateParts(MastAc, 0.75f);
+
+    private readonly Mesh _cut = Make(b =>
+    {
+        foreach (float height in new[] { TrackView.WireHeight + 0.025f, CarrierHeight + 0.025f })
+        {
+            b.Cylinder(ModelBuilder.At(0f, height, 0f), ModelBuilder.At(0f, height, CutLength), 0.06f, Insulator, 6);
+            for (float at = 0.1f; at < CutLength; at += 0.2f)
+                b.Cylinder(ModelBuilder.At(0f, height, at), ModelBuilder.At(0f, height, at + 0.08f), 0.14f, Insulator, 8);
+        }
+    });
 
     public Node3D Build(OverheadLine line)
     {
@@ -49,30 +70,36 @@ public sealed class OverheadModel
         var parts = dc ? _dc : _ac;
         var model = new Node3D { Name = $"Overhead{line.Segment.Id}" };
         if (line.WireTo - line.WireFrom > 0.1f)
-            model.AddChild(new MeshInstance3D { Mesh = Sweep(curve.Slice(line.WireFrom, line.WireTo), Wire, WiresOf(dc)) });
+            model.AddChild(Detail.Shadowless(new MeshInstance3D { Mesh = Sweep(curve.Slice(line.WireFrom, line.WireTo), Wire, WiresOf(dc)) }));
 
-        void Add(Mesh mesh, IEnumerable<Transform3D> places)
+        foreach (bool end in new[] { false, true })
+            if (end ? line.IsCutAtEnd : line.IsCutAtStart)
+                model.AddChild(Repeat(_cut, [Place(curve, end ? curve.Length - CutFrom - CutLength : CutFrom)]));
+
+        void Add(Part part, IEnumerable<(float Along, Transform3D Place)> places)
         {
-            var list = places.ToList();
-            if (list.Count > 0)
-                model.AddChild(Repeat(mesh, list));
+            foreach (var row in Detail.Rows(curve, places))
+            {
+                model.AddChild(Detail.Within(Repeat(part.Near, row), LatticeSeen));
+                model.AddChild(Detail.Shadowless(Detail.Beyond(Repeat(part.Far, row), LatticeSeen)));
+            }
         }
         // Meshes have their holder on the right.
-        IEnumerable<Transform3D> Arms(bool fromBeam) => line.Hangs.Where(h => h.IsFromBeam == fromBeam)
-            .Select(h => Turned(Place(curve, h.Along), h.Holder < 0f));
+        IEnumerable<(float, Transform3D)> Arms(bool fromBeam) => line.Hangs.Where(h => h.IsFromBeam == fromBeam)
+            .Select(h => (h.Along, Turned(Place(curve, h.Along), h.Holder < 0f)));
         Add(parts.PoleArm, Arms(false));
         Add(parts.BeamArm, Arms(true));
 
-        IEnumerable<Transform3D> Feet(Func<WireSupport, bool> which) => line.Supports.Where(which)
-            .SelectMany(s => s.Feet.Select(offset => Turned(Place(curve, s.Along, offset), s.Tension < 0)));
+        IEnumerable<(float, Transform3D)> Feet(Func<WireSupport, bool> which) => line.Supports.Where(which)
+            .SelectMany(s => s.Feet.Select(offset => (s.Along, Turned(Place(curve, s.Along, offset), s.Tension < 0))));
         Add(parts.Pole, Feet(s => s is { HasBeam: false, Tension: 0 }));
         Add(parts.Tower, Feet(s => s is { HasBeam: true, Tension: 0 }));
         Add(parts.TautTower, Feet(s => s.Tension != 0));
-        Add(parts.Beam, line.Supports.Where(s => s.HasBeam).SelectMany(s => BeamPlaces(curve, s)));
+        Add(parts.Beam, line.Supports.Where(s => s.HasBeam).SelectMany(s => BeamPlaces(curve, s).Select(p => (s.Along, p))));
 
         var anchors = line.Supports.Where(s => s is { HasBeam: false } && s.Tension != 0).SelectMany(s => AnchorWires(line, s)).ToList();
         if (anchors.Count > 0)
-            model.AddChild(Repeat(Vector3.One, Wire, anchors));
+            model.AddChild(Detail.Shadowless(Repeat(Vector3.One, Wire, anchors)));
         return model;
     }
 
@@ -111,33 +138,46 @@ public sealed class OverheadModel
         }
     }
 
+    private static Mesh Make(Action<ModelBuilder> build)
+    {
+        var builder = new ModelBuilder();
+        build(builder);
+        return builder.Build();
+    }
+
     private static Parts CreateParts(Color mast, float insulator)
     {
-        static Mesh Make(Action<ModelBuilder> build)
+        void Post(ModelBuilder b, float height, float width) => b.Box(new Vector3(0f, height / 2f, 0f), new Vector3(width, height, width), mast);
+        void Tubes(ModelBuilder b, float holder)
         {
-            var builder = new ModelBuilder();
-            build(builder);
-            return builder.Build();
+            b.Bar(new Vector3(holder, 6.25f, 0f), new Vector3(0f, CarrierHeight, 0f), 0.09f, mast);
+            b.Bar(new Vector3(holder, 7.9f, 0f), new Vector3(0f, CarrierHeight, 0f), 0.06f, mast);
         }
+        const float poleHolder = OverheadPlanner.PoleOffset - PoleWidth / 2f, hanger = OverheadPlanner.HangerOffset;
         return new Parts(
-            Make(b =>
+            new(Make(b =>
             {
                 Foundation(b, 0.8f);
                 Lattice(b, PoleHeight, PoleWidth, 0.1f, 0.055f, 0.75f, mast);
-            }),
-            Make(b => Tower(b, mast)),
-            Make(b =>
+            }), Make(b => Post(b, PoleHeight, 0.26f))),
+            new(Make(b => Tower(b, mast)), Make(b => Post(b, TowerHeight, 0.38f))),
+            new(Make(b =>
             {
                 Tower(b, mast);
                 Weights(b, mast);
-            }),
-            Make(b => Beam(b, mast)),
-            Make(b => Arm(b, OverheadPlanner.PoleOffset - PoleWidth / 2f, insulator, mast)),
-            Make(b =>
+            }), Make(b =>
             {
-                b.Bar(new Vector3(OverheadPlanner.HangerOffset, 6.15f, 0f), new Vector3(OverheadPlanner.HangerOffset, BeamBottom + 0.1f, 0f), 0.12f, mast);
-                Arm(b, OverheadPlanner.HangerOffset, insulator * 0.6f, mast);
-            }));
+                Post(b, TowerHeight, 0.38f);
+                foreach (int side in new[] { -1, 1 })
+                    b.Box(new Vector3(0f, 2.4f, side * (WheelOffset + 0.12f)), new Vector3(0.5f, 2.6f, 0.5f), Concrete);
+            })),
+            new(Make(b => Beam(b, mast)), Make(b => b.Box(new Vector3(0f, (BeamBottom + BeamTop) / 2f, 0f), new Vector3(BeamModule, 0.32f, 0.32f), mast))),
+            new(Make(b => Arm(b, poleHolder, insulator, mast)), Make(b => Tubes(b, poleHolder))),
+            new(Make(b =>
+            {
+                b.Bar(new Vector3(hanger, 6.15f, 0f), new Vector3(hanger, BeamBottom + 0.1f, 0f), 0.12f, mast);
+                Arm(b, hanger, insulator * 0.6f, mast);
+            }), Make(b => Tubes(b, hanger))));
     }
 
     private static void Foundation(ModelBuilder b, float size) => b.Box(new Vector3(0f, 0.1f, 0f), new Vector3(size, 0.4f, size), Concrete);
