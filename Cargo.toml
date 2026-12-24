@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/sim"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+# The version that Bevy 0.20 uses.
+glam = { version = "0.33.2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# The simulation is too slow for its tests without this.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

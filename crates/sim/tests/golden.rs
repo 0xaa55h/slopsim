@@ -1,0 +1,361 @@
+//! Compares the simulation with what the C# game computed for the station of Jihlava, see tests/golden/README.md.
+
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use sim::map::{Clearing, GRASS_SQUARE, Plant, PlantKind, Vegetation, WOOD_SQUARE};
+use sim::math::{Vec2, vec2};
+use sim::saves::SavedGame;
+use sim::tracks::{TrackTravel, overhead, path_finder};
+use sim::trains::{Destination, Fleet};
+use std::collections::{BTreeMap, BTreeSet};
+
+const SEED: i32 = 1;
+const TICK: f32 = 0.1;
+const TICKS_PER_ROW: usize = 10;
+const SAVED_ROW: usize = 60;
+
+fn text(name: &str) -> String {
+    let file = format!("{}/../../tests/golden/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
+}
+
+fn golden<T: DeserializeOwned>(name: &str) -> T {
+    serde_json::from_str(&text(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+}
+
+fn load(name: &str) -> Fleet {
+    let mut fleet = Fleet::default();
+    SavedGame::read(&text(name)).expect("the saved game is whole").play(&mut fleet);
+    fleet
+}
+
+#[track_caller]
+fn assert_near(actual: f32, expected: f32, within: f32, what: &str) {
+    assert!((actual - expected).abs() <= within, "{what}: {actual} instead of {expected}");
+}
+
+type Travel = (i32, bool);
+
+fn listed(way: &[TrackTravel]) -> Vec<Travel> {
+    way.iter().map(|t| (t.segment_id, t.forward)).collect()
+}
+
+#[test]
+fn saved_games_come_out_as_they_went_in() {
+    for name in ["jihlava_start", "jihlava_running"] {
+        let whole = SavedGame::read(&text(name)).expect("the saved game is whole");
+        let mut again = SavedGame::of(SEED, None, &load(name));
+        let mut expected = whole.clone();
+        // Sets come out in another order.
+        for game in [&mut again, &mut expected] {
+            for route in &mut game.control.routes {
+                route.used.sort();
+            }
+            game.control.occupied.sort();
+            let felled = game.network.felled.as_mut().expect("it knows of felled trees");
+            felled.sort_by(|a, b| (a.x, a.y).partial_cmp(&(b.x, b.y)).expect("they are numbers"));
+        }
+        assert_eq!(again.network, expected.network, "{name}");
+        assert_eq!(again.control, expected.control, "{name}");
+        assert_eq!(again.fleet, expected.fleet, "{name}");
+        assert_eq!(SavedGame::read(&again.write()).as_ref(), Ok(&again), "{name}");
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Way {
+    track: String,
+    from: Travel,
+    to_node: i32,
+    length: Option<f32>,
+    travels: Option<Vec<Travel>>,
+}
+
+#[test]
+fn shortest_ways_are_the_same() {
+    let fleet = load("jihlava_start");
+    let network = fleet.network();
+    for way in golden::<Vec<Way>>("jihlava_paths") {
+        let found = path_finder::search(
+            network,
+            [TrackTravel::new(way.from.0, way.from.1)],
+            |t| network.node_at_end(t).id == way.to_node,
+            |_| false,
+            |t| network.length_of(t),
+        );
+        let what = format!("track {} {:?} to {}", way.track, way.from, way.to_node);
+        assert_eq!(found.as_ref().map(|f| listed(&f.travels)), way.travels, "{what}");
+        if let (Some(found), Some(length)) = (found, way.length) {
+            assert_near(found.length, length, 0.01, &what);
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Plan {
+    train: i32,
+    signal: String,
+    node: i32,
+    problem: Option<String>,
+    lacks_power: bool,
+    reverses: bool,
+    stop: f32,
+    length: f32,
+    path: Vec<Travel>,
+}
+
+#[test]
+fn trips_are_planned_the_same() {
+    let fleet = load("jihlava_start");
+    for expected in golden::<Vec<Plan>>("jihlava_plans") {
+        let plan = fleet.plan_trip(expected.train, &Destination::joint(expected.node));
+        let what = format!("train {} to {:?}", expected.train, expected.signal);
+        assert_eq!(plan.problem, expected.problem, "{what}");
+        assert_eq!((plan.lacks_power, plan.reverses), (expected.lacks_power, expected.reverses), "{what}");
+        assert_eq!(listed(&plan.path), expected.path, "{what}");
+        assert_near(plan.stop, expected.stop, 0.01, &what);
+        assert_near(plan.length, expected.length, 0.01, &what);
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Line {
+    segment: i32,
+    wire_from: f32,
+    wire_to: f32,
+    cut_at_start: bool,
+    cut_at_end: bool,
+    supports: Vec<Support>,
+    hangs: Vec<Hang>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Support {
+    along: f32,
+    feet: Vec<f32>,
+    beam_from: f32,
+    beam_to: f32,
+    tension: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Hang {
+    along: f32,
+    holder: f32,
+    from_beam: bool,
+}
+
+#[test]
+fn masts_and_wires_are_the_same() {
+    let lines = overhead::plan(load("jihlava_start").network());
+    let expected: Vec<Line> = golden("jihlava_overhead");
+    assert_eq!(lines.keys().copied().collect::<Vec<_>>(), expected.iter().map(|l| l.segment).collect::<Vec<_>>());
+    for (line, expected) in lines.values().zip(&expected) {
+        let what = format!("segment {}", expected.segment);
+        assert_near(line.wire_from, expected.wire_from, 0.01, &what);
+        assert_near(line.wire_to, expected.wire_to, 0.01, &what);
+        assert_eq!((line.is_cut_at_start, line.is_cut_at_end), (expected.cut_at_start, expected.cut_at_end), "{what}");
+        assert_eq!(line.supports.len(), expected.supports.len(), "{what}");
+        for (support, expected) in line.supports.iter().zip(&expected.supports) {
+            assert_near(support.along, expected.along, 0.01, &what);
+            assert_near(support.beam_from, expected.beam_from, 0.01, &what);
+            assert_near(support.beam_to, expected.beam_to, 0.01, &what);
+            assert_eq!(support.tension, expected.tension, "{what}");
+            assert_eq!(support.feet.len(), expected.feet.len(), "{what}");
+            for (foot, expected) in support.feet.iter().zip(&expected.feet) {
+                assert_near(*foot, *expected, 0.01, &what);
+            }
+        }
+        assert_eq!(line.hangs.len(), expected.hangs.len(), "{what}");
+        for (hang, expected) in line.hangs.iter().zip(&expected.hangs) {
+            assert_near(hang.along, expected.along, 0.01, &what);
+            assert_near(hang.holder, expected.holder, 0.01, &what);
+            assert_eq!(hang.is_from_beam, expected.from_beam, "{what}");
+        }
+    }
+}
+
+/// Its kind, place (two numbers), size, turn and tone.
+type SquarePlant = (PlantKind, f32, f32, f32, f32, f32);
+
+#[derive(Deserialize)]
+struct Square {
+    kind: String,
+    x: i32,
+    y: i32,
+    count: usize,
+    free: usize,
+    plants: Option<Vec<SquarePlant>>,
+}
+
+#[test]
+fn the_same_plants_grow() {
+    let fleet = load("jihlava_start");
+    let vegetation = Vegetation { seed: SEED };
+    for expected in golden::<Vec<Square>>("vegetation") {
+        let square = (expected.x, expected.y);
+        let what = format!("{} {square:?}", expected.kind);
+        let (plants, side) = match expected.kind.as_str() {
+            "wood" => (vegetation.trees_in(square), WOOD_SQUARE),
+            _ => (vegetation.grass_in(square), GRASS_SQUARE),
+        };
+        assert_eq!(plants.len(), expected.count, "{what}");
+        let clearing = Clearing::in_square(fleet.network(), square, side);
+        assert_eq!(plants.iter().filter(|p| clearing.is_free(p)).count(), expected.free, "{what}");
+        for (plant, expected) in plants.iter().zip(expected.plants.iter().flatten()) {
+            let Plant { kind, place, size, turn, tone } = *plant;
+            assert_eq!(kind, expected.0, "{what}");
+            assert!(place.distance(vec2(expected.1, expected.2)) < 0.001, "{what}: {place}");
+            assert_near(size, expected.3, 0.0001, &what);
+            assert_near(turn, expected.4, 0.0001, &what);
+            assert_near(tone, expected.5, 0.0001, &what);
+        }
+    }
+}
+
+enum Entry {
+    Send(Send),
+    Row(Row),
+}
+
+#[derive(Deserialize)]
+struct Send {
+    send: i32,
+    node: i32,
+    problem: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Row {
+    row: usize,
+    routes: usize,
+    signals: BTreeMap<i32, String>,
+    trains: Vec<Driven>,
+}
+
+fn drive() -> impl Iterator<Item = Entry> {
+    golden::<Vec<serde_json::Value>>("jihlava_drive").into_iter().map(|entry| {
+        if entry.get("send").is_some() {
+            Entry::Send(serde_json::from_value(entry).expect("it tells where a train is sent"))
+        } else {
+            Entry::Row(serde_json::from_value(entry).expect("it tells where all trains are"))
+        }
+    })
+}
+
+#[derive(Deserialize)]
+struct Driven {
+    id: i32,
+    on: Travel,
+    front: f32,
+    speed: f32,
+    allowed: i32,
+    reversed: bool,
+    driven: f32,
+    going: bool,
+    waits: Option<String>,
+    notice: Option<String>,
+    middle: [f32; 2],
+}
+
+struct Follower {
+    fleet: Fleet,
+    shown: BTreeMap<i32, String>,
+}
+
+impl Follower {
+    fn new(fleet: Fleet) -> Self {
+        Self { fleet, shown: BTreeMap::new() }
+    }
+
+    fn advance_row(&mut self) {
+        for _ in 0..TICKS_PER_ROW {
+            self.fleet.advance(TICK);
+        }
+    }
+
+    fn assert_as(&mut self, row: usize, routes: usize, trains: &[Driven]) {
+        let fleet = &self.fleet;
+        assert_eq!(fleet.control().routes().len(), routes, "routes in row {row}");
+        let powered: Vec<_> = fleet.trains().values().filter(|t| t.is_powered()).collect();
+        assert_eq!(powered.len(), trains.len(), "row {row}");
+        for (train, expected) in powered.into_iter().zip(trains) {
+            let what = format!("train {} in row {row}", expected.id);
+            assert_eq!(train.id(), expected.id, "{what}");
+            let head = train.way().last().expect("it stands somewhere").travel;
+            assert_eq!((head.segment_id, head.forward), expected.on, "{what}");
+            assert_near(train.front(), expected.front, 0.02, &what);
+            assert_near(train.speed(), expected.speed, 0.005, &what);
+            assert_near(train.driven(), expected.driven, 0.05, &what);
+            assert_eq!(train.allowed_speed(), expected.allowed, "{what}");
+            assert_eq!(train.is_reversed(), expected.reversed, "{what}");
+            assert_eq!(train.trip().is_some(), expected.going, "{what}");
+            assert_eq!(train.trip().and_then(|t| t.problem.as_ref()), expected.waits.as_ref(), "{what}");
+            assert_eq!(train.notice(), expected.notice.as_deref(), "{what}");
+            let middle = fleet.stances_of(train)[0].middle();
+            assert!(middle.distance(Vec2::from(expected.middle)) < 0.05, "{what}: {middle} {:?}", expected.middle);
+        }
+    }
+
+    fn look_at_signals(&mut self) -> BTreeMap<i32, String> {
+        let mut changed = BTreeMap::new();
+        for signal in self.fleet.network().signals().values() {
+            let aspect = self.fleet.control().aspect_of(signal).describe();
+            if self.shown.get(&signal.id) != Some(&aspect) {
+                self.shown.insert(signal.id, aspect.clone());
+                changed.insert(signal.id, aspect);
+            }
+        }
+        changed
+    }
+}
+
+#[test]
+fn trains_drive_the_same() {
+    let mut follower = Follower::new(load("jihlava_start"));
+    for entry in drive() {
+        match entry {
+            Entry::Send(Send { send, node, problem }) => {
+                let is_going = follower.fleet.train(send).trip().is_some();
+                let destination = Destination::joint(node);
+                let refused = if is_going { None } else { follower.fleet.send(send, &destination).problem };
+                assert_eq!(refused, problem, "sending {send}");
+            }
+            Entry::Row(Row { row, routes, signals, trains }) => {
+                if row > 0 {
+                    follower.advance_row();
+                }
+                follower.assert_as(row, routes, &trains);
+                assert_eq!(follower.look_at_signals(), signals, "signals in row {row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_loaded_game_goes_on_the_same() {
+    let mut follower = Follower::new(load("jihlava_running"));
+    let mut shown = BTreeMap::new();
+    for entry in drive() {
+        let Entry::Row(Row { row, routes, signals, trains }) = entry else {
+            continue;
+        };
+        shown.extend(signals);
+        if row < SAVED_ROW {
+            continue;
+        }
+        if row > SAVED_ROW {
+            follower.advance_row();
+        }
+        follower.assert_as(row, routes, &trains);
+        follower.look_at_signals();
+        let known: BTreeSet<_> = follower.shown.keys().collect();
+        assert_eq!(known, shown.keys().collect(), "row {row}");
+        assert_eq!(follower.shown, shown, "signals in row {row}");
+    }
+}

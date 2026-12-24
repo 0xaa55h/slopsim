@@ -1,0 +1,285 @@
+use super::{Destination, Vehicle};
+use crate::math::{Vec2, sum};
+use crate::signals::{RouteId, slower};
+use crate::tracks::TrackTravel;
+use serde::{Deserialize, Serialize};
+
+/// Track under a train, and the speed in km/h allowed there when it came; 0 means no restriction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct TrainStep {
+    pub travel: TrackTravel,
+    #[serde(default)]
+    pub limit: i32,
+}
+
+/// A speed in km/h that holds until the whole train has passed a place, metres ahead of its leading end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SwitchLimit {
+    pub speed: i32,
+    pub end: f32,
+}
+
+/// A way for a train to a destination, or why it cannot go there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TripPlan {
+    pub destination: Destination,
+    /// Starts with the segment under the leading end. Empty if there is no way.
+    pub path: Vec<TrackTravel>,
+    /// Metres along the last segment to where the leading end stops.
+    pub stop: f32,
+    /// The train has to change direction first.
+    pub reverses: bool,
+    /// Metres to go.
+    pub length: f32,
+    pub problem: Option<String>,
+    /// There would be a way if only the train had power all along it.
+    pub lacks_power: bool,
+}
+
+impl TripPlan {
+    pub fn is_valid(&self) -> bool {
+        self.problem.is_none()
+    }
+
+    pub(super) fn refused(destination: Destination, problem: String) -> Self {
+        Self {
+            destination,
+            path: Vec::new(),
+            stop: 0.0,
+            reverses: false,
+            length: 0.0,
+            problem: Some(problem),
+            lacks_power: false,
+        }
+    }
+}
+
+/// One vehicle on the map. Keeps its number whichever train it is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Car {
+    pub id: i32,
+    pub vehicle: Vehicle,
+    /// It faces the end of the train instead of its first vehicle.
+    pub is_turned: bool,
+}
+
+impl Car {
+    /// Whether it and the one behind it are cars of one unit, which cannot be parted.
+    pub fn is_joined_to(&self, next: &Car) -> bool {
+        let (own, other) = (self.vehicle, next.vehicle);
+        let behind = if self.is_turned { own.is_joined_ahead } else { own.is_joined_behind };
+        let ahead = if next.is_turned { other.is_joined_behind } else { other.is_joined_ahead };
+        behind && ahead
+    }
+}
+
+/// A train's journey to a destination.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trip {
+    pub destination: Destination,
+    /// What is left of it, from the segment under the leading end.
+    pub path: Vec<TrackTravel>,
+    /// Metres along the last segment of the path to where the leading end stops.
+    pub stop: f32,
+    /// What the train is waiting for, if anything.
+    pub problem: Option<String>,
+    /// The way to the first signal is locked, so the train may set off.
+    pub is_started: bool,
+    /// The train is braking, and the trip ends when it stands.
+    pub is_cancelled: bool,
+    /// The signal before taken track that could call the train on, if the player wishes.
+    pub(super) may_call_on_at: Option<i32>,
+    /// The signal at which the player has allowed that.
+    pub(super) called_on_at: Option<i32>,
+    pub(super) routes: Vec<RouteId>,
+    pub(super) until_dispatch: f32,
+}
+
+impl Trip {
+    pub(super) fn new(destination: Destination, path: Vec<TrackTravel>, stop: f32) -> Self {
+        Self {
+            destination,
+            path,
+            stop,
+            problem: None,
+            is_started: false,
+            is_cancelled: false,
+            may_call_on_at: None,
+            called_on_at: None,
+            routes: Vec::new(),
+            until_dispatch: 0.0,
+        }
+    }
+
+    /// Whether the train waits only because the track beyond the signal is taken, so that the signal
+    /// could call it on.
+    pub fn may_call_on(&self) -> bool {
+        !self.is_cancelled && self.may_call_on_at.is_some()
+    }
+}
+
+/// Vehicles in a row. Only [`super::Fleet`] and its helpers move them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Train {
+    pub(super) id: i32,
+    pub(super) cars: Vec<Car>,
+    // These follow from the cars.
+    length: f32,
+    top_speed: i32,
+    mass: f32,
+    power: f32,
+    pull: f32,
+
+    pub(super) speed: f32,
+    pub(super) trip: Option<Trip>,
+    pub(super) driven: f32,
+    pub(super) driving_time: f32,
+    pub(super) notice: Option<String>,
+    pub(super) is_reversed: bool,
+    pub(super) steps: Vec<TrainStep>,
+    pub(super) front: f32,
+    /// Where the leading end is, to find it again when its segment is replaced.
+    pub(super) nose: Vec2,
+    /// Speed given by the last speed board, in km/h; 0 if by none.
+    pub(super) line_speed: i32,
+    /// Speed the last main signal gives up to the next one; 0 if none.
+    pub(super) section_speed: i32,
+    /// The last main signal called it on: something may stand on the track ahead.
+    pub(super) is_on_sight: bool,
+    /// The next main signal may raise it once the driver sees it.
+    pub(super) may_section_rise: bool,
+    /// What main signals give for the switches just behind them.
+    pub(super) switches: Vec<SwitchLimit>,
+}
+
+impl Train {
+    pub(super) fn new(id: i32, cars: Vec<Car>) -> Self {
+        let mut train = Self { id, ..Self::default() };
+        train.set_cars(cars);
+        train
+    }
+
+    pub(super) fn set_cars(&mut self, cars: Vec<Car>) {
+        let total = |of: fn(Vehicle) -> f32| sum(cars.iter().map(|c| of(c.vehicle)));
+        self.length = total(|v| v.length);
+        self.mass = total(|v| v.mass);
+        self.power = total(|v| v.power);
+        self.pull = total(|v| v.pull);
+        self.top_speed = cars.iter().map(|c| c.vehicle.top_speed).min().expect("a train has vehicles");
+        self.cars = cars;
+    }
+
+    pub fn id(&self) -> i32 {
+        self.id
+    }
+
+    pub fn name(&self) -> String {
+        format!("{} {}", if self.is_powered() { "Vlak" } else { "Vozy" }, self.id)
+    }
+
+    /// In the order they were put together, whichever way the train is going.
+    pub fn cars(&self) -> &[Car] {
+        &self.cars
+    }
+
+    pub fn vehicles(&self) -> impl DoubleEndedIterator<Item = Vehicle> + ExactSizeIterator + '_ {
+        self.cars.iter().map(|c| c.vehicle)
+    }
+
+    pub fn length(&self) -> f32 {
+        self.length
+    }
+
+    /// In km/h.
+    pub fn top_speed(&self) -> i32 {
+        self.top_speed
+    }
+
+    pub fn mass(&self) -> f32 {
+        self.mass
+    }
+
+    /// Of all locomotives, whether or not they have a wire they can use.
+    pub fn power(&self) -> f32 {
+        self.power
+    }
+
+    pub fn pull(&self) -> f32 {
+        self.pull
+    }
+
+    /// Without a locomotive it only stands where it was left.
+    pub fn is_powered(&self) -> bool {
+        self.power > 0.0
+    }
+
+    /// The voltages its locomotives work with, or none if it can go without a wire.
+    pub fn needed_supply(&self) -> Option<String> {
+        super::power_supply::need_of(self.vehicles())
+    }
+
+    /// In metres per second.
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    pub fn trip(&self) -> Option<&Trip> {
+        self.trip.as_ref()
+    }
+
+    /// Metres driven since it was placed.
+    pub fn driven(&self) -> f32 {
+        self.driven
+    }
+
+    /// Seconds spent on the move since it was placed.
+    pub fn driving_time(&self) -> f32 {
+        self.driving_time
+    }
+
+    /// In km/h, for the track under the whole train.
+    pub fn allowed_speed(&self) -> i32 {
+        let steps = self.steps.iter().map(|s| s.limit);
+        let switches = self.switches.iter().map(|s| s.speed);
+        steps.chain(switches).fold(slower(self.section_speed, self.top_speed), slower)
+    }
+
+    /// What became of the last trip.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// The last vehicle leads.
+    pub fn is_reversed(&self) -> bool {
+        self.is_reversed
+    }
+
+    /// Segments under the train from its end to its leading end, in the direction of travel.
+    pub fn way(&self) -> &[TrainStep] {
+        &self.steps
+    }
+
+    /// Metres from the start of the last step to the leading end.
+    pub fn front(&self) -> f32 {
+        self.front
+    }
+
+    pub fn segments(&self) -> impl Iterator<Item = i32> + '_ {
+        self.steps.iter().map(|s| s.travel.segment_id)
+    }
+
+    /// What is under its leading end.
+    pub(super) fn head(&self) -> TrackTravel {
+        self.steps[self.steps.len() - 1].travel
+    }
+
+    /// What is under its other end.
+    pub(super) fn rear(&self) -> TrackTravel {
+        self.steps[0].travel
+    }
+
+    pub(super) fn is_on(&self, segment_id: i32) -> bool {
+        self.segments().any(|id| id == segment_id)
+    }
+}

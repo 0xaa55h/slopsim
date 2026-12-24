@@ -1,0 +1,568 @@
+//! Finds ways for trains and sets routes ahead of them.
+
+use super::driver::{STOP_BEFORE, braking_distance};
+use super::power_supply::Supply;
+use super::{Destination, Fleet, Train, Trip, TripPlan};
+use crate::math::sum;
+use crate::signals::{Interlocking, Route, RouteId, RouteUse, SignalType, TrackSignal};
+use crate::tracks::path_finder::{self, TrackPath};
+use crate::tracks::{TrackNetwork, TrackTravel};
+use std::collections::HashSet;
+
+/// Routes are set this many metres before the train would have to brake for the signal.
+const FORESIGHT: f32 = 500.0;
+const SECONDS_BETWEEN: f32 = 0.5;
+// How much longer a way around taken track may be: this many times, plus metres.
+const DETOUR_FACTOR: f32 = 1.5;
+const DETOUR_METRES: f32 = 500.0;
+const MOST_DETOURS: usize = 8;
+// Trains on two tracks that meet pass each other if the tracks are this far apart.
+const CLEARANCE: f32 = 3.5;
+
+/// A train that would leave from here: with its leading end this many metres along the first segment.
+#[derive(Clone, Copy)]
+struct Departure {
+    reverses: bool,
+    from: TrackTravel,
+    passed: f32,
+}
+
+impl Fleet {
+    pub(super) fn plan_for(&self, train: &Train, destination: &Destination) -> TripPlan {
+        let refuse = |problem: String| TripPlan::refused(destination.clone(), problem);
+        if !train.is_powered() {
+            return refuse("Vlak nemá lokomotivu".into());
+        }
+
+        let mut own: HashSet<i32> = train.segments().collect();
+        if let Some(target) = destination.couple_to {
+            own.extend(self.trains()[&target].segments());
+        }
+        let is_shut_in = |path: &[TrackTravel], at: Departure| self.is_shut_in(train, path, at.passed, destination);
+        let length_of = |path: &[TrackTravel], at: Departure| self.length_to(path, at.passed, destination);
+
+        let ahead = self.departure(train, false);
+        let mut chosen = self.find_way(train, ahead, destination, &own).map(|path| (ahead, path));
+        let is_poor =
+            chosen.as_ref().is_none_or(|(_, path)| destination.couple_to.is_some() || is_shut_in(path, ahead));
+        if train.speed == 0.0 && is_poor {
+            let back = self.departure(train, true);
+            let is_better = |way: &Vec<TrackTravel>| {
+                chosen.as_ref().is_none_or(|(_, path)| {
+                    !is_shut_in(way, back)
+                        && (destination.couple_to.is_none()
+                            || length_of(way, back) < length_of(path, ahead)
+                            || is_shut_in(path, ahead))
+                })
+            };
+            if let Some(way) = self.find_way(train, back, destination, &own).filter(is_better) {
+                chosen = Some((back, way));
+            }
+        }
+        let Some((departure, path)) = chosen else {
+            return self.explain(train, destination);
+        };
+
+        let last = path[path.len() - 1];
+        let stop = self.goal(last, destination);
+        let length = length_of(&path, departure);
+        let problem = if destination.couple_to.is_some() {
+            None
+        } else if train.speed == 0.0 && path.len() == 1 && length < 0.5 {
+            Some("Vlak už tam stojí")
+        } else if length < braking_distance(train.speed) {
+            Some("Tam už vlak nestihne zabrzdit")
+        } else if destination.node_id.is_none() && self.is_fouling(last, stop) {
+            Some("Moc blízko výhybky, překážel by")
+        } else {
+            None
+        };
+        TripPlan {
+            destination: destination.clone(),
+            stop,
+            reverses: departure.reverses,
+            length: if destination.couple_to.is_some() { length.max(0.0) } else { length },
+            problem: problem.map(str::to_owned),
+            lacks_power: false,
+            path,
+        }
+    }
+
+    /// Why there is no way to a destination.
+    fn explain(&self, train: &Train, destination: &Destination) -> TripPlan {
+        let ahead = self.departure(train, false);
+        let backs = train.speed == 0.0 && self.find_track(train, ahead, destination, |_| false).is_none();
+        let departure = if backs { self.departure(train, true) } else { ahead };
+        let way = self
+            .find_track(train, departure, destination, |t| self.is_dark(train, t))
+            .or_else(|| self.find_track(train, departure, destination, |_| false));
+        let Some(way) = way else {
+            return TripPlan::refused(destination.clone(), "Tam se vlak odsud nedostane".into());
+        };
+        let needed = train.needed_supply().unwrap_or_default();
+        let problem = if self.judge_way(train, &way.travels, departure, destination) == Supply::StopsInNeutral {
+            "Vlak by zastavil v neutrálním úseku bez proudu".into()
+        } else if self.has_power(train) {
+            format!("Cesta tam není celá pod trolejí {needed}")
+        } else {
+            format!("Vlak tu nemá proud, potřebuje trolej {needed}")
+        };
+        TripPlan { lacks_power: true, ..TripPlan::refused(destination.clone(), problem) }
+    }
+
+    fn departure(&self, train: &Train, reverses: bool) -> Departure {
+        if reverses {
+            let rear = train.rear();
+            Departure { reverses, from: rear.reversed(), passed: self.length_of(rear) - self.tail_of(train) }
+        } else {
+            Departure { reverses, from: train.head(), passed: train.front }
+        }
+    }
+
+    fn length_to(&self, path: &[TrackTravel], passed: f32, destination: &Destination) -> f32 {
+        let (last, before) = path.split_last().expect("a way has segments");
+        sum(before.iter().map(|t| self.length_of(*t))) + self.goal(*last, destination) - passed
+    }
+
+    /// Whether another train stands in the way on the very track the train is on.
+    fn is_shut_in(&self, train: &Train, path: &[TrackTravel], passed: f32, destination: &Destination) -> bool {
+        self.find_train_on(path[0], passed, train.id).is_some_and(|(other, at)| {
+            other.trip.is_none()
+                && destination.couple_to != Some(other.id)
+                && (path.len() > 1 || self.stop_on(path[0], destination).is_some_and(|stop| at < stop))
+        })
+    }
+
+    /// Sets the routes a train needs soon.
+    pub(super) fn dispatch(&mut self, train: &Train, trip: &mut Trip, seconds: f32) {
+        trip.until_dispatch -= seconds;
+        if trip.is_cancelled || trip.until_dispatch > 0.0 {
+            return;
+        }
+        trip.until_dispatch = SECONDS_BETWEEN;
+        trip.problem = None;
+        trip.may_call_on_at = None;
+        if !trip.is_started && !self.set_off(train, trip) {
+            return;
+        }
+
+        let mut reach = braking_distance(train.speed) + FORESIGHT;
+        // It will only enter a neutral section when it can get out of it.
+        for gap in self.neutral_ahead(train, &trip.path) {
+            if gap.from < reach {
+                reach = reach.max(gap.to + FORESIGHT);
+            }
+        }
+        let mut distance = self.length_of(trip.path[0]) - train.front;
+        let mut i = 0;
+        while i + 1 < trip.path.len() && distance <= reach {
+            let signal = self.network().signal_at_end(trip.path[i]).copied();
+            if let Some(signal) = signal.filter(TrackSignal::is_main)
+                && !self.clear_signal(train, trip, &signal, i)
+            {
+                return;
+            }
+            distance += self.length_of(trip.path[i + 1]);
+            i += 1;
+        }
+    }
+
+    /// Whether a signal lets a train go on along its path, from this index on.
+    pub(super) fn is_clear(&self, trip: &Trip, signal: &TrackSignal, next: usize) -> bool {
+        let control = self.control();
+        let leg = leg_from(self.network(), &trip.path, next);
+        if signal.is_automatic() {
+            return control.may_pass(signal) || self.may_draw_up(trip, leg);
+        }
+        (control.may_pass(signal) || control.is_calling_on(signal))
+            && control.route_from(signal.id).is_some_and(|route| leads(route, leg, is_to_couple(trip, leg)))
+    }
+
+    /// Whether a train may pass an automatic signal at stop because only the train to couple to is beyond it.
+    fn may_draw_up(&self, trip: &Trip, leg: &[TrackTravel]) -> bool {
+        is_to_couple(trip, leg)
+            && !leg[..leg.len() - 1].iter().any(|t| self.control().is_occupied(t.segment_id))
+            && self.control().is_way_laid(leg)
+    }
+
+    /// Adapts a trip to changed track.
+    pub(super) fn repair(&mut self, train: &Train, trip: &mut Trip) {
+        let mut path: Vec<TrackTravel> = Vec::new();
+        let mut is_whole = true;
+        for travel in &trip.path {
+            let parts = self.control().current(*travel);
+            is_whole = !parts.is_empty();
+            if !is_whole {
+                break;
+            }
+            for part in parts {
+                if !path.contains(&part) {
+                    path.push(part);
+                }
+            }
+        }
+        // A divided last segment may leave a part beyond the destination.
+        if let Some(goal) = path.iter().position(|t| self.is_goal(*t, &trip.destination)) {
+            path.truncate(goal + 1);
+        }
+        let at = train.head();
+        if let Some(passed) = path.iter().position(|t| *t == at) {
+            path.drain(..passed);
+        }
+        if path.first() != Some(&at) {
+            (path, is_whole) = (vec![at], false);
+        }
+        self.set_path(trip, path);
+        // The wire may have been changed along the way.
+        let leads = is_whole && self.is_goal(trip.path[trip.path.len() - 1], &trip.destination);
+        if trip.is_cancelled || (leads && self.has_power_along(train, &trip.path, trip.stop)) {
+            return;
+        }
+
+        cancel_routes(self.control_mut(), trip);
+        trip.is_started = false;
+        trip.until_dispatch = 0.0;
+        let own = train.segments().collect();
+        if let Some(other) = self.find_way(train, self.departure(train, false), &trip.destination, &own) {
+            self.set_path(trip, other);
+            return;
+        }
+        trip.is_cancelled = true;
+        trip.problem = Some(if leads {
+            format!("Cesta dál není pod trolejí {}", train.needed_supply().unwrap_or_default())
+        } else {
+            "Cesta k cíli už nevede".into()
+        });
+    }
+
+    /// Locks the way from where the train stands to the first main signal.
+    fn set_off(&mut self, train: &Train, trip: &mut Trip) -> bool {
+        let own: HashSet<i32> = train.segments().collect();
+        let leg = self.leg_from(trip, 0);
+        let needs_direction =
+            trip.path.len() > 1 && self.network().signal_at_end(leg[0]).is_some_and(TrackSignal::is_automatic);
+        // On its own piece of track there is nothing to lock, unless it needs the direction of a line.
+        if leg.len() > 1 || needs_direction {
+            let replaced = self.shunting_routes_along(&leg);
+            let usage = use_of(trip, &leg);
+            let mut plan = self.control_mut().replace_with_train_route(&replaced, &leg, &own, usage);
+            if !plan.is_valid() && leg.len() > 1 && self.detour(train, trip, 0, None, &own) {
+                let leg = self.leg_from(trip, 0);
+                let usage = use_of(trip, &leg);
+                plan = self.control_mut().set_train_route(None, &leg, &own, usage);
+            }
+            if !plan.is_valid() {
+                trip.problem = plan.problem;
+                return false;
+            }
+            trip.routes.extend(plan.routes.iter().map(|r| r.id));
+        }
+        trip.is_started = true;
+        true
+    }
+
+    /// Routes the player has set from shunting signals on this leg, the way the train is to go. No
+    /// other train can use them, as trips do not begin at shunting signals.
+    fn shunting_routes_along(&self, leg: &[TrackTravel]) -> Vec<RouteId> {
+        let mut routes = Vec::new();
+        for (i, travel) in leg[..leg.len() - 1].iter().enumerate() {
+            let signal = self.network().signal_at_end(*travel).filter(|s| s.kind == SignalType::Shunting);
+            if let Some(route) = signal.and_then(|s| self.control().route_from(s.id))
+                && route.path.iter().zip(&leg[i + 1..]).all(|(own, wanted)| own == wanted)
+            {
+                routes.push(route.id);
+            }
+        }
+        routes
+    }
+
+    /// Gets a main signal at the end of a path's segment to clear, if possible.
+    fn clear_signal(&mut self, train: &Train, trip: &mut Trip, signal: &TrackSignal, at: usize) -> bool {
+        let leg = self.leg_from(trip, at + 1);
+        if signal.is_automatic() {
+            let is_open = self.control_mut().lay_switches(&leg) && self.control().may_pass(signal);
+            if is_open || self.may_draw_up(trip, &leg) {
+                return true;
+            }
+            trip.problem = Some("Oddíl není volný".into());
+            return false;
+        }
+
+        let mut route = self.control().route_from(signal.id).cloned();
+        if let Some(other) = route.take_if(|r| !leads(r, &leg, is_to_couple(trip, &leg))) {
+            if let Some(own) = trip.routes.iter().position(|id| *id == other.id) {
+                trip.routes.remove(own);
+                self.control_mut().cancel(other.id);
+            } else if self.adopt(train, trip, &other, at) {
+                // The player has set it, so it takes precedence.
+                route = Some(other);
+            } else {
+                trip.problem = Some("Z návěstidla je postavená jiná cesta".into());
+                return false;
+            }
+        }
+        if let Some(route) = route {
+            if !trip.routes.contains(&route.id) {
+                trip.routes.push(route.id);
+            }
+            return true;
+        }
+
+        let none = HashSet::new();
+        let usage = use_of(trip, &leg);
+        let mut plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
+        if !plan.is_valid() && self.detour(train, trip, at, Some(signal), &train.segments().collect()) {
+            let leg = self.leg_from(trip, at + 1);
+            let usage = use_of(trip, &leg);
+            plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
+        }
+        if !plan.is_valid() && trip.destination.couple_to.is_none() {
+            // Never on its own: that is for the player to allow.
+            let leg = self.leg_from(trip, at + 1);
+            if trip.called_on_at == Some(signal.id) {
+                plan = self.control_mut().set_train_route(Some(signal), &leg, &none, RouteUse::CallOn);
+            } else if self.control().plan_train_route(Some(signal), &leg, &none, RouteUse::CallOn).is_valid() {
+                trip.may_call_on_at = Some(signal.id);
+            }
+        }
+        let is_set = plan.is_valid();
+        trip.routes.extend(plan.routes.iter().map(|r| r.id));
+        trip.problem = plan.problem;
+        is_set
+    }
+
+    /// Goes along with another route, if the destination can be reached from its end.
+    fn adopt(&self, train: &Train, trip: &mut Trip, route: &Route, at: usize) -> bool {
+        if route.is_shunting {
+            return false;
+        }
+        let mut path = trip.path[..=at].to_vec();
+        if let Some(goal) = route.path.iter().position(|t| self.is_goal(*t, &trip.destination)) {
+            path.extend(&route.path[..=goal]);
+        } else {
+            let end = route.path[route.path.len() - 1];
+            let onward = self.search(
+                self.network().continuations(end),
+                |t| self.is_goal(t, &trip.destination),
+                |t| self.is_dark(train, t),
+            );
+            let Some(onward) = onward else {
+                return false;
+            };
+            path.extend(&route.path);
+            path.extend(onward.travels);
+        }
+        let stop = self.goal(path[path.len() - 1], &trip.destination);
+        if !self.has_power_along(train, &path, stop) {
+            return false;
+        }
+        self.set_path(trip, path);
+        true
+    }
+
+    /// Changes the rest of a path so that its next leg avoids taken track. False if there is no reasonable way.
+    fn detour(
+        &self,
+        train: &Train,
+        trip: &mut Trip,
+        at: usize,
+        signal: Option<&TrackSignal>,
+        own: &HashSet<i32>,
+    ) -> bool {
+        let (kept, rest) = trip.path.split_at(at + 1);
+        let longest = sum(rest.iter().map(|t| self.length_of(*t))) * DETOUR_FACTOR + DETOUR_METRES;
+        let mut avoided: HashSet<i32> = HashSet::new();
+        let mut leg = self.leg_from(trip, at + 1);
+        for _ in 0..MOST_DETOURS {
+            let before = avoided.len();
+            avoided.extend(leg.iter().map(|t| t.segment_id).filter(|id| self.is_taken(*id, own)));
+            if avoided.len() == before {
+                avoided.extend(leg.last().map(|t| t.segment_id));
+            }
+            let found = self.search(
+                self.network().continuations(kept[at]),
+                |t| self.is_goal(t, &trip.destination),
+                |t| avoided.contains(&t.segment_id) || self.is_dark(train, t),
+            );
+            let Some(found) = found.filter(|f| f.length <= longest) else {
+                return false;
+            };
+            let path = [kept, &found.travels].concat();
+            leg = leg_from(self.network(), &found.travels, 0).to_vec();
+            let usage = if trip.destination.couple_to.is_some() && leg.last() == found.travels.last() {
+                RouteUse::Shunting
+            } else {
+                RouteUse::Train
+            };
+            let plan = match signal {
+                Some(_) => self.control().plan_train_route(signal, &leg, &HashSet::new(), usage),
+                None => self.control().plan_train_route(None, &path[..=at + leg.len()], own, usage),
+            };
+            let stop = self.goal(path[path.len() - 1], &trip.destination);
+            if plan.is_valid() && self.has_power_along(train, &path, stop) {
+                self.set_path(trip, path);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The shortest way on which the train has power, or a free one if it is not much longer.
+    fn find_way(
+        &self,
+        train: &Train,
+        departure: Departure,
+        destination: &Destination,
+        own: &HashSet<i32>,
+    ) -> Option<Vec<TrackTravel>> {
+        let works = |way: &TrackPath| self.judge_way(train, &way.travels, departure, destination) == Supply::Works;
+        // The leading end itself may be without a wire, if a locomotive pushes from behind.
+        let is_avoided = |t: TrackTravel| t != departure.from && self.is_dark(train, t);
+        let shortest = self
+            .find_track(train, departure, destination, is_avoided)
+            .filter(works)
+            .or_else(|| self.find_track(train, departure, destination, |_| false).filter(works))?;
+        let free = self
+            .find_track(train, departure, destination, |t| self.is_taken(t.segment_id, own) || is_avoided(t))
+            .filter(works)
+            .filter(|free| free.length <= shortest.length * DETOUR_FACTOR + DETOUR_METRES);
+        Some(free.unwrap_or(shortest).travels)
+    }
+
+    /// The shortest way along the track, with or without power.
+    fn find_track(
+        &self,
+        train: &Train,
+        departure: Departure,
+        destination: &Destination,
+        is_blocked: impl Fn(TrackTravel) -> bool,
+    ) -> Option<TrackPath> {
+        debug_assert!(train.is_on(departure.from.segment_id));
+        // A train standing a little too far is there all the same.
+        let is_end = |t: TrackTravel| {
+            self.stop_on(t, destination)
+                .is_some_and(|stop| t != departure.from || stop > departure.passed - STOP_BEFORE - 0.5)
+        };
+        self.search([departure.from], is_end, is_blocked)
+    }
+
+    fn search(
+        &self,
+        first: impl IntoIterator<Item = TrackTravel>,
+        is_goal: impl Fn(TrackTravel) -> bool,
+        is_blocked: impl Fn(TrackTravel) -> bool,
+    ) -> Option<TrackPath> {
+        path_finder::search(self.network(), first, is_goal, is_blocked, |t| self.length_of(t))
+    }
+
+    /// Whether no locomotive of the train would work there, nor could it coast.
+    fn is_dark(&self, train: &Train, travel: TrackTravel) -> bool {
+        !self.may_use(train, travel.segment_id)
+    }
+
+    fn has_power_along(&self, train: &Train, path: &[TrackTravel], stop: f32) -> bool {
+        self.judge(train, path, train.front, stop, false) == Supply::Works
+    }
+
+    fn judge_way(&self, train: &Train, way: &[TrackTravel], departure: Departure, destination: &Destination) -> Supply {
+        let stop = self.goal(way[way.len() - 1], destination);
+        self.judge(train, way, departure.passed, stop, departure.reverses)
+    }
+
+    fn is_taken(&self, segment_id: i32, own: &HashSet<i32>) -> bool {
+        !own.contains(&segment_id) && (self.control().is_locked(segment_id) || self.control().is_occupied(segment_id))
+    }
+
+    fn is_goal(&self, travel: TrackTravel, destination: &Destination) -> bool {
+        self.stop_on(travel, destination).is_some()
+    }
+
+    /// Metres along the last segment of a way that has been found to lead to the destination.
+    fn goal(&self, travel: TrackTravel, destination: &Destination) -> f32 {
+        self.stop_on(travel, destination).expect("the way ends at the destination")
+    }
+
+    /// Metres along a segment to where a train with this destination stops, or none if that is elsewhere.
+    fn stop_on(&self, travel: TrackTravel, destination: &Destination) -> Option<f32> {
+        let (network, control) = (self.network(), self.control());
+        let curve = network.curve(travel.segment_id);
+        let last = curve.length - STOP_BEFORE;
+        if let Some(node) = destination.node_id {
+            return (network.node_at_end(travel).id == node && control.is_route_end(travel)).then_some(last);
+        }
+        for stop in &destination.stops {
+            if stop.travel.forward != travel.forward || !control.current(stop.travel).contains(&travel) {
+                continue;
+            }
+            let at = curve.closest_distance(stop.point);
+            if curve.point_at(at).distance(stop.point) > 0.1 {
+                continue;
+            }
+            let along = travel.along(curve.length, at);
+            if destination.couple_to.is_some() {
+                return Some(along);
+            }
+            let is_end = network.signal_at_end(travel).is_some_and(TrackSignal::is_main)
+                || network.continuations(travel).is_empty();
+            return Some(if is_end { along.min(last) } else { along });
+        }
+        None
+    }
+
+    fn set_path(&self, trip: &mut Trip, path: Vec<TrackTravel>) {
+        let last = path[path.len() - 1];
+        trip.stop = self.stop_on(last, &trip.destination).unwrap_or_else(|| self.length_of(last) - STOP_BEFORE);
+        trip.path = path;
+    }
+
+    /// Whether a train standing here would be in the way of trains on a track that joins this one ahead.
+    fn is_fouling(&self, travel: TrackTravel, stop: f32) -> bool {
+        let network = self.network();
+        let curve = network.curve(travel.segment_id);
+        let point = curve.point_at(travel.along(curve.length, stop));
+        network
+            .continuations(travel)
+            .into_iter()
+            .flat_map(|next| network.continuations(next.reversed()))
+            .filter(|other| other.segment_id != travel.segment_id)
+            .any(|other| network.curve(other.segment_id).distance_to(point) < CLEARANCE)
+    }
+
+    fn leg_from(&self, trip: &Trip, start: usize) -> Vec<TrackTravel> {
+        leg_from(self.network(), &trip.path, start).to_vec()
+    }
+}
+
+/// Ends a train's trip, if it has one, and tells what became of it.
+pub(super) fn end_trip(control: &mut Interlocking, train: &mut Train, notice: Option<String>) {
+    train.notice = notice;
+    if let Some(mut trip) = train.trip.take() {
+        cancel_routes(control, &mut trip);
+    }
+}
+
+fn cancel_routes(control: &mut Interlocking, trip: &mut Trip) {
+    for route in trip.routes.drain(..) {
+        control.cancel(route);
+    }
+}
+
+/// Whether this leg ends at the train to couple to. It is set as a shunting route, as those may end on taken track.
+fn is_to_couple(trip: &Trip, leg: &[TrackTravel]) -> bool {
+    trip.destination.couple_to.is_some() && leg.last() == trip.path.last()
+}
+
+fn use_of(trip: &Trip, leg: &[TrackTravel]) -> RouteUse {
+    if is_to_couple(trip, leg) { RouteUse::Shunting } else { RouteUse::Train }
+}
+
+fn leads(route: &Route, leg: &[TrackTravel], may_shunt: bool) -> bool {
+    (may_shunt || !route.is_shunting) && route.path.starts_with(leg)
+}
+
+/// The part of a path up to the next main signal.
+fn leg_from<'a>(network: &TrackNetwork, path: &'a [TrackTravel], start: usize) -> &'a [TrackTravel] {
+    let rest = &path[start..];
+    let ends = |t: &TrackTravel| network.signal_at_end(*t).is_some_and(TrackSignal::is_main);
+    &rest[..rest.iter().position(ends).map_or(rest.len(), |last| last + 1)]
+}

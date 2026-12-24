@@ -1,0 +1,12 @@
+[package]
+name = "sim"
+description = "Tracks, signals, stations and trains of Slopsim, without anything that is seen or heard"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+glam.workspace = true
+imbl = "7.1"
+indexmap = "2"
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,178 @@
+use crate::map::PlantKind;
+use crate::math::Vec2;
+use crate::signals::SavedControl;
+use crate::tracks::{SavedNetwork, TrackTravel};
+use crate::trains::{Fleet, SavedFleet, vehicle_named};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::{error, fmt};
+
+/// Where the camera was.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SavedView {
+    /// What it looks at.
+    pub focus: Vec2,
+    /// Metres of its view height.
+    pub size: f32,
+}
+
+/// A whole game as it is written to a file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct SavedGame {
+    pub version: i32,
+    /// Of the map it belongs to.
+    pub seed: i32,
+    pub view: Option<SavedView>,
+    pub network: SavedNetwork,
+    pub control: SavedControl,
+    pub fleet: SavedFleet,
+}
+
+/// Why a file cannot be played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveError {
+    TooNew,
+    Broken,
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooNew => "Hru uložila novější verze",
+            Self::Broken => "Soubor je poškozený",
+        })
+    }
+}
+
+impl error::Error for SaveError {}
+
+/// The version alone, which can be read from files of any version.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Header {
+    version: i32,
+}
+
+impl SavedGame {
+    /// Goes up when files of older games can no longer be read as they are.
+    pub const CURRENT_VERSION: i32 = 1;
+
+    pub fn of(seed: i32, view: Option<SavedView>, fleet: &Fleet) -> Self {
+        Self {
+            version: Self::CURRENT_VERSION,
+            seed,
+            view,
+            network: fleet.network().save(),
+            control: fleet.control().save(),
+            fleet: fleet.save(),
+        }
+    }
+
+    pub fn write(&self) -> String {
+        serde_json::to_string(self).expect("games consist of plain values only")
+    }
+
+    /// Reads a game and makes sure that it holds together, so that loading it cannot fail halfway.
+    pub fn read(text: &str) -> Result<Self, SaveError> {
+        if serde_json::from_str::<Header>(text).is_ok_and(|header| header.version > Self::CURRENT_VERSION) {
+            return Err(SaveError::TooNew);
+        }
+        let game: Self = serde_json::from_str(text).map_err(|_| SaveError::Broken)?;
+        if game.is_whole() { Ok(game) } else { Err(SaveError::Broken) }
+    }
+
+    /// Puts this game in the place of the one being played.
+    pub fn play(self, fleet: &mut Fleet) {
+        fleet.clear();
+        fleet.edit(|network| network.load(self.network));
+        fleet.control_mut().load(self.control);
+        fleet.load(self.fleet);
+    }
+
+    /// Whether everything it refers to is in it.
+    fn is_whole(&self) -> bool {
+        self.is_network_whole() && self.is_control_whole() && self.is_fleet_whole()
+    }
+
+    fn is_network_whole(&self) -> bool {
+        let network = &self.network;
+        let is_unique = are_unique(network.nodes.iter().map(|n| n.id))
+            && are_unique(network.segments.iter().map(|s| s.id))
+            && are_unique(network.signals.iter().map(|s| s.id))
+            && are_unique(network.platforms.iter().map(|p| p.id))
+            && are_unique(network.crosswalks.iter().map(|c| c.id))
+            && are_unique(network.buildings.iter().map(|b| b.id))
+            && are_unique(network.stations.iter().map(|s| s.id));
+        let nodes = self.nodes();
+        let stations: HashSet<i32> = network.stations.iter().map(|s| s.id).collect();
+        is_unique
+            && network
+                .segments
+                .iter()
+                .all(|s| nodes.contains(&s.start_node) && nodes.contains(&s.end_node) && s.curve.length > 0.0)
+            && network.signals.iter().all(|s| nodes.contains(&s.node_id))
+            && network.platforms.iter().all(|p| {
+                !p.path().is_empty() && stations.contains(&p.station_id) && p.widths().is_none_or(|w| w.len() > 1)
+            })
+            && network.buildings.iter().all(|b| stations.contains(&b.station_id))
+            && network.planted.iter().flatten().all(|p| p.kind != PlantKind::Grass && p.size > 0.0 && p.size < 50.0)
+    }
+
+    fn is_control_whole(&self) -> bool {
+        let (nodes, segments) = (self.nodes(), self.segments());
+        let signals: HashSet<i32> = self.network.signals.iter().map(|s| s.id).collect();
+        let control = &self.control;
+        control.routes.iter().all(|r| {
+            !r.path.is_empty()
+                && !r.locked.is_empty()
+                && are_there(&segments, &r.path)
+                && are_there(&segments, &r.line)
+                && r.locked.iter().all(|id| segments.contains(id))
+                && r.start_signal.is_none_or(|id| signals.contains(&id))
+        }) && control.occupied.iter().all(|id| segments.contains(id))
+            && control.switches.iter().all(|(node, leg)| nodes.contains(node) && segments.contains(leg))
+            && control.directions.keys().all(|id| segments.contains(id))
+    }
+
+    fn is_fleet_whole(&self) -> bool {
+        let trains = &self.fleet.trains;
+        let segments = self.segments();
+        let ids: HashSet<i32> = trains.iter().map(|t| t.id).collect();
+        are_unique(trains.iter().map(|t| t.id))
+            && are_unique(trains.iter().flat_map(|t| &t.cars).map(|c| c.id))
+            && trains.iter().all(|t| {
+                let Some(head) = t.steps.last() else {
+                    return false;
+                };
+                !t.cars.is_empty()
+                    && t.cars.iter().all(|c| vehicle_named(&c.icon).is_some())
+                    && t.steps.iter().all(|s| segments.contains(&s.travel.segment_id))
+                    && t.trip.as_ref().is_none_or(|trip| {
+                        trip.path.first() == Some(&head.travel)
+                            && are_there(&segments, &trip.path)
+                            && trip.routes.iter().all(|i| *i < self.control.routes.len())
+                            && (trip.is_cancelled
+                                || trip.destination.couple_to.is_none_or(|other| ids.contains(&other)))
+                    })
+            })
+    }
+
+    fn nodes(&self) -> HashSet<i32> {
+        self.network.nodes.iter().map(|n| n.id).collect()
+    }
+
+    fn segments(&self) -> HashSet<i32> {
+        self.network.segments.iter().map(|s| s.id).collect()
+    }
+}
+
+fn are_unique(ids: impl IntoIterator<Item = i32>) -> bool {
+    let mut seen = HashSet::new();
+    ids.into_iter().all(|id| seen.insert(id))
+}
+
+fn are_there(segments: &HashSet<i32>, way: &[TrackTravel]) -> bool {
+    way.iter().all(|t| segments.contains(&t.segment_id))
+}
