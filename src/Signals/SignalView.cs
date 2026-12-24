@@ -19,6 +19,8 @@ public partial class SignalView : Node3D
     public ElectricSignView ElectricSigns { get; private set; } = null!;
 
     private readonly Dictionary<TrackSignal, (SignalMount Mount, float Ground, float? Room, bool IsFaced, SignalModel Model)> _models = new();
+    // What the models were built for.
+    private (object, object, object, object, object)? _built;
     private Node3D _ribbons = new();
     private double _time;
     private bool _showsRoutes = true;
@@ -77,6 +79,22 @@ public partial class SignalView : Node3D
     private void Refresh()
     {
         var network = Tracks.Network;
+        // Trains change routes all the time, but not what signals stand on.
+        var around = (network.Signals, network.Nodes, network.Platforms, network.Crosswalks, Tracks.Overheads);
+        if (_built is not var (signals, nodes, platforms, crosswalks, overheads) || !ReferenceEquals(signals, around.Signals) || !ReferenceEquals(nodes, around.Nodes)
+            || !ReferenceEquals(platforms, around.Platforms) || !ReferenceEquals(crosswalks, around.Crosswalks) || !ReferenceEquals(overheads, around.Overheads))
+        {
+            BuildModels();
+            _built = around;
+        }
+        foreach (var (signal, built) in _models)
+            built.Model.Show(Interlocking.AspectOf(signal));
+        ShowRibbons();
+    }
+
+    private void BuildModels()
+    {
+        var network = Tracks.Network;
         // Signals never move, so a model stays right as long as its record and what holds it do.
         var current = network.Signals.Values.ToHashSet();
         foreach (var gone in _models.Keys.Where(s => !current.Contains(s)).ToList())
@@ -91,7 +109,7 @@ public partial class SignalView : Node3D
             var (place, heading) = (network.Nodes[signal.NodeId].Position, network.HeadingOf(signal));
             float ground = GroundBeside(network, place, heading);
             var room = RoomBeside(network, place, heading);
-            bool isFaced = network.Signals.Values.Any(s => s.NodeId == signal.NodeId && s.Ahead != signal.Ahead && s.IsMain);
+            bool isFaced = network.SignalsAt(signal.NodeId).Any(s => s.Ahead != signal.Ahead && s.IsMain);
             if (!isBuilt || built.Mount != mount || built.Ground != ground || built.Room != room || built.IsFaced != isFaced)
             {
                 if (isBuilt)
@@ -99,23 +117,24 @@ public partial class SignalView : Node3D
                 var model = new SignalModel(signal.Type, signal.Speed, Paint, mount, room, isFaced);
                 model.Transform = PlaceFor(model, place, heading, ground);
                 AddChild(model);
-                _models[signal] = built = (mount, ground, room, isFaced, model);
+                _models[signal] = (mount, ground, room, isFaced, model);
             }
-            built.Model.Show(Interlocking.AspectOf(signal));
         }
+    }
 
+    private void ShowRibbons()
+    {
+        var network = Tracks.Network;
         _ribbons.QueueFree();
         _ribbons = new Node3D { Name = "Ribbons", Visible = _showsRoutes };
-        foreach (var segment in network.Segments.Values)
-        {
-            var material = Interlocking.Occupied.Contains(segment.Id) ? _occupied
-                : Interlocking.IsLocked(segment.Id) ? _locked : null;
-            if (material != null)
+        var marked = network.Segments.Values.ToLookup(
+            s => Interlocking.Occupied.Contains(s.Id) ? _occupied : Interlocking.IsLocked(s.Id) ? _locked : null, s => s.Curve);
+        foreach (var material in new[] { _occupied, _locked })
+            if (marked[material].Any())
                 _ribbons.AddChild(new MeshInstance3D
                 {
-                    Mesh = TrackMesher.Sweep(segment.Curve, material, new Vector2[] { new(-0.4f, 0.5f), new(0.4f, 0.5f) }),
+                    Mesh = TrackMesher.Sweep(marked[material], material, new Vector2[] { new(-0.4f, 0.5f), new(0.4f, 0.5f) }),
                 });
-        }
         AddChild(_ribbons);
     }
 

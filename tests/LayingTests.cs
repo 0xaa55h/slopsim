@@ -116,7 +116,7 @@ public static class LayingTests
         var (first, second) = (LineAt(100, 0), LineAt(300, 0));
         check(first.WireTo == 200f && second.WireFrom == 0f, "the wire goes on over a joint");
         var gaps = first.Hangs.Select(s => s.Along).Concat(second.Hangs.Select(s => s.Along + 200f)).ToList();
-        check(gaps.Zip(gaps.Skip(1), (a, b) => b - a).All(g => g is > 30f and < 65f), "with even poles across it");
+        check(gaps.Zip(gaps.Skip(1), (a, b) => b - a).All(g => g is > 40f and < 70f), "with even poles across it");
         Lay(400, 600, 0, default);
         check(LineAt(300, 0).WireTo < 200f, "it ends at a pole where track without catenary begins");
         Lay(700, 712, 0, wired);
@@ -129,18 +129,24 @@ public static class LayingTests
         List<WireSupport> Between(float from, float to) => OverheadPlanner.Plan(network).Values
             .Where(l => l.Segment.Curve.Start.Y >= from && l.Segment.Curve.Start.Y <= to).SelectMany(l => l.Supports).ToList();
         var shared = Between(105, 120);
-        check(shared.Count == 5 && shared.All(x => x.HasBeam && x.Feet.Count == 2 && x.BeamTo - x.BeamFrom is > 20f and < 22f),
+        check(shared.Count == 4 && shared.All(x => x.HasBeam && x.Feet.Count == 2 && x.BeamTo - x.BeamFrom is > 20f and < 22f),
             $"four tracks share one row of gantries ({shared.Count})");
         check(shared.Count(x => x.Tension != 0) == 2, "whose first and last keep the wires taut");
 
         Lay(0, 200, 300, wired);
         Lay(0, 200, 305, wired);
-        check(Between(300, 305) is { Count: 10 } pair && pair.All(x => !x.HasBeam), "two tracks have a mast beside each");
+        check(Between(300, 305) is { Count: 8 } pair && pair.All(x => !x.HasBeam), "two tracks have a mast beside each");
         Lay(0, 200, 310, wired);
-        check(Between(300, 310) is { Count: 5 } three && three.All(x => x.HasBeam), "a third one makes them share gantries");
+        check(Between(300, 310) is { Count: 4 } three && three.All(x => x.HasBeam), "a third one makes them share gantries");
         for (int i = 0; i < 12; i++)
             Lay(0, 200, 500 + i * 6, wired);
-        check(Between(500, 566) is { Count: 5 } wide && wide.All(x => x.Feet.Count == 4), "a wide gantry has masts between the tracks");
+        check(Between(500, 566) is { Count: 4 } wide && wide.All(x => x.Feet.Count == 4), "a wide gantry has masts between the tracks");
+        // Four tracks in pieces that start in different places, like between the switches of a station.
+        for (int i = 0; i < 4; i++)
+            for (int x = 0; x < 200; x += 10)
+                Lay(x == 0 ? 0 : x + i * 2, x == 190 ? 200 : x + 10 + i * 2, 800 + i * 5, wired);
+        var rows = Between(800, 815).Count;
+        check(rows is 4 or 5, $"track in short pieces needs no more gantries than in one piece ({rows})");
         Lay(0, 200, 700, default);
         Lay(0, 200, 705, wired);
         Lay(0, 200, 710, default);

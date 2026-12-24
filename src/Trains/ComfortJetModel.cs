@@ -255,7 +255,7 @@ public partial class ComfortJetModel : VehicleModel
             Patch(half * 0.26f, 2.45f, 0.30f, 1.20f, 0.05f, 0.2f, reach - 0.002f, Glass);
 
         // Headstock, coupling and hoses under it.
-        model.Box(wall * new Transform3D(Basis.Identity, new Vector3(0f, 1.05f, -0.12f)), new Vector3(2.6f, 0.36f, 0.24f), Underframe);
+        model.Box(wall * new Transform3D(Basis.Identity, new Vector3(0f, 1.05f, -0.115f)), new Vector3(2.6f, 0.36f, 0.25f), Underframe);
         model.Cylinder(wall * new Vector3(0f, 0.98f, -0.1f), wall * new Vector3(0f, 0.98f, 0.20f), 0.11f, Steel, 12);
         model.Box(wall * new Transform3D(Basis.Identity, new Vector3(0f, 0.98f, 0.20f)), new Vector3(0.34f, 0.24f, 0.08f), Steel);
         foreach (int side in new[] { -1, 1 })

@@ -53,6 +53,7 @@ Timetables, reversing on the way, saving.
 
 - Turning a signal is refused where another already stands for that direction.
 - Trips use train routes even if they end at a shunting signal.
+- A train that sets off takes over a route the player has set from a shunting signal ahead, if it leads its way.
 
 ## Coupling and the driver's view
 

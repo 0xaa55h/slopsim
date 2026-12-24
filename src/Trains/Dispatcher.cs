@@ -182,7 +182,7 @@ internal sealed class Dispatcher(Fleet fleet)
         // On its own piece of track there is nothing to lock, unless it needs the direction of a line.
         if (leg.Count > 1 || trip.Path.Count > 1 && Network.SignalAtEnd(leg[0]) is { IsAutomatic: true })
         {
-            var plan = Interlocking.SetTrainRoute(null, leg, own, IsToCouple(trip, leg));
+            var plan = Interlocking.ReplaceWithTrainRoute(ShuntingRoutesAlong(leg), leg, own, IsToCouple(trip, leg));
             if (!plan.IsValid && leg.Count > 1 && Detour(train, trip, 0, null, own))
                 plan = Interlocking.SetTrainRoute(null, LegFrom(trip.Path, 0), own, IsToCouple(trip, LegFrom(trip.Path, 0)));
             if (!plan.IsValid)
@@ -194,6 +194,20 @@ internal sealed class Dispatcher(Fleet fleet)
         }
         trip.IsStarted = true;
         return true;
+    }
+
+    /// <summary>
+    /// Routes the player has set from shunting signals on this leg, the way the train is to go. No
+    /// other train can use them, as trips do not begin at shunting signals.
+    /// </summary>
+    private List<Route> ShuntingRoutesAlong(IReadOnlyList<TrackTravel> leg)
+    {
+        var routes = new List<Route>();
+        for (int i = 0; i + 1 < leg.Count; i++)
+            if (Network.SignalAtEnd(leg[i]) is { Type: SignalType.Shunting } signal && Interlocking.RouteFrom(signal.Id) is { } route
+                && route.Path.Zip(leg.Skip(i + 1)).All(pair => pair.First == pair.Second))
+                routes.Add(route);
+        return routes;
     }
 
     /// <summary>Gets a main signal at the end of a path's segment to clear, if possible.</summary>

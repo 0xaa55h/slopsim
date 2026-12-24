@@ -67,7 +67,16 @@ Added 2026-12-24, when films stuttered: cab and chase took 17 to 20 ms of the gr
   track, where the lens is long, all of it reaches three times as far.
 - Trees are simple beyond 60 m, have no shadow beyond 180 m, and bushes end at 500 m, measured from their 256 m square.
 - Track, wires and grass cast no shadow. The sun has two shadow maps instead of four.
-- Long segments are divided into rows of up to 150 m. The view from above leaves nothing out.
+- Long segments are divided into rows of up to 150 m.
+
+## Detail in the view from above
+
+Added 2026-12-24, when Jihlava ran at 13 fps zoomed out: 7800 draw calls, five and more for every short piece of track.
+`tests/JihlavaBenchmark.tscn` measures it, and planning a trip; now it is over 100 fps.
+
+- `SquareModels` draws all track, and all catenary, of a 120 m square as one model.
+- Zoomed out to a view 312 m high, lattice masts become plain bars; from 336 m on sleepers become a pale strip, and
+  lettering on vehicles is left out.
 
 ## Shaking ground in the film view
 

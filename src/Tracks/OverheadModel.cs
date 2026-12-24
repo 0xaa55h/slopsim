@@ -6,7 +6,7 @@ using static Slopsim.Tracks.TrackMesher;
 
 namespace Slopsim.Tracks;
 
-/// <summary>Builds the wires, arms, lattice masts and gantries of a segment.</summary>
+/// <summary>Builds the wires, arms, lattice masts and gantries of segments that are near each other.</summary>
 public sealed class OverheadModel
 {
     /// <summary>The underside of a beam, where signals hang.</summary>
@@ -63,44 +63,51 @@ public sealed class OverheadModel
         }
     });
 
-    public Node3D Build(OverheadLine line)
+    public Node3D Build(IReadOnlyList<OverheadLine> lines)
     {
-        var curve = line.Segment.Curve;
-        bool dc = line.Segment.Equipment.Catenary == Catenary.Dc3kV;
+        var model = new Node3D { Name = "Overhead" };
+        foreach (var system in lines.GroupBy(l => l.Segment.Equipment.Catenary == Catenary.Dc3kV))
+            Add(model, system.ToList(), system.Key);
+
+        var cuts = lines.Where(l => l.IsCutAtStart).Select(l => Place(l.Segment.Curve, CutFrom))
+            .Concat(lines.Where(l => l.IsCutAtEnd).Select(l => Place(l.Segment.Curve, l.Segment.Curve.Length - CutFrom - CutLength))).ToList();
+        if (cuts.Count > 0)
+            model.AddChild(Repeat(_cut, cuts));
+        return model;
+    }
+
+    /// <summary>All that belongs to one power system.</summary>
+    private void Add(Node3D model, IReadOnlyList<OverheadLine> lines, bool dc)
+    {
         var parts = dc ? _dc : _ac;
-        var model = new Node3D { Name = $"Overhead{line.Segment.Id}" };
-        if (line.WireTo - line.WireFrom > 0.1f)
-            model.AddChild(Detail.Shadowless(new MeshInstance3D { Mesh = Sweep(curve.Slice(line.WireFrom, line.WireTo), Wire, WiresOf(dc)) }));
+        var wires = lines.Where(l => l.WireTo - l.WireFrom > 0.1f).Select(l => l.Segment.Curve.Slice(l.WireFrom, l.WireTo)).ToList();
+        if (wires.Count > 0)
+            model.AddChild(Detail.Shadowless(new MeshInstance3D { Mesh = Sweep(wires, Wire, WiresOf(dc)) }));
 
-        foreach (bool end in new[] { false, true })
-            if (end ? line.IsCutAtEnd : line.IsCutAtStart)
-                model.AddChild(Repeat(_cut, [Place(curve, end ? curve.Length - CutFrom - CutLength : CutFrom)]));
-
-        void Add(Part part, IEnumerable<(float Along, Transform3D Place)> places)
+        void Add(Part part, Func<OverheadLine, IEnumerable<(float Along, Transform3D Place)>> places)
         {
-            foreach (var row in Detail.Rows(curve, places))
+            foreach (var row in Detail.Rows(lines.Select(l => (l.Segment.Curve, places(l))).ToList()))
             {
                 model.AddChild(Detail.Within(Repeat(part.Near, row), LatticeSeen));
                 model.AddChild(Detail.Shadowless(Detail.Beyond(Repeat(part.Far, row), LatticeSeen)));
             }
         }
         // Meshes have their holder on the right.
-        IEnumerable<(float, Transform3D)> Arms(bool fromBeam) => line.Hangs.Where(h => h.IsFromBeam == fromBeam)
-            .Select(h => (h.Along, Turned(Place(curve, h.Along), h.Holder < 0f)));
+        Func<OverheadLine, IEnumerable<(float, Transform3D)>> Arms(bool fromBeam) => line => line.Hangs.Where(h => h.IsFromBeam == fromBeam)
+            .Select(h => (h.Along, Turned(Place(line.Segment.Curve, h.Along), h.Holder < 0f)));
         Add(parts.PoleArm, Arms(false));
         Add(parts.BeamArm, Arms(true));
 
-        IEnumerable<(float, Transform3D)> Feet(Func<WireSupport, bool> which) => line.Supports.Where(which)
-            .SelectMany(s => s.Feet.Select(offset => (s.Along, Turned(Place(curve, s.Along, offset), s.Tension < 0))));
+        Func<OverheadLine, IEnumerable<(float, Transform3D)>> Feet(Func<WireSupport, bool> which) => line => line.Supports.Where(which)
+            .SelectMany(s => s.Feet.Select(offset => (s.Along, Turned(Place(line.Segment.Curve, s.Along, offset), s.Tension < 0))));
         Add(parts.Pole, Feet(s => s is { HasBeam: false, Tension: 0 }));
         Add(parts.Tower, Feet(s => s is { HasBeam: true, Tension: 0 }));
         Add(parts.TautTower, Feet(s => s.Tension != 0));
-        Add(parts.Beam, line.Supports.Where(s => s.HasBeam).SelectMany(s => BeamPlaces(curve, s).Select(p => (s.Along, p))));
+        Add(parts.Beam, line => line.Supports.Where(s => s.HasBeam).SelectMany(s => BeamPlaces(line.Segment.Curve, s).Select(p => (s.Along, p))));
 
-        var anchors = line.Supports.Where(s => s is { HasBeam: false } && s.Tension != 0).SelectMany(s => AnchorWires(line, s)).ToList();
+        var anchors = lines.SelectMany(l => l.Supports.Where(s => s is { HasBeam: false } && s.Tension != 0).SelectMany(s => AnchorWires(l, s))).ToList();
         if (anchors.Count > 0)
             model.AddChild(Detail.Shadowless(Repeat(Vector3.One, Wire, anchors)));
-        return model;
     }
 
     private static Vector2[][] WiresOf(bool dc)

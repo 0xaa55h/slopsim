@@ -69,8 +69,8 @@ public partial class FlatWagonModel : VehicleModel
             model.Box(wall * new Transform3D(Basis.Identity, new Vector3(x, y, (back + front) / 2f)), new Vector3(width, height, front - back), color);
 
         // Sole bar: a channel, open outwards.
-        Beam(0f, (FrameBottom + DeckTop) / 2f, 2f * HalfFrame, DeckTop - FrameBottom, -0.10f, -0.04f, Black);
-        Beam(0f, DeckTop - 0.03f, 2f * HalfFrame, 0.06f, -0.10f, 0.02f, Lid);
+        Beam(0f, (FrameBottom + DeckTop) / 2f, 2f * HalfFrame, DeckTop - FrameBottom - 0.02f, -0.10f, -0.04f, Black);
+        Beam(0f, DeckTop - 0.03f, 2f * HalfFrame, 0.06f, -0.05f, 0.02f, Lid);
         Beam(0f, FrameBottom + 0.02f, 2f * HalfFrame, 0.04f, -0.10f, 0.02f, Lid);
 
         foreach (int end in new[] { -1, 1 })

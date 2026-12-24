@@ -83,14 +83,18 @@ public sealed class TrackNetwork
     private int _nextId = 1;
     private ImmutableDictionary<int, TrackSegment>? _indexed;
     private Dictionary<int, List<TrackSegment>> _segmentsAt = new();
+    private readonly ReadCopy<TrackNode> _nodes = new();
+    private readonly ReadCopy<TrackSegment> _segments = new();
+    private ImmutableDictionary<int, TrackSignal>? _indexedSignals;
+    private ILookup<int, TrackSignal> _signalsAt = Array.Empty<TrackSignal>().ToLookup(s => s.NodeId);
 
     public event Action? Changed;
 
     /// <summary>A segment became two, given in order from its start. Raised before <see cref="Changed"/>.</summary>
     public event Action<int, int, int>? SegmentSplit;
 
-    public IReadOnlyDictionary<int, TrackNode> Nodes => _state.Nodes;
-    public IReadOnlyDictionary<int, TrackSegment> Segments => _state.Segments;
+    public IReadOnlyDictionary<int, TrackNode> Nodes => _nodes.Of(_state.Nodes);
+    public IReadOnlyDictionary<int, TrackSegment> Segments => _segments.Of(_state.Segments);
     public IReadOnlyDictionary<int, TrackSignal> Signals => _state.Signals;
     public IReadOnlyDictionary<int, Platform> Platforms => _state.Platforms;
     public IReadOnlyDictionary<int, Crosswalk> Crosswalks => _state.Crosswalks;
@@ -146,7 +150,7 @@ public sealed class TrackNetwork
     public TrackPosition? Find(Vector2 point, float range)
     {
         TrackPosition? best = null;
-        foreach (var segment in _state.Segments.Values)
+        foreach (var segment in Segments.Values)
         {
             if (!segment.Curve.MayBeWithin(point, range))
                 continue;
@@ -199,16 +203,16 @@ public sealed class TrackNetwork
     /// <summary>Every way a train can go on after leaving the end of a segment. Two at a switch, none at an open end.</summary>
     public IEnumerable<TrackTravel> Continuations(TrackTravel travel)
     {
-        var segment = _state.Segments[travel.SegmentId];
-        var node = _state.Nodes[travel.Forward ? segment.EndNode : segment.StartNode];
+        var segment = Segments[travel.SegmentId];
+        var node = Nodes[travel.Forward ? segment.EndNode : segment.StartNode];
         float heading = travel.Forward ? segment.Curve.EndHeading : segment.Curve.Heading + Mathf.Pi;
         return SegmentsOnSide(node, IsAhead(node, heading));
     }
 
     public TrackNode NodeAtEnd(TrackTravel travel)
     {
-        var segment = _state.Segments[travel.SegmentId];
-        return _state.Nodes[travel.Forward ? segment.EndNode : segment.StartNode];
+        var segment = Segments[travel.SegmentId];
+        return Nodes[travel.Forward ? segment.EndNode : segment.StartNode];
     }
 
     /// <summary>
@@ -231,10 +235,10 @@ public sealed class TrackNetwork
     /// <summary>The signal a train meets on reaching the end of a segment, if one faces it.</summary>
     public TrackSignal? SignalAtEnd(TrackTravel travel)
     {
-        var curve = _state.Segments[travel.SegmentId].Curve;
+        var curve = Segments[travel.SegmentId].Curve;
         var node = NodeAtEnd(travel);
         bool ahead = IsAhead(node, travel.Forward ? curve.EndHeading : curve.Heading + Mathf.Pi);
-        return _state.Signals.Values.FirstOrDefault(s => s.NodeId == node.Id && s.Ahead == ahead);
+        return SignalsAt(node.Id).FirstOrDefault(s => s.Ahead == ahead);
     }
 
     /// <summary>Ways on for a train that passes a signal.</summary>
@@ -288,8 +292,19 @@ public sealed class TrackNetwork
         return _segmentsAt.TryGetValue(nodeId, out var segments) ? segments : [];
     }
 
+    /// <summary>The signals that stand at a joint, one for each direction at most.</summary>
+    public IEnumerable<TrackSignal> SignalsAt(int nodeId)
+    {
+        if (!ReferenceEquals(_indexedSignals, _state.Signals))
+        {
+            _indexedSignals = _state.Signals;
+            _signalsAt = _indexedSignals.Values.ToLookup(s => s.NodeId);
+        }
+        return _signalsAt[nodeId];
+    }
+
     /// <summary>Whether a signal here separates the track on both sides.</summary>
-    public bool IsDivided(TrackNode node) => _state.Signals.Values.Any(s => s.NodeId == node.Id && s.DividesTrack);
+    public bool IsDivided(TrackNode node) => SignalsAt(node.Id).Any(s => s.DividesTrack);
 
     public static TrackTravel Reverse(TrackTravel travel) => travel with { Forward = !travel.Forward };
 
@@ -571,5 +586,22 @@ public sealed class TrackNetwork
         var segment = new TrackSegment(_nextId++, curve, startNode, endNode, equipment, isFixed);
         _state = _state with { Segments = _state.Segments.Add(segment.Id, segment) };
         return segment.Id;
+    }
+
+    /// <summary>
+    /// A copy to read a table from, made when it is first read after a change. States share what they have
+    /// in common, but looking through their tables takes many times longer than through this.
+    /// </summary>
+    private sealed class ReadCopy<T>
+    {
+        private ImmutableDictionary<int, T>? _table;
+        private Dictionary<int, T> _copy = [];
+
+        public IReadOnlyDictionary<int, T> Of(ImmutableDictionary<int, T> table)
+        {
+            if (!ReferenceEquals(table, _table))
+                (_table, _copy) = (table, new Dictionary<int, T>(table));
+            return _copy;
+        }
     }
 }

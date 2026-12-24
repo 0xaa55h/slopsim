@@ -27,67 +27,76 @@ public static class TrackMesher
     /// Sweeps cross-section outlines along the curve. Outline points are (metres right, height),
     /// listed left to right over the top. Texture coordinates are metres.
     /// </summary>
-    public static ArrayMesh Sweep(TrackCurve curve, Material material, params Vector2[][] outlines) => Sweep(curve, material, null, outlines);
+    public static ArrayMesh Sweep(TrackCurve curve, Material material, params Vector2[][] outlines) => Sweep([curve], material, outlines);
 
-    /// <summary>The same with faces at both ends. Outlines have to be symmetrical.</summary>
+    /// <summary>The same along many curves in one mesh, as each mesh costs the processor time in every frame.</summary>
+    public static ArrayMesh Sweep(IEnumerable<TrackCurve> curves, Material material, params Vector2[][] outlines) => Sweep(curves, material, null, outlines);
+
+    /// <summary>The same with faces at both ends of every curve. Outlines have to be symmetrical.</summary>
     /// <param name="endSlope">Metres over which the ends run out to the ground, or 0 if they are upright.</param>
-    public static ArrayMesh SweepClosed(TrackCurve curve, Material material, float endSlope, params Vector2[][] outlines) =>
-        Sweep(curve, material, endSlope, outlines);
+    public static ArrayMesh SweepClosed(IEnumerable<TrackCurve> curves, Material material, float endSlope, params Vector2[][] outlines) =>
+        Sweep(curves, material, endSlope, outlines);
 
-    private static ArrayMesh Sweep(TrackCurve curve, Material material, float? endSlope, Vector2[][] outlines)
+    private static ArrayMesh Sweep(IEnumerable<TrackCurve> curves, Material material, float? endSlope, Vector2[][] outlines)
     {
-        int steps = Mathf.Max(1, Mathf.CeilToInt(curve.Length / (curve.IsStraight ? MaxStraightStep : MaxStep)));
         var vertices = new List<Vector3>();
         var normals = new List<Vector3>();
         var uvs = new List<Vector2>();
         var indices = new List<int>();
-        var frames = Enumerable.Range(0, steps + 1).Select(i => Place(curve, curve.Length * i / steps)).ToArray();
-
-        foreach (var outline in outlines)
-        {
-            for (int edge = 0; edge + 1 < outline.Length; edge++)
-            {
-                var left = outline[edge];
-                var right = outline[edge + 1];
-                var across = (right - left).Normalized();
-                int first = vertices.Count;
-                foreach (var frame in frames)
-                {
-                    var normal = frame.Basis * new Vector3(-across.Y, across.X, 0f);
-                    foreach (var corner in new[] { left, right })
-                    {
-                        var vertex = frame * new Vector3(corner.X, corner.Y, 0f);
-                        vertices.Add(vertex);
-                        normals.Add(normal);
-                        // World-aligned, so overlapping beds at switches look like one.
-                        uvs.Add(new Vector2(vertex.X, vertex.Z));
-                    }
-                }
-                for (int i = 0; i < steps; i++)
-                {
-                    int at = first + i * 2;
-                    indices.AddRange([at, at + 2, at + 3, at, at + 3, at + 1]);
-                }
-            }
-            if (endSlope is { } slope)
-            {
-                Close(outline, frames[^1], slope);
-                Close(outline, frames[0].RotatedLocal(Vector3.Up, Mathf.Pi), slope);
-            }
-        }
+        foreach (var curve in curves)
+            Add(curve);
 
         var arrays = new Godot.Collections.Array();
         arrays.Resize((int)Mesh.ArrayType.Max);
         arrays[(int)Mesh.ArrayType.Vertex] = vertices.ToArray();
         arrays[(int)Mesh.ArrayType.Normal] = normals.ToArray();
         // The way the texture's width runs, for materials with a map of normals.
-        arrays[(int)Mesh.ArrayType.Tangent] = Enumerable.Repeat(new[] { 1f, 0f, 0f, 1f }, vertices.Count).SelectMany(t => t).ToArray();
+        arrays[(int)Mesh.ArrayType.Tangent] = Enumerable.Range(0, vertices.Count * 4).Select(i => i % 4 is 0 or 3 ? 1f : 0f).ToArray();
         arrays[(int)Mesh.ArrayType.TexUV] = uvs.ToArray();
         arrays[(int)Mesh.ArrayType.Index] = indices.ToArray();
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
         mesh.SurfaceSetMaterial(0, material);
         return mesh;
+
+        void Add(TrackCurve curve)
+        {
+            int steps = Mathf.Max(1, Mathf.CeilToInt(curve.Length / (curve.IsStraight ? MaxStraightStep : MaxStep)));
+            var frames = Enumerable.Range(0, steps + 1).Select(i => Place(curve, curve.Length * i / steps)).ToArray();
+
+            foreach (var outline in outlines)
+            {
+                for (int edge = 0; edge + 1 < outline.Length; edge++)
+                {
+                    var left = outline[edge];
+                    var right = outline[edge + 1];
+                    var across = (right - left).Normalized();
+                    int first = vertices.Count;
+                    foreach (var frame in frames)
+                    {
+                        var normal = frame.Basis * new Vector3(-across.Y, across.X, 0f);
+                        foreach (var corner in new[] { left, right })
+                        {
+                            var vertex = frame * new Vector3(corner.X, corner.Y, 0f);
+                            vertices.Add(vertex);
+                            normals.Add(normal);
+                            // World-aligned, so overlapping beds at switches look like one.
+                            uvs.Add(new Vector2(vertex.X, vertex.Z));
+                        }
+                    }
+                    for (int i = 0; i < steps; i++)
+                    {
+                        int at = first + i * 2;
+                        indices.AddRange([at, at + 2, at + 3, at, at + 3, at + 1]);
+                    }
+                }
+                if (endSlope is { } slope)
+                {
+                    Close(outline, frames[^1], slope);
+                    Close(outline, frames[0].RotatedLocal(Vector3.Up, Mathf.Pi), slope);
+                }
+            }
+        }
 
         void Close(Vector2[] outline, Transform3D frame, float slope)
         {

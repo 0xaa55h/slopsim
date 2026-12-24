@@ -231,8 +231,9 @@ public partial class Class742Model : VehicleModel
     internal static void AddFrame(ModelBuilder model, Color frame, Color rail, Color tread, Color end_)
     {
         const float half = 1.50f, bottom = 1.20f, steps = 5.55f, inner = 5.30f;
-        model.Box(At(0f, (bottom + FrameTop) / 2f, 0f), new Vector3(2f * half, FrameTop - bottom, 2f * inner), frame);
-        model.Box(At(0f, FrameTop - 0.02f, 0f), new Vector3(2f * half + 0.06f, 0.04f, 2f * HalfFrame), frame.Darkened(0.35f));
+        // Up to the underside of the walkway. Two faces at one height would show through each other in turns.
+        model.Box(At(0f, (bottom + FrameTop - 0.04f) / 2f, 0f), new Vector3(2f * half, FrameTop - 0.04f - bottom, 2f * inner), frame);
+        model.Box(At(0f, FrameTop - 0.02f, 0f), new Vector3(2f * half + 0.06f, 0.04f, 2f * HalfFrame - 0.01f), frame.Darkened(0.35f));
         model.Box(At(0f, (bottom + FrameTop) / 2f - 0.02f, 0f), new Vector3(2.3f, FrameTop - bottom - 0.04f, 2f * HalfFrame - 0.1f), Dark);
         foreach (int end in new[] { -1, 1 })
         {

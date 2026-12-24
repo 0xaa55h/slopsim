@@ -7,6 +7,9 @@ namespace Slopsim.Trains;
 public abstract partial class VehicleModel : Node3D
 {
     protected Node3D Body { get; } = new() { Name = "Body" };
+    // Metres up to which logos and lettering can be made out.
+    private const float TextSeen = 280f;
+
     private readonly MeshInstance3D _frontBogie = new() { Name = "FrontBogie" };
     private readonly MeshInstance3D _rearBogie = new() { Name = "RearBogie" };
 
@@ -60,7 +63,7 @@ public abstract partial class VehicleModel : Node3D
         };
         if (font != null)
             label.Font = font;
-        Body.AddChild(label);
+        Body.AddChild(Detail.Within(label, TextSeen));
         return label;
     }
 
@@ -68,11 +71,11 @@ public abstract partial class VehicleModel : Node3D
     protected void AddCeskeDrahyLogo(Vector3 position, float turn, float width, Color color)
     {
         var logo = GD.Load<Texture2D>("res://icons/cd_logo.svg");
-        Body.AddChild(new Sprite3D
+        Body.AddChild(Detail.Within(new Sprite3D
         {
             Texture = logo, Position = position, Rotation = new Vector3(0f, turn, 0f), PixelSize = width / logo.GetWidth(), Modulate = color,
             DoubleSided = false, TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-        });
+        }, TextSeen));
     }
 
     /// <summary>The logo of ČD Cargo: two brackets, each of its own colour.</summary>
@@ -81,11 +84,11 @@ public abstract partial class VehicleModel : Node3D
         foreach (var (half, color) in new[] { ("left", left), ("right", right) })
         {
             var logo = GD.Load<Texture2D>($"res://icons/cdc_logo_{half}.svg");
-            Body.AddChild(new Sprite3D
+            Body.AddChild(Detail.Within(new Sprite3D
             {
                 Texture = logo, Position = position, Rotation = new Vector3(0f, turn, 0f), PixelSize = width / logo.GetWidth(), Modulate = color,
                 DoubleSided = false, TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
-            });
+            }, TextSeen));
         }
     }
 

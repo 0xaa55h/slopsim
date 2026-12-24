@@ -526,7 +526,7 @@ public partial class VectronModel : VehicleModel
             model.Box(At(side * 1.24f, 0.72f, end * 7.80f), new Vector3(0.16f, 0.22f, 0.92f), Underframe);
             model.Face(At(side * 1.462f, FrameBottom, end * 7.25f), At(side * 1.462f, FrameBottom, end * 8.15f), At(side * 1.44f, 0.80f, end * 8.15f),
                 At(side * 1.44f, 0.80f, end * 7.62f), At(side, 0f, 0f), Frame);
-            model.Box(At(side * 1.30f, 0.70f, end * 8.62f), new Vector3(0.14f, 0.18f, 0.60f), Underframe);
+            model.Box(At(side * 1.295f, 0.70f, end * 8.62f), new Vector3(0.14f, 0.18f, 0.60f), Underframe);
 
             // Snow plough: yellow blades on a grey plate, the outer ones swept back.
             Vector3 Blade(float right, float up) => At(side * right, up, end * (8.78f - Mathf.Max(0f, right - 0.45f) * 0.55f + (0.5f - up) * 0.25f));

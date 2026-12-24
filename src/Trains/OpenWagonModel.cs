@@ -58,7 +58,7 @@ public partial class OpenWagonModel : VehicleModel
         }
         // Floor of steel plates.
         for (int i = 0; i < 12; i++)
-            model.Box(At(0f, Floor - 0.02f, (i - 5.5f) * Pitch), new Vector3(2f * HalfWidth, 0.06f, Pitch), i % 2 == 0 ? Rust : Rust.Darkened(0.08f));
+            model.Box(At(0f, Floor - 0.02f, (i - 5.5f) * (Pitch - 0.002f)), new Vector3(2f * HalfWidth, 0.06f, Pitch - 0.002f), i % 2 == 0 ? Rust : Rust.Darkened(0.08f));
         model.Box(At(0f, 1.04f, 0f), new Vector3(0.7f, 0.36f, 2f * HalfLength - 0.3f), Underframe);
         for (int i = -4; i <= 4; i++)
             model.Box(At(0f, 1.11f, i * 1.2f), new Vector3(2.7f, 0.18f, 0.10f), Underframe);
@@ -125,7 +125,7 @@ public partial class OpenWagonModel : VehicleModel
         foreach (float height in new[] { 1.30f, 1.62f, 2.86f, 3.14f })
             beam(middle, height, 0.12f, 0.07f, 0.12f, Metal);
         // The sill is deeper under a door.
-        model.Slab(wall, [new(middle - 1.45f, SillBottom + 0.01f), new(middle + 1.45f, SillBottom + 0.01f), new(middle + 1.05f, 0.90f), new(middle - 1.05f, 0.90f)], 0f, 0.05f, Rib);
+        model.Slab(wall, [new(middle - 1.45f, SillBottom + 0.01f), new(middle + 1.45f, SillBottom + 0.01f), new(middle + 1.05f, 0.90f), new(middle - 1.05f, 0.90f)], 0f, 0.054f, Rib);
     }
 
     private static void AddEnd(ModelBuilder model, int end)

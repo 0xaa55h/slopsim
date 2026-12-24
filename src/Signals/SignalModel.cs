@@ -48,6 +48,7 @@ public partial class SignalModel : Node3D
     private readonly ModelBuilder _solid = new();
     private readonly List<(MeshInstance3D Lens, MeshInstance3D Halo, Color Color, Func<SignalAspect, Lamp> Read)> _lamps = [];
     private readonly MeshInstance3D[] _stripes = new MeshInstance3D[2];
+    private SignalAspect? _shown;
     private Label3D? _speedNumber;
     private Label3D? _expectNumber;
 
@@ -131,6 +132,9 @@ public partial class SignalModel : Node3D
 
     public void Show(SignalAspect aspect)
     {
+        if (_shown == aspect)
+            return;
+        _shown = aspect;
         foreach (var (lens, halo, color, read) in _lamps)
         {
             var lamp = read(aspect);

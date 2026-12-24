@@ -453,14 +453,14 @@ public partial class TrackTool : Node3D
             if (trip == null)
                 return;
             AddChild(_tripLine = new Node3D());
-            for (int i = 1; i < trip.Count; i++)
-                if (Cut(trip[i], 0f, i == trip.Count - 1 ? going!.Stop : float.PositiveInfinity) is { } part)
-                    _tripLine.AddChild(CreateRibbon(part, _guide, 1.2f, 0.62f));
+            var parts = trip.Skip(1).Select((t, i) => Cut(t, 0f, i == trip.Count - 2 ? going!.Stop : float.PositiveInfinity)).OfType<TrackCurve>().ToList();
+            if (parts.Count > 0)
+                _tripLine.AddChild(CreateRibbon(parts, _guide, 1.2f, 0.62f));
         }
         _tripStart?.QueueFree();
         _tripStart = null;
         if (Cut(trip![0], from, trip.Count == 1 ? going!.Stop : float.PositiveInfinity) is { } rest)
-            _tripLine!.AddChild(_tripStart = CreateRibbon(rest, _guide, 1.2f, 0.62f));
+            _tripLine!.AddChild(_tripStart = CreateRibbon([rest], _guide, 1.2f, 0.62f));
     }
 
     /// <summary>A part of a segment, in metres in the direction of travel. Null if nothing is left of it.</summary>
@@ -674,17 +674,22 @@ public partial class TrackTool : Node3D
 
         // Back from where it stops: the way, and wider where the train will stand.
         float to = plan.Stop, left = plan.Length;
+        var (ways, stands) = (new List<TrackCurve>(), new List<TrackCurve>());
         for (int i = plan.Path.Count - 1; i >= 0 && left > 0f; i--)
         {
             float from = Mathf.Max(0f, to - left), tail = to - (train.Length - (plan.Length - left));
             if (Cut(plan.Path[i], from, to) is { } way)
-                Highlight(way, _good, 1.6f);
+                ways.Add(way);
             if (Cut(plan.Path[i], Mathf.Max(from, tail), to) is { } under)
-                Highlight(under, _standing, 3.2f, 0.58f);
+                stands.Add(under);
             left -= to - from;
             if (i > 0)
                 to = Network.Segments[plan.Path[i - 1].SegmentId].Curve.Length;
         }
+        if (ways.Count > 0)
+            _preview.AddChild(CreateRibbon(ways, _good, 1.6f, 0.6f));
+        if (stands.Count > 0)
+            _preview.AddChild(CreateRibbon(stands, _standing, 3.2f, 0.58f));
         if (plan.Destination.CoupleTo is { } target)
             return $"{InfoPanel.Metres(plan.Length)}{(plan.Reverses ? ", vlak změní směr" : "")}. Klepnutím dojede a zapřáhne {Trains.Fleet.Trains[target].Name}";
         string where = plan.Destination.PlatformNumber is { } number
@@ -891,11 +896,11 @@ public partial class TrackTool : Node3D
     }
 
     private void Highlight(TrackCurve curve, Material material, float width = 3f, float height = 0.6f) =>
-        _preview.AddChild(CreateRibbon(curve, material, width, height));
+        _preview.AddChild(CreateRibbon([curve], material, width, height));
 
-    private static MeshInstance3D CreateRibbon(TrackCurve curve, Material material, float width, float height) => new()
+    private static MeshInstance3D CreateRibbon(IEnumerable<TrackCurve> curves, Material material, float width, float height) => new()
     {
-        Mesh = TrackMesher.Sweep(curve, material, new Vector2[] { new(-width / 2f, height), new(width / 2f, height) }),
+        Mesh = TrackMesher.Sweep(curves, material, new Vector2[] { new(-width / 2f, height), new(width / 2f, height) }),
     };
 
     private TrackAnchor AnchorUnder(Vector2 ground)

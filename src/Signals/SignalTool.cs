@@ -199,9 +199,9 @@ public sealed class SignalTool(
             .Where(s => s.DividesTrack)
             .Select(s => (s.NodeId, Distance: view.FootOf(s).DistanceTo(ground)));
         var ends = Network.Nodes.Values
-            .Where(n => Network.Segments.Values.Count(s => s.StartNode == n.Id || s.EndNode == n.Id) == 1)
-            .Select(n => (NodeId: n.Id, Distance: n.Position.DistanceTo(ground)));
-        var near = signals.Concat(ends).Where(e => e.Distance <= range).ToList();
+            .Select(n => (NodeId: n.Id, Distance: n.Position.DistanceTo(ground)))
+            .Where(e => e.Distance <= range && Network.SegmentsAt(e.NodeId).Count == 1);
+        var near = signals.Where(e => e.Distance <= range).Concat(ends).ToList();
         return near.Count == 0 ? null : near.MinBy(e => e.Distance).NodeId;
     }
 

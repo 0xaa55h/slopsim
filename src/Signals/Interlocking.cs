@@ -185,6 +185,17 @@ public sealed class Interlocking
         return plan;
     }
 
+    /// <summary>Sets a train route from where a train stands in place of these routes, or leaves them if it cannot be set.</summary>
+    public RoutePlan ReplaceWithTrainRoute(
+        IReadOnlyCollection<Route> replaced, IReadOnlyList<TrackTravel> path, IReadOnlyCollection<int> own, bool shunting)
+    {
+        _routes.RemoveAll(replaced.Contains);
+        var plan = SetTrainRoute(null, path, own, shunting);
+        if (!plan.IsValid)
+            _routes.AddRange(replaced);
+        return plan;
+    }
+
     private RoutePlan PlanAlong(TrackSignal? start, IReadOnlyList<TrackTravel> path, bool shunting, IReadOnlyCollection<int> own, bool callOn)
     {
         var routes = new List<Route>();
@@ -604,12 +615,13 @@ public sealed class Interlocking
 
     private float LengthOf(IEnumerable<TrackTravel> way) => way.Sum(t => Network.Segments[t.SegmentId].Curve.Length);
 
+    /// <summary>Whether a shunting signal lies on a route, and no train has passed it there yet.</summary>
     private bool IsPassedByRoute(TrackSignal signal)
     {
         if (RouteFrom(signal.Id) != null)
             return MayPass(signal);
         var beyond = Network.Departures(signal).ToList();
-        return _routes.Any(r => !r.IsEntered && r.Path.Skip(1).Any(beyond.Contains));
+        return _routes.Any(r => r.Path.Skip(1).Any(t => beyond.Contains(t) && !r.Used.Contains(t.SegmentId)));
     }
 
     /// <summary>Segments up to the next main signal for the same direction, as the switches lie.</summary>

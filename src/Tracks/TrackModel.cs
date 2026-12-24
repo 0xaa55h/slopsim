@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -6,7 +7,7 @@ using static Slopsim.Tracks.TrackMesher;
 namespace Slopsim.Tracks;
 
 /// <summary>
-/// Builds what a segment of track looks like: bed, rails, sleepers with their fastenings and balises.
+/// Builds what track looks like: bed, rails, sleepers with their fastenings and balises.
 /// The textures are made by tools/draw_track_textures.py.
 /// </summary>
 public static class TrackModel
@@ -31,36 +32,44 @@ public static class TrackModel
     private static readonly StandardMaterial3D RunningPaint = new() { AlbedoColor = new Color(0.60f, 0.61f, 0.62f), Roughness = 0.35f };
     private static readonly StandardMaterial3D BalisePaint = new() { AlbedoColor = new Color(0.95f, 0.78f, 0.10f), Roughness = 1f };
 
+    // Pale sleepers lighten the track also from where single ones cannot be told apart.
+    private static readonly StandardMaterial3D FarSleepersPaint = new() { AlbedoColor = new Color("75706a"), Roughness = 1f };
+    private static readonly Vector2[] FarSleepers = [new(-1.3f, BedTop + 0.02f), new(1.3f, BedTop + 0.02f)];
+
     private static readonly Mesh Balise = new BoxMesh { Size = new Vector3(0.5f, 0.1f, 0.7f), Material = BalisePaint };
     private static readonly Mesh ConcreteSleeper = BuildConcreteSleeper();
     private static readonly Mesh WoodenSleeper = BuildWoodenSleeper();
 
-    public static Node3D Build(TrackSegment segment)
+    public static Node3D Build(IReadOnlyList<TrackSegment> segments)
     {
-        var curve = segment.Curve;
-        var equipment = segment.Equipment;
-        var model = new Node3D { Name = $"Segment{segment.Id}" };
-        void Add(Mesh mesh) => model.AddChild(Detail.Shadowless(new MeshInstance3D { Mesh = mesh }));
-        void AddRows(Mesh mesh, IEnumerable<float> alongs, float height)
+        var model = new Node3D { Name = "Track" };
+        void Add(Func<IReadOnlyList<TrackCurve>, Mesh> sweep, Func<TrackEquipment, bool>? which = null)
         {
-            foreach (var row in Detail.Rows(curve, alongs.Select(at => (at, Place(curve, at, height: height)))))
+            var curves = segments.Where(s => which == null || which(s.Equipment)).Select(s => s.Curve).ToList();
+            if (curves.Count > 0)
+                model.AddChild(Detail.Shadowless(new MeshInstance3D { Mesh = sweep(curves) }));
+        }
+        void AddRows(Mesh mesh, Func<TrackEquipment, bool> which, Func<TrackCurve, IEnumerable<float>> alongs, float height)
+        {
+            var places = segments.Where(s => which(s.Equipment))
+                .Select(s => (s.Curve, alongs(s.Curve).Select(at => (at, Place(s.Curve, at, height: height))))).ToList();
+            foreach (var row in Detail.Rows(places))
                 model.AddChild(Detail.Shadowless(Detail.Within(Repeat(mesh, row), SleepersSeen)));
         }
 
-        if (equipment.Bed == TrackBed.Ballast)
-            Add(SweepClosed(curve, BallastPaint, EndSlope, Ballast));
-        else
-            Add(SweepClosed(curve, SlabPaint, 0f, Slab));
-        Add(SweepClosed(curve, RustPaint, 0f, RailSides(-RailCentre), RailSides(RailCentre)));
-        Add(Sweep(curve, RunningPaint, RailHead(-RailCentre), RailHead(RailCentre)));
+        Add(curves => SweepClosed(curves, BallastPaint, EndSlope, Ballast), e => e.Bed == TrackBed.Ballast);
+        Add(curves => SweepClosed(curves, SlabPaint, 0f, Slab), e => e.Bed != TrackBed.Ballast);
+        Add(curves => SweepClosed(curves, RustPaint, 0f, RailSides(-RailCentre), RailSides(RailCentre)));
+        Add(curves => Sweep(curves, RunningPaint, RailHead(-RailCentre), RailHead(RailCentre)));
 
-        AddRows(equipment.Sleepers == Sleepers.Wood ? WoodenSleeper : ConcreteSleeper, Spread(curve.Length, SleeperSpacing), 0f);
-
-        if (equipment.Etcs)
-        {
-            // Pairs, so a train can tell which way it is going.
-            AddRows(Balise, Spread(curve.Length, 100f).SelectMany(at => new[] { at - 1.5f, at + 1.5f }).Where(at => at > 0f && at < curve.Length), 0.41f);
-        }
+        AddRows(WoodenSleeper, e => e.Sleepers == Sleepers.Wood, curve => Spread(curve.Length, SleeperSpacing), 0f);
+        AddRows(ConcreteSleeper, e => e.Sleepers != Sleepers.Wood, curve => Spread(curve.Length, SleeperSpacing), 0f);
+        var pale = segments.Where(s => s.Equipment.Sleepers != Sleepers.Wood).Select(s => s.Curve).ToList();
+        if (pale.Count > 0)
+            model.AddChild(Detail.Shadowless(Detail.Beyond(new MeshInstance3D { Mesh = Sweep(pale, FarSleepersPaint, FarSleepers) }, SleepersSeen)));
+        // Pairs, so a train can tell which way it is going.
+        AddRows(Balise, e => e.Etcs, curve => Spread(curve.Length, 100f)
+            .SelectMany(at => new[] { at - 1.5f, at + 1.5f }).Where(at => at > 0f && at < curve.Length), 0.41f);
         return model;
     }
 

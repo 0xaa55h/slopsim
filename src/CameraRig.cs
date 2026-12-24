@@ -50,6 +50,7 @@ public partial class CameraRig : Node3D
             Rotation = new Vector3(-tilt, 0f, 0f),
         };
         AddChild(_camera);
+        Detail.Zoom(GetTree(), TargetSize);
         _camera.MakeCurrent();
         _listener.Position = Vector3.Up * TargetSize * ListenerHeight;
         AddChild(_listener);
@@ -81,6 +82,7 @@ public partial class CameraRig : Node3D
         _yaw = Mathf.Lerp(_yaw, _targetYaw, weight);
         Rotation = new Vector3(0f, _yaw, 0f);
         _camera.Size = Mathf.Lerp(_camera.Size, TargetSize, weight);
+        Detail.Zoom(GetTree(), _camera.Size);
         _listener.Position = Vector3.Up * _camera.Size * ListenerHeight;
     }
 

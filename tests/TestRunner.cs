@@ -35,6 +35,7 @@ public partial class TestRunner : Node
                 LayingTests.Run(Check);
                 StationTests.Run(Check);
                 TrainTests.Run(Check);
+                VehicleModelTests.Run(Check);
                 VegetationTests.Run(Check);
                 VegetationTests.RunPlanting(Check);
             }

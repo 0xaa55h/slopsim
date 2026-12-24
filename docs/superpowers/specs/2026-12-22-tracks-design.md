@@ -56,6 +56,9 @@ Changed 2026-12-23 after photographs from the player:
   in between. `OverheadPlanner` plans all tracks at once; only what changed is rebuilt.
 - Signals can hang from masts and gantries. A mast always stands where such a signal is, on
   its right-hand side; if there is no room or both directions have one, it is a gantry.
+- Changed 2026-12-24: masts are spaced along whole lines, over joints and straight on at switches, however short the
+  pieces of track are. They stand up to about 60 m apart, closer in curves. The longest lines go first and the others
+  only fill the gaps their gantries leave.
 
 ## Performance rules (2026-12-22)
 

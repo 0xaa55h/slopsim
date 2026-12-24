@@ -70,7 +70,7 @@ public partial class Class742RebuiltModel : VehicleModel
         Section(-HoodEnd, CabBack, HoodTop);
         // Higher over the engine, with sloping ends.
         foreach (int side in new[] { -1, 1 })
-            model.Slab(SideWall(side, HoodWidth), [new(side * 0.35f, HoodTop - 0.01f), new(side * -0.10f, 3.50f), new(side * -4.00f, 3.50f), new(side * -4.20f, HoodTop - 0.01f)], -HoodWidth, 0f, Light.Lightened(0.05f));
+            model.Slab(SideWall(side, HoodWidth), [new(side * 0.35f, HoodTop - 0.01f), new(side * -0.10f, 3.50f), new(side * -4.00f, 3.50f), new(side * -4.20f, HoodTop - 0.01f)], -HoodWidth, 0.004f, Light.Lightened(0.05f));
         for (int i = 0; i < 2; i++)
         {
             float at = -2.75f - i * 0.95f;

@@ -36,6 +36,7 @@ public static class TripTests
         AtPlatforms(check);
         PastSwitches(check);
         Protecting(check);
+        PastShuntingSignals(check);
         CouplingTests.Run(check);
         PowerTests.Run(check);
         CallOnTests.Run(check);
@@ -397,6 +398,60 @@ public static class TripTests
 
     private static Destination Spot(Station s, float x, float z = 0f) =>
         Destination.OnTrack(s.Network, s.Network.Find(new Vector2(x, z), 1f)!.Value);
+
+    /// <summary>A shunting signal is white for a train that is to pass it, and blue again behind it.</summary>
+    private static void PastShuntingSignals(Action<bool, string> check)
+    {
+        // Out of a siding, which the train sets off from without any main signal.
+        var (s, fleet, train, shunt) = InSiding();
+        check(s.Shows(shunt) == "Posun zakázán", "a siding's shunting signal is blue while the train has no trip");
+        fleet.Send(train, Destination.Joint(s.Block1.NodeId));
+        CheckPassing(check, s, fleet, train, shunt, "out of a siding");
+
+        // On the way of a route from a main signal, a few segments behind it.
+        s = new Station();
+        s.Place(-500, 0, East, SignalType.Shunting);
+        shunt = s.Place(100, 0, East, SignalType.Shunting);
+        fleet = new Fleet(s.Control);
+        train = Place(s, fleet, -900, true);
+        fleet.Send(train, Destination.Joint(s.ExitMain.NodeId));
+        CheckPassing(check, s, fleet, train, shunt, "within a train route");
+
+        // The player has set the route out of the siding already.
+        (s, fleet, train, shunt) = InSiding();
+        check(s.Set(shunt, s.Block1).IsValid && s.Shows(shunt) == "Posun dovolen", "a route out of a siding turns its signal white");
+        fleet.Send(train, Destination.Joint(s.Block1.NodeId));
+        CheckPassing(check, s, fleet, train, shunt, "along a route set by hand");
+    }
+
+    private static (Station, Fleet, Train, TrackSignal) InSiding()
+    {
+        var s = new Station();
+        s.Network.ChangeSignal(s.ExitLoop.Id, SignalType.Shunting, 0);
+        var fleet = new Fleet(s.Control);
+        var place = s.Network.Find(s.Network.Nodes[s.ExitLoop.NodeId].Position + new Vector2(-60, 0), 25f)!.Value;
+        bool along = Mathf.Cos(s.Network.Segments[place.SegmentId].Curve.HeadingAt(place.Distance)) > 0f;
+        return (s, fleet, fleet.Place(place, along, [Eso]), s.Network.Signals[s.ExitLoop.Id]);
+    }
+
+    private static void CheckPassing(Action<bool, string> check, Station s, Fleet fleet, Train train, TrackSignal shunt, string where)
+    {
+        float at = s.Network.Nodes[shunt.NodeId].Position.X;
+        bool whiteBefore = false, blueBehind = false, whiteBehind = false;
+        bool arrived = Wait(fleet, 200f, () => train.Trip == null, () =>
+        {
+            float past = Nose(fleet, train).X - at;
+            bool isWhite = s.Shows(shunt) == "Posun dovolen";
+            if (past is > -20f and < -1f)
+                whiteBefore |= isWhite;
+            else if (past > 1f)
+                (blueBehind, whiteBehind) = (blueBehind | !isWhite, whiteBehind | isWhite);
+        });
+        check(arrived && train.Notice == "V cíli", $"{where}: the train arrives ({train.Notice ?? train.Trip?.Problem})");
+        check(whiteBefore, $"{where}: the shunting signal is white before the train");
+        check(blueBehind && !whiteBehind, $"{where}: it is blue behind the train");
+        check(s.Control.Routes.Count == 0, $"{where}: no route is left");
+    }
 
     private static void Anywhere(Action<bool, string> check)
     {

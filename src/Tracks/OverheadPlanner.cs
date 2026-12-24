@@ -31,10 +31,10 @@ public sealed class OverheadPlanner
     private const float Reach = 100f;
     private const float LongestBeam = 32f;
     private const float SearchStep = 0.25f;
-    private const float MaxSpacing = 50f;
+    private const float MaxSpacing = 60f;
     // The mast at a free end stands just inside it.
     private const float EndInset = 0.5f;
-    // Another track's gantry this near, as a share of the spacing, makes an own mast needless.
+    // Something this near beyond a switch, as a share of the spacing, makes an own mast needless.
     private const float SharedWithin = 0.35f;
     private const float SharedEndWithin = 3f;
     private const float SharedSignalWithin = 1f;
@@ -135,15 +135,14 @@ public sealed class OverheadPlanner
         }
 
         var free = wired.ToDictionary(s => s.Id, s => (Start: IsFreeEnd(s, false), End: IsFreeEnd(s, true)));
-        var places = wired.ToDictionary(s => s.Id, s => Places(s, free[s.Id].Start, free[s.Id].End,
-            signals.ContainsKey(s.StartNode), signals.ContainsKey(s.EndNode)).Select(at => BesideCrosswalks(s.Curve, at)).ToList());
         foreach (var segment in wired)
         {
             foreach (bool end in new[] { false, true })
             {
                 if (!(end ? free[segment.Id].End : free[segment.Id].Start) || signals.ContainsKey(end ? segment.EndNode : segment.StartNode))
                     continue;
-                float at = end ? places[segment.Id][^1] : places[segment.Id][0];
+                float length = segment.Curve.Length, inset = Mathf.Min(EndInset, length / 4f);
+                float at = BesideCrosswalks(segment.Curve, end ? length - inset : inset);
                 int index = NearestHang(segment, at, SharedEndWithin);
                 if (index < 0)
                     Set(segment, DraftAt(segment, at, Near(segment), [], end ? 1 : -1));
@@ -151,24 +150,18 @@ public sealed class OverheadPlanner
                     Tighten(_hangs[segment.Id][index], end ? 1 : -1);
             }
         }
-        // Gantries go first, so that no track gets a mast of its own right beside one.
-        var single = new List<(TrackSegment Segment, float At, Draft Draft)>();
-        bool IsServed(TrackSegment segment, float at) => NearestHang(segment, at, SpacingOf(segment.Curve) * SharedWithin) >= 0;
-        foreach (var segment in wired)
-        {
-            foreach (float at in places[segment.Id])
-            {
-                if (IsServed(segment, at) || IsJointWithSignal(segment, at, signals) || DraftAt(segment, at, Near(segment), [], 0) is not { } draft)
-                    continue;
-                if (draft.Support.HasBeam)
-                    Set(segment, draft);
-                else
-                    single.Add((segment, at, draft));
-            }
-        }
-        foreach (var (segment, at, draft) in single)
-            if (!IsServed(segment, at))
-                Set(segment, draft);
+        // Gantries go first, so that no track gets a mast of its own right beside one, and those of the
+        // longest tracks before all, so that the others find most of what they need already there.
+        var lines = LinesOf(wired).OrderByDescending(l => l.Sum(t => _network.Segments[t.SegmentId].Curve.Length)).ToList();
+        foreach (bool isGantry in new[] { true, false })
+            foreach (var line in lines)
+                foreach (var (segment, along) in PlacesOn(line))
+                {
+                    float at = BesideCrosswalks(segment.Curve, along);
+                    if (!IsHungNear(segment, at, SpacingOf(segment.Curve) * SharedWithin) && DraftAt(segment, at, Near(segment), [], 0) is { } draft
+                        && (draft.Support.HasBeam || !isGantry))
+                        Set(segment, draft);
+                }
 
         // Only now, so that no other mast takes the place of one the player does not want.
         foreach (var segment in wired)
@@ -205,9 +198,6 @@ public sealed class OverheadPlanner
 
     private int FreeEndAt(TrackSegment segment, bool end) => !IsFreeEnd(segment, end) ? 0 : end ? 1 : -1;
 
-    private static bool IsJointWithSignal(TrackSegment segment, float at, Dictionary<int, List<float>> signals) =>
-        (at <= 0f && signals.ContainsKey(segment.StartNode)) || (at >= segment.Curve.Length && signals.ContainsKey(segment.EndNode));
-
     /// <summary>Whether another track's gantry already passes over a joint, so its signals can hang there.</summary>
     private bool IsHeld(int node, List<float> headings)
     {
@@ -236,6 +226,19 @@ public sealed class OverheadPlanner
         return best;
     }
 
+    /// <summary>Whether something holds the wire this near, also beyond the joints of a short segment.</summary>
+    private bool IsHungNear(TrackSegment segment, float at, float within)
+    {
+        if (NearestHang(segment, at, within) >= 0)
+            return true;
+        bool IsHungAhead(TrackTravel travel, float left) => left > 0f && _network.Continuations(travel).Any(next =>
+        {
+            var other = _network.Segments[next.SegmentId];
+            return IsWired(other) && (NearestHang(other, next.Forward ? 0f : other.Curve.Length, left) >= 0 || IsHungAhead(next, left - other.Curve.Length));
+        });
+        return IsHungAhead(Towards(segment, true), within - (segment.Curve.Length - at)) || IsHungAhead(Towards(segment, false), within - at);
+    }
+
     private void Set(TrackSegment owner, Draft? draft)
     {
         if (draft == null)
@@ -256,30 +259,84 @@ public sealed class OverheadPlanner
 
     private static float SpacingOf(TrackCurve curve) =>
         // Closer masts in curves, as real wire runs straight between them.
-        curve.IsStraight ? MaxSpacing : Mathf.Min(MaxSpacing, Mathf.Sqrt(2.4f * curve.Radius));
+        curve.IsStraight ? MaxSpacing : Mathf.Min(MaxSpacing, Mathf.Sqrt(3.2f * curve.Radius));
 
     /// <summary>
-    /// Even spacing: a mast at every free end and signal, and half a gap before any other joint,
-    /// where the next segment carries on.
+    /// Joins segments to lines as long as one wire would be: over every joint, and straight on at
+    /// switches. How many pieces the track was laid in makes no difference to where its masts stand.
     /// </summary>
-    private static List<float> Places(TrackSegment segment, bool freeStart, bool freeEnd, bool signalAtStart, bool signalAtEnd)
+    private List<List<TrackTravel>> LinesOf(List<TrackSegment> wired)
     {
-        float length = segment.Curve.Length, spacing = SpacingOf(segment.Curve);
-        float inset = Mathf.Min(EndInset, length / 4f);
-        float from = signalAtStart || !freeStart ? 0f : inset;
-        float to = length - (signalAtEnd || !freeEnd ? 0f : inset);
-        bool starts = freeStart || signalAtStart, ends = freeEnd || signalAtEnd;
-        if (!starts && !ends)
-            return TrackMesher.Spread(length, spacing).ToList();
-        if (starts && ends)
+        float Bend(TrackTravel travel) => _network.Segments[travel.SegmentId].Curve.Curvature * (travel.Forward ? 1f : -1f);
+        TrackTravel? Straightest(TrackTravel travel) => _network.Continuations(travel).Where(t => IsWired(_network.Segments[t.SegmentId]))
+            .OrderBy(t => Mathf.Abs(Bend(t) - Bend(travel))).ThenBy(t => t.SegmentId).Select(t => (TrackTravel?)t).FirstOrDefault();
+        // Only if each of the two is the way straight on from the other.
+        TrackTravel? Next(TrackTravel travel) => Straightest(travel) is { } next
+            && Straightest(TrackNetwork.Reverse(next)) == TrackNetwork.Reverse(travel) ? next : null;
+
+        var seen = new HashSet<int>();
+        var lines = new List<List<TrackTravel>>();
+        foreach (var segment in wired)
         {
-            int gaps = Math.Max(1, Mathf.RoundToInt((to - from) / spacing));
-            return Enumerable.Range(0, gaps + 1).Select(i => Mathf.Lerp(from, to, i / (float)gaps)).ToList();
+            if (!seen.Add(segment.Id))
+                continue;
+            var line = new List<TrackTravel> { Towards(segment, false) };
+            while (Next(line[^1]) is { } before && seen.Add(before.SegmentId))
+                line.Add(before);
+            line = line.Select(TrackNetwork.Reverse).Reverse().ToList();
+            while (Next(line[^1]) is { } after && seen.Add(after.SegmentId))
+                line.Add(after);
+            lines.Add(line);
         }
-        int count = Math.Max(1, Mathf.RoundToInt((to - from) / spacing + 0.5f));
-        float gap = (to - from) / (count - 0.5f);
-        var fromMast = Enumerable.Range(0, count).Select(i => gap * i);
-        return starts ? fromMast.Select(d => from + d).ToList() : fromMast.Select(d => to - d).Reverse().ToList();
+        return lines;
+    }
+
+    /// <summary>
+    /// Where a line needs more masts: evenly between those it has, and half a gap before an end where
+    /// the wire of another line carries on.
+    /// </summary>
+    private List<(TrackSegment Segment, float Along)> PlacesOn(List<TrackTravel> line)
+    {
+        // Counted in gaps, as these are shorter in curves.
+        var starts = new List<float>();
+        var held = new List<float>();
+        float length = 0f;
+        foreach (var travel in line)
+        {
+            var curve = _network.Segments[travel.SegmentId].Curve;
+            float spacing = SpacingOf(curve), from = length;
+            starts.Add(from);
+            held.AddRange(_hangs[travel.SegmentId].Select(h => from + (travel.Forward ? h.Hang.Along : curve.Length - h.Hang.Along) / spacing));
+            length += curve.Length / spacing;
+        }
+        held.Sort();
+
+        var places = new List<float>();
+        if (held.Count == 0)
+            places.AddRange(TrackMesher.Spread(length, 1f));
+        else
+        {
+            // From the last mast to an end that is not one.
+            IEnumerable<float> Towards(float room)
+            {
+                int count = Mathf.RoundToInt(room + 0.5f);
+                return Enumerable.Range(1, Math.Max(0, count - 1)).Select(i => room * i / (count - 0.5f));
+            }
+            places.AddRange(Towards(held[0]).Select(d => held[0] - d));
+            for (int i = 0; i + 1 < held.Count; i++)
+            {
+                int gaps = Math.Max(1, Mathf.RoundToInt(held[i + 1] - held[i]));
+                places.AddRange(Enumerable.Range(1, gaps - 1).Select(k => Mathf.Lerp(held[i], held[i + 1], k / (float)gaps)));
+            }
+            places.AddRange(Towards(length - held[^1]).Select(d => held[^1] + d));
+        }
+        return places.Order().Select(place =>
+        {
+            int index = starts.FindLastIndex(s => s <= place);
+            var segment = _network.Segments[line[index].SegmentId];
+            float along = Mathf.Min((place - starts[index]) * SpacingOf(segment.Curve), segment.Curve.Length);
+            return (segment, line[index].Forward ? along : segment.Curve.Length - along);
+        }).ToList();
     }
 
     /// <summary>Moves a place along the track so that no mast stands in the way of people.</summary>
