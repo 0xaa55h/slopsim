@@ -54,7 +54,13 @@ Requested 2026-12-23, after a photograph of 384 004-8.
 - **Measured on photographs:** the side on 384 022 (almost square to the camera; the pivots are the scale), the end on
   384 023 (the buffers, 1.75 m apart, are the scale). Both from Wikimedia Commons, used only for measuring.
 - **Assumed:** the outline seen from above (how the cab narrows), and what the equipment on the roof and under the floor is.
-- **Livery:** on both sides the stripes run to the right of someone looking at the side, so to the front on the right
+- **More liveries** (requested 2026-12-24, after two pictures): `Cities` as on 193 294, dark blue, white and light blue with
+  the skylines of Praha, Dresden, Berlin and Hamburg, and `DbSchenker`, all red as on 5 170 021. They are the same locomotive
+  for the game; the real 193 goes 200 km/h, and the real 5 170 goes 160 km/h under 3 kV only.
+  The slogan and skylines (`icons/vectron_slogan.svg`, `icons/vectron_cities.svg`) are traced from the side of the picture,
+  straightened by its doors and frame, so both are placed by its measures. `icons/db_logo.svg` is drawn by hand.
+  The number on the frame of 193 294 is assumed, as the picture has one of another locomotive there.
+- **Livery of 384:** on both sides the stripes run to the right of someone looking at the side, so to the front on the right
   side and to the rear on the left one. Stripes are part of the mesh. The big logo inverts the stripes it crosses, so it
   is a picture, `icons/cd_logo_striped.png`, made by `tools/draw_vectron_logo.py`.
 - **Model:** `VectronModel`. Places on the shell are given by a height and one number around it (along the wall, around
@@ -82,3 +88,64 @@ Requested 2026-12-24: the same model as class 362, but for one voltage only.
   For the pull the page gives 300 and 285 kN; the game uses 285 kN.
 - **Liveries:** České dráhy corporate as on 163 029-2, green and cream as on 163 048-2 (photographs on Wikimedia Commons).
 - It is `Class362Model` with two more paints, and uses the recording of class 362.
+
+## Freight wagons Eas-u and Rmms
+
+Requested 2026-12-24, after photographs of 31 54 5958 691-5 (ČD Cargo) and 33 54 3959 009-2 (ELZEL).
+
+- **From their lettering:** Eas-u 14.04 m over buffers, 21.96 t, 72 m³; Rmms 14.60 m, pivots 9 m apart, 12.6 m to load,
+  20.26 t. Both may go 120 km/h empty, which they always are.
+- **Published** (data sheet of Srbija Kargo for Eas 595/596): 14.04 m, pivots 9 m and outer axles 10.8 m apart, so the
+  bogie has its axles 1.8 m apart.
+- **Measured on the photographs,** with the four axles as the scale: ribs, doors, stanchions, boards, heights.
+- **Assumed:** the ends, the brake gear under the floor, that the other side looks the same, and the inside of Eas-u.
+- **Model:** `OpenWagonModel` and `FlatWagonModel`; bogie, buffers, hooks and hand wheel are shared in `FreightParts`.
+  `tests/FreightDemo.tscn` shows them and the two liveries.
+
+## Class 742 "Kocour" and its rebuild 742.7
+
+Requested 2026-12-24, after a drawing, a photograph of 742 107-6 and one of a rebuilt 742.7.
+
+- **From the drawing:** 13.58 m over buffers, frame 12.3 m, pivots 6.7 m and axles 2.4 m apart, wheels of 1 m; hood, cab,
+  windows, louvres, steps and railings are measured on it. Widths and colours are from the photograph.
+- **From Czech Wikipedia:** 883 kW, 64 t, 90 km/h, 192 kN. For 742.7 it gives 100 km/h, and railmarket.com 1000 kW.
+- **742.7** has another body (low hood, tower cab), so it is a model and a class of its own, `Class742RebuiltModel`. It is
+  measured on one photograph with the axles as the scale. Mass and pull are assumed to be those of 742, as is its number:
+  the one on the photograph cannot be read.
+- They are silent, as there is no recording of one, and need no catenary.
+
+## Classes 111 and 210 "Žehlička"
+
+Requested 2026-12-24, after a drawing and photographs of 210 047-7 and S 458.0044.
+
+- **From the drawing:** 14.4 m over buffers, frame 13.16 m, pivots 6.3 m and axles 2.8 m apart, wheels of 1.05 m; all of
+  the side is measured on it.
+- **From Czech Wikipedia:** 210 is 880 kW, 72 t, 80 km/h, 164 kN, 25 kV; 111 is 872 kW, 70.4 t, 80 km/h, 188 kN, 3 kV.
+- **Model:** `Class210Model` for both. 111 is assumed to look the same but for its number, as there was no picture of one.
+
+## Cabs in the middle
+
+`VehicleModel.RearCab` is what the driver sees going backwards. Locomotives with a cab at each end use the same shape for
+both; 742 and 742.7 use the one cab seen the other way (`CabShape.Reversed`), and a cab in the middle is its own reverse.
+Bogies, end gear, louvres and railings of the shunters are shared in `ShunterParts`. `tests/ShunterDemo.tscn` shows them.
+
+## Railcar 810, trailer 010 and the units "Regionova"
+
+Requested 2026-12-24, after drawings of 810, 010 and 814 + 914 and photographs of 810 477-0 and 814 202-8.
+
+- **From the drawings:** 810 and 010 are 13.97 m over buffers with a body of 13.103 m, 814 + 914 is 28.44 m; all axles are 8 m
+  apart. Windows, doors and ends are measured on them. The axles of 814 and 914 are drawn in the middle of each car, 12 cm off.
+- **The photograph of 814 202-8 shows a Trio**, not the two-car unit of the drawing, so there are both. Its middle car 014 is
+  measured on the photograph; with it the unit is 42.41 m long, as published.
+- **From Czech Wikipedia:** 810 is 155 kW, 20 t, 80 km/h, 29 kN; 814 + 914 is 242 kW and 39.6 t, the Trio 2 x 242 kW and
+  62.3 t, both 80 km/h. 010 is 15 t and 80 km/h (atlasvozu.cz).
+- **Assumed:** how the mass of a unit is shared among its cars, the pull of a motor car of the units (33 kN, what one axle can
+  put on the rail), the livery and lamps of 010, the paint of 914 (like 014), and all numbers but 810 477-0 and 814 202-8.
+- **Model:** `RailcarShell` is the shape shared by both (arched roof, bowed and leaning ends, axles, bellows).
+
+### Units
+
+Cars of a unit are ordinary vehicles whose type has a fixed joint ahead or behind (`IsJoinedAhead`, `IsJoinedBehind`). Two cars
+whose joints meet (`Car.IsJoinedTo`) cannot be uncoupled and show no coupling to click. `VehicleType.All` is what the planner offers;
+a unit is offered as its first car, and `Unit` lists all of them, which are added and removed together. `VehicleType.Every` has the
+other cars as well and is what saved games are read with. `tests/RailcarDemo.tscn` shows them.

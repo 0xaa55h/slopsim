@@ -542,6 +542,14 @@ public partial class TestRunner : Node
         await Press("Family1");
         await Press("Vehiclebpee_cd");
         Check(panel.Vehicles.Count == 3 && panel.Vehicles[2] == VehicleType.Bpee, "it offers coaches in a group of their own");
+        await Press("KindPassenger1");
+        await Press("Vehicleeas_cdc");
+        await Press("ModelFreight1");
+        await Press("Vehiclermms_elzel");
+        Check(panel.Vehicles.Skip(3).SequenceEqual([VehicleType.OpenWagon, VehicleType.FlatWagon]), "and freight wagons in another");
+        await Press("Car4");
+        await Press("Car3");
+        await Press("KindPassenger0");
         await Press("Family0");
         await Press("KindElectric1");
         await Press("Vehicle754_white");
@@ -549,6 +557,28 @@ public partial class TestRunner : Node
         await Press("ModelElectric1");
         await Press("Vehicle163_green");
         Check(panel.Vehicles.Skip(3).SequenceEqual([VehicleType.BrejlovecWhiteCabs, VehicleType.PershingGreen]), "and locomotives by their drive, class and livery");
+        await Press("ModelElectric2");
+        await Press("Vehicle193_db");
+        Check(panel.Vehicles[^1] == VehicleType.VectronDb, "the Vectron in its other liveries");
+        await Press("ModelElectric4");
+        await Press("Vehicle210_red");
+        await Press("KindElectric1");
+        await Press("ModelDiesel2");
+        await Press("Vehicle7427_cdc");
+        Check(panel.Vehicles.Skip(6).SequenceEqual([VehicleType.Zehlicka210Red, VehicleType.KocourRebuilt]), "and shunting locomotives");
+        for (int i = 7; i >= 5; i--)
+            await Press($"Car{i}");
+        await Press("KindElectric2");
+        await Press("Vehicle810_cd");
+        await Press("ModelRailcar2");
+        await Press("Vehicle8142_cd");
+        await Press("ModelRailcar1");
+        await Press("Vehicle814_cd");
+        Check(panel.Vehicles.Count == 11 && panel.Vehicles.Skip(6).SequenceEqual([.. VehicleType.RegionovaTrio.Unit, .. VehicleType.Regionova814.Unit]), "units are added as a whole");
+        await Press("Car7");
+        Check(panel.Vehicles.Skip(6).SequenceEqual(VehicleType.Regionova814.Unit), "and removed as a whole");
+        await Press("Car7");
+        await Press("Car5");
         for (int i = 4; i >= 2; i--)
             await Press($"Car{i}");
         await Click(-15, -50);

@@ -30,9 +30,10 @@ public static class PowerTests
     {
         foreach (var (wire, works) in new (Catenary, VehicleType[])[]
         {
-            (Catenary.None, [Diesel]), (Catenary.Dc3kV, [Diesel, Pershing, Eso, VehicleType.Vectron]), (Catenary.Ac25kV, [Diesel, Eso, VehicleType.Vectron]),
+            (Catenary.None, [Diesel]), (Catenary.Dc3kV, [Diesel, Pershing, Eso, VehicleType.Vectron, VehicleType.Zehlicka111]),
+            (Catenary.Ac25kV, [Diesel, Eso, VehicleType.Vectron, VehicleType.Zehlicka210]),
         })
-            foreach (var type in new[] { Diesel, Pershing, Eso, VehicleType.Vectron })
+            foreach (var type in new[] { Diesel, Pershing, Eso, VehicleType.Vectron, VehicleType.Zehlicka111, VehicleType.Zehlicka210 })
             {
                 var s = new Station();
                 Wire(s, wire, s.Network.Segments.Keys.ToArray());

@@ -31,7 +31,7 @@ public partial class Consist : PanelContainer
     }
 
     /// <param name="picked">Called with the index of a vehicle that is clicked.</param>
-    /// <param name="uncoupled">Called with the index of the vehicle behind a coupling that is clicked. Couplings are only shown with this.</param>
+    /// <param name="uncoupled">Called with the index of the vehicle behind a coupling that is clicked. Couplings are only shown with this, and never inside a unit.</param>
     public void Show(IReadOnlyList<Car> cars, string help, Action<int> picked, Action<int>? uncoupled = null)
     {
         foreach (var child in _cars.GetChildren())
@@ -44,7 +44,7 @@ public partial class Consist : PanelContainer
         for (int i = 0; i < cars.Count; i++)
         {
             int at = i;
-            if (i > 0 && uncoupled != null)
+            if (i > 0 && uncoupled != null && !cars[i - 1].IsJoinedTo(cars[i]))
             {
                 var coupler = Widgets.Icon($"Uncouple{i}", "uncouple", "", CouplerSize);
                 coupler.AddThemeConstantOverride("icon_max_width", CouplerSize - 2);

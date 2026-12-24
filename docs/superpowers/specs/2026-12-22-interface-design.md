@@ -25,6 +25,6 @@ OpenTTD, with simpler icons, a bottom bar and a manager of all vehicles.
 
 - `VehicleCatalogue`: locomotives (electric, diesel) or wagons (passenger, freight), then the classes of that kind, then
   the liveries of the chosen class as pictures. A click on a picture adds the vehicle. It is made from `VehicleType.All`.
-- There are no freight wagons yet; their page says so.
+- Freight has the wagons Eas-u and Rmms.
 - Vehicles show their drive, voltages, speed, power, pull, length and weight in the tooltip, everywhere they are pictured.
 - Signal icons tell what the signal is for, where it stands and what clears it.

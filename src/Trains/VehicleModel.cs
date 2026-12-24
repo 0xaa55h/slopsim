@@ -22,10 +22,13 @@ public abstract partial class VehicleModel : Node3D
     /// <summary>What its cabs are like inside, or null if it has none.</summary>
     protected virtual CabShape? Cab => null;
 
+    /// <summary>The same for driving backwards. A single cab has the front wall for one way and the back wall for the other.</summary>
+    protected virtual CabShape? RearCab => Cab;
+
     /// <summary>Fits the inside of a cab into the front or the rear end. Null if there is no cab.</summary>
     public CabModel? OpenCab(bool atRear)
     {
-        if (Cab is not { } shape)
+        if ((atRear ? RearCab : Cab) is not { } shape)
             return null;
         var cab = new CabModel(shape) { Rotation = new Vector3(0f, atRear ? Mathf.Pi : 0f, 0f) };
         Body.AddChild(cab);
@@ -70,6 +73,20 @@ public abstract partial class VehicleModel : Node3D
             Texture = logo, Position = position, Rotation = new Vector3(0f, turn, 0f), PixelSize = width / logo.GetWidth(), Modulate = color,
             DoubleSided = false, TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
         });
+    }
+
+    /// <summary>The logo of ČD Cargo: two brackets, each of its own colour.</summary>
+    protected void AddCargoLogo(Vector3 position, float turn, float width, Color left, Color right)
+    {
+        foreach (var (half, color) in new[] { ("left", left), ("right", right) })
+        {
+            var logo = GD.Load<Texture2D>($"res://icons/cdc_logo_{half}.svg");
+            Body.AddChild(new Sprite3D
+            {
+                Texture = logo, Position = position, Rotation = new Vector3(0f, turn, 0f), PixelSize = width / logo.GetWidth(), Modulate = color,
+                DoubleSided = false, TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+            });
+        }
     }
 
     protected static FontVariation Lettering(Vector2 along, float bold) => new()

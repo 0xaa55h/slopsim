@@ -7,7 +7,7 @@ using Slopsim.Trains;
 namespace Slopsim.Ui;
 
 /// <summary>
-/// Everything that can be put in a train: locomotives by what drives them and wagons by what they
+/// Everything that can be put in a train: locomotives and railcars by what drives them and wagons by what they
 /// carry, then the classes of that kind, then the liveries of the chosen class.
 /// </summary>
 public partial class VehicleCatalogue : VBoxContainer
@@ -17,7 +17,7 @@ public partial class VehicleCatalogue : VBoxContainer
 
     private static readonly (string Name, (VehicleKind Kind, string Name)[] Kinds)[] Families =
     [
-        ("Hnací vozy", [(VehicleKind.Electric, "Elektrické"), (VehicleKind.Diesel, "Dieselové")]),
+        ("Hnací vozy", [(VehicleKind.Electric, "Elektrické"), (VehicleKind.Diesel, "Dieselové"), (VehicleKind.Railcar, "Motorové vozy")]),
         ("Vagony", [(VehicleKind.Passenger, "Osobní"), (VehicleKind.Freight, "Nákladní")]),
     ];
 
@@ -87,7 +87,7 @@ public partial class VehicleCatalogue : VBoxContainer
         {
             for (int i = 0; i < liveries.Count; i++)
                 liveries[i].Visible = i == chosen;
-        }, classes.Select(c => $"{c[0].Class}\n{c[0].Specification}").ToList(), _titleWidth);
+        }, classes.Select(c => $"{c[0].Class}\n{c[0].UnitSpecification}").ToList(), _titleWidth);
         foreach (var row in liveries)
             page.AddChild(row);
         return page;
@@ -107,19 +107,20 @@ public partial class VehicleCatalogue : VBoxContainer
 
     private Button CreateVehicle(VehicleType type)
     {
-        var picture = new Vector2(type.Length, VehicleType.PictureHeight) * PictureScale;
+        var picture = new Vector2(type.Unit.Sum(v => v.Length), VehicleType.PictureHeight) * PictureScale;
         var button = new Button
         {
-            Name = $"Vehicle{type.Icon}", FocusMode = FocusModeEnum.None, TooltipText = $"{type.Name}\n{type.Specification}\nKlepnutím přidáš na konec vlaku",
+            Name = $"Vehicle{type.Icon}", FocusMode = FocusModeEnum.None, TooltipText = $"{type.Name}\n{type.UnitSpecification}\nKlepnutím přidáš na konec vlaku",
             CustomMinimumSize = new Vector2(Mathf.Max(picture.X + 8f, 124f) + 2f * ButtonMargin, picture.Y + 6f + NameHeight + 2f * ButtonMargin),
         };
         button.Pressed += () => Picked?.Invoke(type);
         var siding = new PanelContainer { ThemeTypeVariation = "Siding", MouseFilter = MouseFilterEnum.Ignore };
         siding.SetAnchorsAndOffsetsPreset(LayoutPreset.TopWide);
         (siding.OffsetLeft, siding.OffsetRight, siding.OffsetTop) = (ButtonMargin, -ButtonMargin, ButtonMargin);
-        var image = Consist.ImageOf(type, false, PictureScale);
-        image.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
-        siding.AddChild(image);
+        var images = Widgets.Spaced(new HBoxContainer { SizeFlagsHorizontal = SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore }, 0);
+        foreach (var car in type.Unit)
+            images.AddChild(Consist.ImageOf(car, false, PictureScale));
+        siding.AddChild(images);
         button.AddChild(siding);
         var livery = Widgets.Note(type.Livery);
         livery.HorizontalAlignment = HorizontalAlignment.Center;

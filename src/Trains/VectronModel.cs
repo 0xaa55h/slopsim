@@ -6,6 +6,16 @@ using static Slopsim.ModelBuilder;
 
 namespace Slopsim.Trains;
 
+public enum VectronLivery
+{
+    /// <summary>White with blue stripes and a big logo, as on 384 004.</summary>
+    CeskeDrahy,
+    /// <summary>Dark blue, white and light blue with the skylines of four cities, as on 193 294.</summary>
+    Cities,
+    /// <summary>All red, as on 5 170 021 of DB Schenker Rail Polska.</summary>
+    DbSchenker,
+}
+
 /// <summary>
 /// Siemens Vectron MS for 230 km/h, class 384 of České dráhy. Heights are above the rail top. From the
 /// maker's data sheet: 18.98 m over buffers, 3.012 m wide over the handrails, 4.248 m high with pantographs
@@ -76,6 +86,20 @@ public partial class VectronModel : VehicleModel
         new(RoofTop, 0.88f, 8.10f, 0.80f, 0.70f),
     ];
 
+    // The same edges on 193 294, whose bands come down to the lamp: the top of the white one and of the light blue one.
+    private static readonly Vector2[] CityWhiteTop =
+    [
+        new(7.35f, 3.125f), new(7.62f, 3.115f), new(7.82f, 3.085f), new(7.98f, 3.00f), new(CabSeam, 2.86f), new(8.21f, 2.73f), new(8.32f, 2.56f),
+        new(8.44f, 2.41f), new(8.555f, 2.29f), new(8.67f, 2.19f), new(8.76f, 2.13f), new(8.90f, 2.08f),
+    ];
+    private static readonly Vector2[] CityBlueTop =
+    [
+        new(7.30f, 2.43f), new(7.52f, 2.42f), new(7.69f, 2.39f), new(7.95f, 2.315f), new(CabSeam, 2.18f), new(8.21f, 2.085f), new(8.32f, 1.925f),
+        new(8.44f, 1.78f), new(8.555f, 1.685f), new(8.67f, 1.605f), new(8.82f, 1.55f),
+    ];
+    // On the cab their paint also covers the top of the frame.
+    private const float CabBottom = 1.28f;
+
     private static readonly Color White = new("#e4e6e9");
     private static readonly Color Blue = new("#2a3f7d");
     private static readonly Color Black = new(0.09f, 0.09f, 0.10f);
@@ -84,6 +108,7 @@ public partial class VectronModel : VehicleModel
     private static readonly Color Roof = new(0.25f, 0.27f, 0.30f);
     private static readonly Color Steel = new(0.46f, 0.46f, 0.46f);
     private static readonly Color Bright = new(0.66f, 0.68f, 0.70f);
+    private static readonly Color Rail = new(0.78f, 0.79f, 0.81f);
     private static readonly Color Glass = new(0.20f, 0.28f, 0.32f);
     private static readonly Color Yellow = new(0.95f, 0.68f, 0.10f);
     private static readonly Color Red = new(0.80f, 0.08f, 0.09f);
@@ -94,15 +119,50 @@ public partial class VectronModel : VehicleModel
     private static readonly Color Unlit = new(0.55f, 0.57f, 0.58f);
     private static readonly Color TailUnlit = new(0.38f, 0.16f, 0.15f);
 
-    private static Mesh? _bodyMesh, _bogieMesh, _loweredMesh, _raisedMesh;
+    private static readonly Color CityDark = new("#2b3a66");
+    private static readonly Color CityLight = new("#3f86c8");
+    private static readonly Color CityWhite = new("#dbe1e2");
+    private static readonly Color CitySign = new("#1a9ae3");
+    private static readonly Color DbRed = new("#d0260d");
+
+    /// <summary>
+    /// The colours of a livery. Where two are given, the first is for the half of the side with the stripes.
+    /// Bands are painted over the shell for a side of the locomotive.
+    /// </summary>
+    private sealed record Paint(Color Shell, Color Mask, (Color, Color) Gap, (Color, Color) RoomEdge, (Color, Color) DoorRail, Color WindscreenRail,
+        Action<ModelBuilder, int> AddBands, Action<VectronModel> AddLettering)
+    {
+        /// <summary>What the bottom of the cab has over the frame, if anything.</summary>
+        public Color? Skirt { get; init; }
+    }
+
+    // In the order of the liveries.
+    private static readonly Paint[] Paints =
+    [
+        new(White, Blue, (Blue.Darkened(0.5f), White.Darkened(0.35f)), (White, White.Darkened(0.2f)), (Steel.Darkened(0.35f), Steel), White.Darkened(0.05f),
+            AddStripes, m => m.AddStripedLettering()),
+        new(CityDark, CityDark, (CityDark.Darkened(0.3f), CityDark.Darkened(0.3f)), (CityWhite.Darkened(0.2f), CityWhite.Darkened(0.2f)), (Rail, Rail),
+            CityDark.Lightened(0.08f), AddCityBands, m => m.AddCityLettering()) { Skirt = CityLight },
+        new(DbRed, DbRed, (DbRed.Darkened(0.5f), DbRed.Darkened(0.5f)), (DbRed.Darkened(0.12f), DbRed.Darkened(0.12f)), (Rail, Rail), Rail,
+            (_, _) => { }, m => m.AddDbLettering()) { Skirt = DbRed },
+    ];
+
+    private static readonly Mesh?[] BodyMeshes = new Mesh?[Paints.Length];
+    private static Mesh? _bogieMesh, _loweredMesh, _raisedMesh;
 
     private readonly MeshInstance3D _rearPantograph = new() { Name = "RearPantograph" };
 
-    public VectronModel()
+    public VectronModel(VectronLivery livery)
     {
-        Assemble(_bodyMesh ??= BuildBody(), _bogieMesh ??= BuildBogie());
+        var paint = Paints[(int)livery];
+        Assemble(BodyMeshes[(int)livery] ??= BuildBody(paint), _bogieMesh ??= BuildBogie());
         Body.AddChild(_rearPantograph);
-        AddText();
+        paint.AddLettering(this);
+    }
+
+    // Godot needs one without parameters.
+    public VectronModel() : this(VectronLivery.CeskeDrahy)
+    {
     }
 
     protected override CabShape? Cab => CabShape.Vectron;
@@ -250,29 +310,31 @@ public partial class VectronModel : VehicleModel
     private static Transform3D Wall(int side) =>
         new(new Basis(At(0f, 0f, side), Vector3.Up, At(side, 0f, 0f)), At(side * LevelAt(2f).Width, 0f, 0f));
 
-    private static Mesh BuildBody()
+    private static Mesh BuildBody(Paint paint)
     {
         var model = new ModelBuilder();
         foreach (int side in new[] { -1, 1 })
             foreach (int end in new[] { -1, 1 })
             {
                 Fill(model, side, end, FrameBottom, FrameTop, _ => (0f, Middle), Frame, 0f, 1f);
-                Fill(model, side, end, FrameTop, WallTop, _ => (0f, Middle), White, 0f, 1f);
-                Fill(model, side, end, WallTop, RoofTop, _ => (RoomEnd, Middle), White, 0f, 1f);
+                Fill(model, side, end, FrameTop, WallTop, _ => (0f, Middle), paint.Shell, 0f, 1f);
+                Fill(model, side, end, WallTop, RoofTop, _ => (RoomEnd, Middle), paint.Shell, 0f, 1f);
+                if (paint.Skirt is { } skirt)
+                    Fill(model, side, end, CabBottom, FrameTop, _ => (Narrowing, Middle), skirt, 0.004f, 1f);
                 // The top of the roof over the cab, and its back wall above the lower roof behind it.
                 for (int k = 0; k + 1 < Knots.Length; k++)
                 {
                     Vector3 near = Shell(side, end, RoofTop, Mathf.Max(RoomEnd, Knots[k])), far = Shell(side, end, RoofTop, Knots[k + 1]);
-                    model.Face(near with { X = 0f }, near, far, far with { X = 0f }, Vector3.Up, White);
+                    model.Face(near with { X = 0f }, near, far, far with { X = 0f }, Vector3.Up, paint.Shell);
                 }
                 foreach (var (low, high) in Shape.Zip(Shape.Skip(1)).Where(p => p.First.Height >= WallTop))
                     model.Face(At(0f, low.Height, end * RoomEnd), At(side * low.Width, low.Height, end * RoomEnd),
                         At(side * high.Width, high.Height, end * RoomEnd), At(0f, high.Height, end * RoomEnd), At(0f, 0f, -end), Black);
             }
         foreach (int side in new[] { -1, 1 })
-            AddSide(model, side);
+            AddSide(model, side, paint);
         foreach (int end in new[] { -1, 1 })
-            AddEnd(model, end);
+            AddEnd(model, end, paint);
         AddRoof(model);
         AddUnderframe(model);
         return model.Build();
@@ -287,7 +349,7 @@ public partial class VectronModel : VehicleModel
         return edge[^1].X;
     }
 
-    private static void AddSide(ModelBuilder model, int side)
+    private static void AddStripes(ModelBuilder model, int side)
     {
         const float paint = 0.004f;
         // Seen from beside it the stripes always run to the right: to the front on the right side, to the rear on the left one.
@@ -321,18 +383,38 @@ public partial class VectronModel : VehicleModel
             float bottom = line - LinePitch;
             Stripe(Mathf.Max(bottom, FrameTop + 0.03f), line - LineHeight, StripeTips[i + 1]);
         }
+    }
 
-        foreach (int end in new[] { striped, white })
+    private static void AddCityBands(ModelBuilder model, int side)
+    {
+        const float paint = 0.004f, step = 0.01f;
+        float whiteTop = CityWhiteTop[0].Y, whiteEnd = CityWhiteTop[^1].Y, blueTop = CityBlueTop[0].Y, blueEnd = CityBlueTop[^1].Y;
+        float Edge(Vector2[] edge, float height) => Along(height, EdgeAt(edge, height));
+        foreach (int end in new[] { -1, 1 })
         {
-            bool isStriped = end == striped;
-            // Seams of the cab, and where the wall of the machine room begins.
-            Fill(model, side, end, FrameTop - 0.05f, RoofTop, _ => (Narrowing - 0.015f, Narrowing + 0.015f), Black, 0.007f, 1f);
-            Fill(model, side, end, FrameTop, WallTop, _ => (RoomEnd - 0.012f, RoomEnd + 0.012f), isStriped ? White : White.Darkened(0.2f), 0.007f, 1f);
-            AddDoor(model, side, end, isStriped);
+            Fill(model, side, end, blueTop, whiteTop, h => (0f, Edge(CityWhiteTop, h)), CityWhite, paint, step);
+            Fill(model, side, end, whiteEnd, blueTop, h => (Edge(CityBlueTop, h), Edge(CityWhiteTop, h)), CityWhite, paint, step);
+            // Behind the lamp.
+            Fill(model, side, end, blueEnd, whiteEnd, h => (Edge(CityBlueTop, h), Across(h, LampSide)), CityWhite, paint, step);
+            Fill(model, side, end, blueEnd, blueTop, h => (0f, Edge(CityBlueTop, h)), CityLight, paint, step);
+            Fill(model, side, end, FrameTop, blueEnd, _ => (0f, Middle), CityLight, paint, 1f);
         }
     }
 
-    private static void AddDoor(ModelBuilder model, int side, int end, bool isStriped)
+    private static void AddSide(ModelBuilder model, int side, Paint paint)
+    {
+        paint.AddBands(model, side);
+        foreach (int end in new[] { side, -side })
+        {
+            bool isStriped = end == side;
+            // Seams of the cab, and where the wall of the machine room begins.
+            Fill(model, side, end, FrameTop - 0.05f, RoofTop, _ => (Narrowing - 0.015f, Narrowing + 0.015f), Black, 0.007f, 1f);
+            Fill(model, side, end, FrameTop, WallTop, _ => (RoomEnd - 0.012f, RoomEnd + 0.012f), isStriped ? paint.RoomEdge.Item1 : paint.RoomEdge.Item2, 0.007f, 1f);
+            AddDoor(model, side, end, isStriped, paint);
+        }
+    }
+
+    private static void AddDoor(ModelBuilder model, int side, int end, bool isStriped, Paint paint)
     {
         var wall = Wall(side);
         // To the right of someone looking at the side.
@@ -341,7 +423,7 @@ public partial class VectronModel : VehicleModel
             model.Slab(wall, Rounded(radius, new Vector2(way * along, height), new Vector2(width, tall)), 0f, proud, color, hasBack: false);
 
         const float door = 6.93f, half = 0.33f, bottom = 1.57f, top = 3.24f;
-        var gap = isStriped ? Blue.Darkened(0.5f) : White.Darkened(0.35f);
+        var gap = isStriped ? paint.Gap.Item1 : paint.Gap.Item2;
         foreach (int edge in new[] { -1, 1 })
             Patch(door + edge * half, (bottom + top) / 2f, 0.016f, top - bottom, 0.004f, 0.009f, gap);
         foreach (float height in new[] { bottom, top })
@@ -355,7 +437,7 @@ public partial class VectronModel : VehicleModel
         foreach (int edge in new[] { -1, 1 })
         {
             float rail = way * (door + edge * 0.385f);
-            model.Bar(wall * new Vector3(rail, 1.12f, 0.025f), wall * new Vector3(rail, 2.90f, 0.025f), 0.034f, isStriped ? Steel.Darkened(0.35f) : Steel);
+            model.Bar(wall * new Vector3(rail, 1.12f, 0.025f), wall * new Vector3(rail, 2.90f, 0.025f), 0.034f, isStriped ? paint.DoorRail.Item1 : paint.DoorRail.Item2);
         }
         // The camera that replaces a mirror.
         model.Cylinder(wall * new Vector3(way * 6.28f, 3.08f, -0.02f), wall * new Vector3(way * 6.28f, 3.08f, 0.07f), 0.075f, White.Darkened(0.06f), 14, White);
@@ -382,10 +464,10 @@ public partial class VectronModel : VehicleModel
             model.Bar(Rail(along, height), Shell(side, end, height, Along(height, along), -0.02f), 0.03f, White);
     }
 
-    private static void AddEnd(ModelBuilder model, int end)
+    private static void AddEnd(ModelBuilder model, int end, Paint paint)
     {
         // The blue mask, a V between the white slats of the grilles, in one lid with a dark joint around it.
-        PatchEnd(model, end, new(-LampSide, FrameTop), new(LampSide, FrameTop), new(1.055f, MaskTop), new(-1.055f, MaskTop), Blue, 0.005f, 8);
+        PatchEnd(model, end, new(-LampSide, FrameTop), new(LampSide, FrameTop), new(1.055f, MaskTop), new(-1.055f, MaskTop), paint.Mask, 0.005f, 8);
         PanelOnEnd(model, end, -1.04f, 1.04f, 2.265f, 2.28f, Black, 0.009f);
         foreach (int side in new[] { -1, 1 })
         {
@@ -428,7 +510,7 @@ public partial class VectronModel : VehicleModel
             model.Box(OnEnd(end, side * 0.33f, 2.41f, 0.03f), new Vector3(0.075f, 0.13f, 0.09f), Black);
             // Handrails under the windscreen.
             foreach (var (from, to) in new[] { (0.02f, 0.22f), (0.62f, 1.02f) })
-                model.Bar(OnEnd(end, side * from, 2.42f, 0.05f), OnEnd(end, side * to, 2.42f, 0.05f), 0.028f, White.Darkened(0.05f));
+                model.Bar(OnEnd(end, side * from, 2.42f, 0.05f), OnEnd(end, side * to, 2.42f, 0.05f), 0.028f, paint.WindscreenRail);
 
             // Buffers with wide plates, under steps.
             const float across = 0.875f, height2 = 1.05f;
@@ -668,7 +750,7 @@ public partial class VectronModel : VehicleModel
         return model.Build();
     }
 
-    private void AddText()
+    private void AddStripedLettering()
     {
         // The striped logo is 2.56 m by 1.64 m, drawn with the stripes it crosses by tools/draw_vectron_logo.py.
         var striped = GD.Load<Texture2D>("res://icons/cd_logo_striped.png");
@@ -697,5 +779,79 @@ public partial class VectronModel : VehicleModel
             AddCeskeDrahyLogo(At(0f, 2.10f, end * (LevelAt(2.10f).Length + 0.02f)), Ahead(end), 0.44f, White);
             AddLabel("384 004-8", At(-end * 0.63f, 2.14f, end * (LevelAt(2.14f).Length + 0.02f)), Ahead(end), 0.125f, White, narrow);
         }
+    }
+
+    /// <summary>Adds a picture in one colour, drawn in white, lit like the paint around it.</summary>
+    private void AddPicture(string name, Vector3 position, float turn, float width, Color color)
+    {
+        var picture = GD.Load<Texture2D>($"res://icons/{name}.svg");
+        Body.AddChild(new Sprite3D
+        {
+            Texture = picture, Position = position, Rotation = new Vector3(0f, turn, 0f), PixelSize = width / picture.GetWidth(), Modulate = color, Shaded = true,
+            DoubleSided = false, TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
+        });
+    }
+
+    private void AddCityLettering()
+    {
+        var narrow = Lettering(new Vector2(0.92f, 0f), 0.6f);
+        foreach (int side in new[] { -1, 1 })
+        {
+            var wall = Wall(side);
+            float turn = Aside(side);
+            void Write(string text, float x, float y, float height, Color color, Font? font) =>
+                AddLabel(text, wall * new Vector3(x, y, 0.015f), turn, height, color, font).HorizontalAlignment = HorizontalAlignment.Left;
+            AddCeskeDrahyLogo(wall * new Vector3(-5.26f, 2.76f, 0.015f), turn, 0.53f, CityDark);
+            Write("České dráhy", -4.92f, 2.77f, 0.26f, CitySign, narrow);
+            Write("Národní dopravce", -4.92f, 2.55f, 0.10f, CityDark, narrow);
+            // Both pictures are traced from the straightened side of 193 294, so they are placed by its measures.
+            AddPicture("vectron_slogan", wall * new Vector3(1.55f, 2.775f, 0.012f), turn, 5.5f, CityDark);
+            AddPicture("vectron_cities", wall * new Vector3(0.15f, 1.915f, 0.012f), turn, 13.2f, CityDark);
+            foreach (var (text, height) in new[] { ("EUROPEAN", 2.075f), ("LOCOMOTIVE", 1.925f), ("LEASING", 1.775f) })
+                Write(text, 5.42f, height, 0.115f, CityDark, narrow);
+            AddFrameLettering(wall, turn, "91 80 6193 294-6 D-ELOC");
+        }
+        foreach (int end in new[] { -1, 1 })
+        {
+            AddCeskeDrahyLogo(At(0f, 2.08f, end * (LevelAt(2.08f).Length + 0.02f)), Ahead(end), 0.36f, White);
+            AddLabel("193 294", At(-end * 0.60f, 2.165f, end * (LevelAt(2.165f).Length + 0.02f)), Ahead(end), 0.135f, White, narrow);
+        }
+    }
+
+    private void AddDbLettering()
+    {
+        var narrow = Lettering(new Vector2(0.88f, 0f), 0.8f);
+        foreach (int side in new[] { -1, 1 })
+        {
+            var wall = Wall(side);
+            float turn = Aside(side);
+            void Write(string text, float x, float y, float height) => AddLabel(text, wall * new Vector3(x, y, 0.015f), turn, height, White, narrow);
+            AddPicture("db_logo", wall * new Vector3(0f, 2.33f, 0.012f), turn, 0.67f, White);
+            Write("91 51", -0.74f, 1.775f, 0.13f);
+            Write("5 170 021-7", 0.10f, 1.81f, 0.22f);
+            Write("PL-DBSRP", 0f, 1.64f, 0.13f);
+            Write("3100", 0f, 1.51f, 0.13f);
+            // The number of the cab, beside its door.
+            foreach (int end in new[] { -1, 1 })
+                Write(end > 0 ? "1" : "2", side * end * 7.55f, 1.70f, 0.13f);
+            AddFrameLettering(wall, turn, "91 51 5170 021-7 PL-DBSRP");
+        }
+        foreach (int end in new[] { -1, 1 })
+        {
+            void Write(string text, float height) =>
+                AddLabel(text, At(0f, height, end * (LevelAt(height).Length + 0.02f)), Ahead(end), 0.13f, White, narrow);
+            Write("5 170 021-7", 2.14f);
+            Write("3100", 2.00f);
+            AddPicture("db_logo", At(0f, 1.74f, end * (LevelAt(1.74f).Length + 0.02f)), Ahead(end), 0.28f, White);
+        }
+    }
+
+    private void AddFrameLettering(Transform3D wall, float turn, string number)
+    {
+        void Write(string text, float x, float height, Font? font) =>
+            AddLabel(text, wall * new Vector3(x, 1.24f, 0.015f), turn, height, White, font).HorizontalAlignment = HorizontalAlignment.Left;
+        Write("SIEMENS", -1.52f, 0.13f, Lettering(Vector2.Right, 1f));
+        Write(number, -0.70f, 0.15f, Lettering(new Vector2(0.92f, 0f), 0.6f));
+        Write("Vectron", 1.45f, 0.13f, null);
     }
 }

@@ -108,6 +108,9 @@ public partial class InterfaceDemo : Node
         })
             await Press(press);
         await Shoot("planner_express");
+        foreach (string press in new[] { "ClearTrain", "Family0", "KindElectric2", "Vehicle810_cd", "ModelRailcar1", "Vehicle814_cd", "ModelRailcar2", "Vehicle8142_cd" })
+            await Press(press);
+        await Shoot("planner_units");
         Tap(Key.N);
         await Wait(0.2);
         await Hover("Signal3");

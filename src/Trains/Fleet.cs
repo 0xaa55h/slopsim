@@ -87,7 +87,7 @@ public sealed class Fleet
         Clear();
         foreach (var known in saved.Trains)
         {
-            var train = new Train(known.Id, known.Cars.Select(c => new Car(c.Id, VehicleType.All.First(v => v.Icon == c.Type), c.IsTurned)).ToList())
+            var train = new Train(known.Id, known.Cars.Select(c => new Car(c.Id, VehicleType.Every.First(v => v.Icon == c.Type), c.IsTurned)).ToList())
             {
                 Steps = [.. known.Steps], Front = known.Front, IsReversed = known.IsReversed, Speed = known.Speed, Driven = known.Driven,
                 DrivingTime = known.DrivingTime, Notice = known.Notice, LineSpeed = known.LineSpeed, SectionSpeed = known.SectionSpeed,
@@ -175,6 +175,8 @@ public sealed class Fleet
             throw new InvalidOperationException(problem);
         if (before <= 0 || before >= train.Cars.Count)
             throw new ArgumentOutOfRangeException(nameof(before));
+        if (train.Cars[before - 1].IsJoinedTo(train.Cars[before]))
+            throw new InvalidOperationException("Jednotku rozpojit nejde");
         Abandon(train);
         IReadOnlyList<Car> first = train.Cars.Take(before).ToList(), second = train.Cars.Skip(before).ToList();
         bool keepsFirst = first.Any(c => c.Type.IsPowered) || !second.Any(c => c.Type.IsPowered);

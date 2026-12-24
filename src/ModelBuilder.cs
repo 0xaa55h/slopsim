@@ -26,6 +26,14 @@ public sealed class ModelBuilder
     private readonly Surface _painted = new();
     private readonly Surface _glowing = new();
 
+    /// <summary>A side of a vehicle as someone standing beside it sees it: X to their right, Y up and Z towards them.</summary>
+    public static Transform3D SideWall(int side, float halfWidth) =>
+        new(new Basis(At(0f, 0f, side), Vector3.Up, At(side, 0f, 0f)), At(side * halfWidth, 0f, 0f));
+
+    /// <summary>The same for the front (1) or rear (-1) end.</summary>
+    public static Transform3D EndWall(int end, float halfLength) =>
+        new(new Basis(At(-end, 0f, 0f), Vector3.Up, At(0f, 0f, end)), At(0f, 0f, end * halfLength));
+
     /// <summary>Godot looks along -Z.</summary>
     public static Vector3 At(float right, float up, float forward) => new(right, up, -forward);
 

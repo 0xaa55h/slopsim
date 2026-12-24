@@ -94,7 +94,7 @@ public sealed record SavedGame(int Version, int Seed, SavedView? View, SavedNetw
                 && (r.StartSignal is not { } start || signals.Contains(start)))
             && Control.Occupied.All(segments.Contains) && Control.Halves.Values.All(h => h.Count == 2)
             && Control.Switches.All(s => nodes.Contains(s.Key) && segments.Contains(s.Value)) && Control.Directions.Keys.All(segments.Contains)
-            && Fleet.Trains.All(t => t.Cars.Count > 0 && t.Cars.All(c => VehicleType.All.Any(v => v.Icon == c.Type))
+            && Fleet.Trains.All(t => t.Cars.Count > 0 && t.Cars.All(c => VehicleType.Every.Any(v => v.Icon == c.Type))
                 && t.Steps.Count > 0 && AreThere(t.Steps.Select(s => s.Travel))
                 && (t.Trip is not { } trip || trip.Path.Count > 0 && AreThere(trip.Path) && trip.Path[0] == t.Steps[^1].Travel
                     && trip.Routes.All(i => i >= 0 && i < Control.Routes.Count)

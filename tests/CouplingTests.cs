@@ -19,6 +19,7 @@ public static class CouplingTests
         Orientation(check);
         BehindSignals(check);
         Refusals(check);
+        Units(check);
     }
 
     private static Vector2[] MiddlesOf(Fleet fleet, params Train[] trains) =>
@@ -122,6 +123,37 @@ public static class CouplingTests
                     var parted = fleet.Uncouple(train, 2);
                     check(IsSame(xs, MiddlesOf(fleet, train, parted)) && facing.All(f => FacingOf(fleet, f.Key) == f.Value), "and parted again");
                 }
+    }
+
+    /// <summary>Cars of a unit stay together, whichever way it faces.</summary>
+    private static void Units(Action<bool, string> check)
+    {
+        foreach (bool isAhead in new[] { true, false })
+        {
+            var s = new Station();
+            var fleet = new Fleet(s.Control);
+            var unit = Place(s, fleet, 0, isAhead, [.. VehicleType.RegionovaTrio.Unit]);
+            var railcar = Place(s, fleet, -150, true, VehicleType.Orchestrion, VehicleType.Trailer010);
+            fleet.Send(railcar, fleet.PlanCoupling(railcar, unit).Destination);
+            check(Wait(fleet, 200f, () => fleet.Trains.Count == 1) && railcar.Cars.Count == 5, "a railcar fetches a unit");
+            var joined = railcar.Cars.Zip(railcar.Cars.Skip(1), (a, b) => a.IsJoinedTo(b)).ToArray();
+            check(joined.Count(j => j) == 2 && joined[Array.IndexOf(joined, true) + 1], $"whose cars are still joined ({string.Join(",", joined)})");
+            foreach (int i in Enumerable.Range(1, 4).Where(i => joined[i - 1]))
+            {
+                bool isRefused = false;
+                try
+                {
+                    fleet.Uncouple(railcar, i);
+                }
+                catch (InvalidOperationException)
+                {
+                    isRefused = true;
+                }
+                check(isRefused && railcar.Cars.Count == 5, "it cannot be divided inside");
+            }
+            var rest = fleet.Uncouple(railcar, Array.IndexOf(joined, false, 1) is var at && at > 0 && joined[0] ? 3 : 2);
+            check(new[] { rest, railcar }.Any(t => t.Cars.Count == 3 && t.IsPowered && t.Vehicles.All(v => v.Kind == VehicleKind.Railcar)), "but it can be left as a whole");
+        }
     }
 
     private static void BehindSignals(Action<bool, string> check)

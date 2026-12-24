@@ -14,7 +14,7 @@ public partial class FleetWindow : GameWindow
 
     private static readonly (string Name, Func<Train, Car, bool> Shows)[] Filters =
     [
-        ("Vše", (_, _) => true), ("Lokomotivy", (_, car) => car.Type.IsPowered), ("Vagony", (_, car) => !car.Type.IsPowered),
+        ("Vše", (_, _) => true), ("Hnací vozy", (_, car) => car.Type.IsPowered), ("Vagony", (_, car) => !car.Type.IsPowered),
         ("Odstavené", (train, _) => !train.IsPowered),
     ];
 
@@ -108,7 +108,7 @@ public partial class FleetWindow : GameWindow
             _list.AddChild(Widgets.Note(trains.Count == 0 ? "Na mapě zatím nic nestojí. Vlak postavíš nástrojem Vlaky (L)." : "Takové vozy na mapě nejsou."));
         var all = trains.SelectMany(t => t.Cars).ToList();
         int engines = all.Count(c => c.Type.IsPowered);
-        _total.Text = $"Na mapě: lokomotivy {engines}, vagony {all.Count - engines}, celkem {all.Sum(c => c.Type.Mass):0} t";
+        _total.Text = $"Na mapě: hnací vozy {engines}, vagony {all.Count - engines}, celkem {all.Sum(c => c.Type.Mass):0} t";
     }
 
     private Button CreateRow(int train, Car car)

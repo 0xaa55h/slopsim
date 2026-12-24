@@ -94,7 +94,7 @@ public static class SaveTests
         s.Network.RenameStation(platform.StationId, "Žďár \"nad\" Sázavou");
         s.Network.RemoveMast(new Vector2(3, 4.5f));
         var fleet = new Fleet(s.Control);
-        Place(s, fleet, -900, true, VehicleType.All.Take(Fleet.MostVehicles).ToArray());
+        Place(s, fleet, -860, true, [Eso, .. VehicleType.Every.TakeLast(Fleet.MostVehicles - 1)]);
         s.Control.MarkOccupied([s.Network.Segments.Keys.First()], true);
         s.Network.ChangePlants([new(Map.PlantKind.Oak, new(3.1f, -77.7f), 8.3f, 1.1f, 0.3f)], [new(Map.PlantKind.Birch, new(-300, 200), 8f, 0f, 0f)]);
         string text = SavedGame.Of(7, new SavedView(new(12.5f, -3), 88f), fleet).Write();

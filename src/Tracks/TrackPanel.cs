@@ -314,7 +314,7 @@ public partial class TrackPanel : CanvasLayer
         ShowTime(1);
         row.AddChild(new Control { CustomMinimumSize = new Vector2(4, 0), MouseFilter = Control.MouseFilterEnum.Ignore });
 
-        _roster = Widgets.Icon("ShowRoster", "fleet", "Správce vozů (F)\nVšechny lokomotivy a vagony na mapě", BarButton);
+        _roster = Widgets.Icon("ShowRoster", "fleet", "Správce vozů (F)\nVšechny hnací vozy a vagony na mapě", BarButton);
         _roster.ToggleMode = true;
         _roster.Pressed += () => RosterPicked?.Invoke();
         row.AddChild(_roster);
@@ -398,9 +398,9 @@ public partial class TrackPanel : CanvasLayer
         var catalogue = new VehicleCatalogue(TitleWidth) { Name = "Catalogue" };
         catalogue.Picked += type =>
         {
-            if (_vehicles.Count == Fleet.MostVehicles)
+            if (_vehicles.Count + type.Unit.Count > Fleet.MostVehicles)
                 return;
-            _vehicles.Add(type);
+            _vehicles.AddRange(type.Unit);
             OnVehiclesChanged();
         };
         planner.AddChild(catalogue);
@@ -427,9 +427,16 @@ public partial class TrackPanel : CanvasLayer
 
     private void ShowVehicles()
     {
-        _train.Show(_vehicles.Select(v => new Car(0, v)).ToList(), "Klepnutím odebereš", i =>
+        var cars = _vehicles.Select(v => new Car(0, v)).ToList();
+        _train.Show(cars, "Klepnutím odebereš", i =>
         {
-            _vehicles.RemoveAt(i);
+            // A unit goes as a whole.
+            int last = i;
+            while (i > 0 && cars[i - 1].IsJoinedTo(cars[i]))
+                i--;
+            while (last + 1 < cars.Count && cars[last].IsJoinedTo(cars[last + 1]))
+                last++;
+            _vehicles.RemoveRange(i, last - i + 1);
             OnVehiclesChanged();
         });
         _trainFacts.Text = InfoPanel.FactsOf(_vehicles);

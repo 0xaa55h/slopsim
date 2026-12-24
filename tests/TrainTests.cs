@@ -10,10 +10,13 @@ namespace Slopsim.Tests;
 /// <summary>Standing locomotives, without a scene.</summary>
 public static class TrainTests
 {
-    private static bool HasCab(VehicleType type)
+    private static bool HasCab(VehicleType type) => HasCab(type.Unit[0], false) && HasCab(type.Unit[^1], true);
+
+    private static bool HasCab(VehicleType type, bool atRear)
     {
         var model = type.CreateModel();
-        bool hasCab = model.OpenCab(false) != null;
+        // It is looked out of outwards, from within the vehicle.
+        bool hasCab = model.OpenCab(atRear) is { } cab && Mathf.Abs((cab.Transform * cab.Eye).Origin.Z) < type.Length / 2f && ((cab.Transform * cab.Eye).Basis.Z.Z > 0f) != atRear;
         model.Free();
         return hasCab;
     }
@@ -67,12 +70,16 @@ public static class TrainTests
         check(Mathf.IsEqualApprox(stances[0].Middle.X, 58.4f) && Mathf.IsEqualApprox(stances[1].Middle.X, 41.6f), "vehicles stand buffer to buffer, first one leading");
         check(fleet.Find(new Vector2(40, 0)) == pair && fleet.Find(new Vector2(60, 0)) == pair, "a train is found by any vehicle");
         check(VehicleType.All.All(v => v.PivotSpacing < v.Length && v.IsPowered == (v.Pull > 0f)), "every vehicle in the catalogue makes sense");
-        check(VehicleType.All.All(v => v.IsPowered == (v.Kind is VehicleKind.Electric or VehicleKind.Diesel) && (v.Kind == VehicleKind.Electric) == (v.Supplies.Count > 0)
+        check(VehicleType.Every.All(v => (v.Kind == VehicleKind.Railcar || v.IsPowered == (v.Kind is VehicleKind.Electric or VehicleKind.Diesel)) && (v.Kind == VehicleKind.Electric) == (v.Supplies.Count > 0)
             && v.IsPowered == (v.Purpose == "")), "electric ones know their voltages and wagons their purpose");
-        check(VehicleType.All.Select(v => v.Icon).Distinct().Count() == VehicleType.All.Count, "and each has its own picture");
+        check(VehicleType.Every.Select(v => v.Icon).Distinct().Count() == VehicleType.Every.Count, "and each has its own picture");
         check(VehicleType.PershingGreen.Specification.Contains("pod trolejí 3 kV\nNejvýš 120 km/h, výkon 3\u00a0480 kW, tah 285 kN\nDélka 16,8 m, hmotnost 85 t"),
             VehicleType.PershingGreen.Specification.Replace('\n', '|'));
-        check(VehicleType.All.Where(v => v.IsPowered).All(HasCab), "and every locomotive has a cab");
+        check(VehicleType.All.Where(v => v.IsPowered).All(HasCab), "and every locomotive and unit has a cab at both ends");
+        check(VehicleType.All.All(v => !v.IsJoinedAhead && !v.Unit[^1].IsJoinedBehind && v.Unit.Zip(v.Unit.Skip(1)).All(p => new Car(0, p.First).IsJoinedTo(new Car(0, p.Second)))),
+            "units are complete");
+        check(VehicleType.RegionovaTrio.UnitSpecification.Contains("o 3 vozech") && VehicleType.RegionovaTrio.UnitSpecification.Contains("výkon 484 kW, tah 66 kN\nDélka 42,4 m, hmotnost 62,3 t"),
+            VehicleType.RegionovaTrio.UnitSpecification.Replace('\n', '|'));
         var express = Line().Item3.Place(On(80), true, [VehicleType.Vectron, VehicleType.Bmpz, VehicleType.Bmpz]);
         check(Mathf.IsEqualApprox(express.Vehicles.Sum(v => v.Length), 71.98f) && express.Vehicles.Min(v => v.TopSpeed) == 230, "a ComfortJet train is made for 230 km/h");
         check(fleet.FindProblem(On(75), Eso) != null && fleet.FindProblem(On(76), Eso) == null, "its whole length is taken");

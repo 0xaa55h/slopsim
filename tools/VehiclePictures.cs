@@ -14,7 +14,7 @@ public partial class VehiclePictures : Node
     public override async void _Ready()
     {
         OS.LowProcessorUsageMode = false;
-        foreach (var type in VehicleType.All)
+        foreach (var type in VehicleType.Every)
         {
             var size = new Vector2I(Mathf.RoundToInt(type.Length * VehicleType.PicturePixels), Mathf.RoundToInt(VehicleType.PictureHeight * VehicleType.PicturePixels));
             var viewport = new SubViewport

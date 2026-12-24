@@ -26,7 +26,12 @@ public sealed record TripPlan(
 
 /// <summary>One vehicle on the map. Keeps its number whichever train it is in.</summary>
 /// <param name="IsTurned">It faces the end of the train instead of its first vehicle.</param>
-public sealed record Car(int Id, VehicleType Type, bool IsTurned = false);
+public sealed record Car(int Id, VehicleType Type, bool IsTurned = false)
+{
+    /// <summary>Whether it and the one behind it are cars of one unit, which cannot be parted.</summary>
+    public bool IsJoinedTo(Car next) =>
+        (IsTurned ? Type.IsJoinedAhead : Type.IsJoinedBehind) && (next.IsTurned ? next.Type.IsJoinedBehind : next.Type.IsJoinedAhead);
+}
 
 /// <summary>A train's journey to a destination.</summary>
 public sealed class Trip(TripPlan plan)
