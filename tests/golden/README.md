@@ -2,7 +2,7 @@
 
 What the first version of the game, written in C#, computed, drew and how fast it was, on 2026-12-24. The game is compared with this.
 Only `jihlava_running.json` and `jihlava_drive.json` are of the Rust version, since trains brake by what they are made of and stop
-10 m before main signals. Before they were replaced, that version was run with the numbers of the C# one: trains were at most 0.75 m
+10 m before main signals, and since vehicles too close to a switch are in the way of its other leg. Before they were replaced, that version was run with the numbers of the C# one: trains were at most 0.75 m
 and 0.28 m/s off, stopped at the same places, and all signals showed the same in every row.
 
 ## Files

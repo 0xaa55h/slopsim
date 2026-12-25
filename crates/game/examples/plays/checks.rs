@@ -239,9 +239,9 @@ fn equipment() -> Vec<Step> {
         let wish = w.resource::<Tools>().options.signal;
         wish.kind == SignalType::SpeedBoard && wish.speed() == 90
     }));
-    steps.extend(presses("Signal0 SignalSpeed2"));
-    steps.push(check("signals get their speed from a button", |w| w.resource::<Tools>().options.signal.speed() == 60));
-    steps.extend(presses("SignalSpeed0 Mount1"));
+    steps.extend(presses("Signal0 Faster Faster Faster Faster"));
+    steps.push(check("signals get their speed step by step", |w| w.resource::<Tools>().options.signal.speed() == 60));
+    steps.extend(presses("Slower Slower Slower Slower Mount1"));
     steps.push(check("they can be hung up", |w| w.resource::<Tools>().options.signal.is_hung));
     steps.extend(presses("Mount0 OpenLay"));
     steps.extend([
@@ -312,7 +312,9 @@ fn signals() -> Vec<Step> {
             selection(w) == Selection::Signal(only_signal(w).id) && is_seen(w, "TurnSignal")
         }),
     ];
-    steps.extend(presses("SelectedSignal1 SelectedSignalSpeed3"));
+    steps.extend(presses(
+        "SelectedSignal1 SelectedFaster SelectedFaster SelectedFaster SelectedFaster SelectedFaster SelectedFaster",
+    ));
     steps.push(check("its type and speed can be changed", |w| {
         let signal = only_signal(w);
         signal.kind == SignalType::Exit && signal.speed == 80

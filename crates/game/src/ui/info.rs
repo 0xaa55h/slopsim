@@ -143,6 +143,9 @@ impl Info<'_> {
         if let Some(fault) = refusal.or_else(|| control.find_fault(signal)) {
             paragraph(ui, &fault, text_font(), WAITING, width);
         }
+        for warning in control.find_warnings(signal) {
+            paragraph(ui, &warning, small_font(), WAITING, width);
+        }
         let can_turn = network.can_turn_signal(signal.id);
         let why = if can_turn { "" } else { "Pro opačný směr už tu jedno návěstidlo stojí" };
         self.buttons(

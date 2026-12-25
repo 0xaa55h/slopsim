@@ -415,21 +415,24 @@ fn in_siding() -> (Station, i32, TrackSignal) {
     (s, train, shunt)
 }
 
-/// A shunting signal is white for a train that is to pass it, and blue again behind it.
+/// A shunting signal is white for a train until the whole of it has passed (SŽ TNŽ 34 2620, 9.4.1).
 fn check_passing(mut s: Station, train: i32, shunt: TrackSignal) {
     let place = s.network().nodes()[&shunt.node_id].position.x;
-    let (mut white_before, mut blue_behind, mut white_behind) = (false, false, false);
+    let length = s.train(train).length();
+    let (mut white_before, mut blue_beside, mut white_behind) = (false, false, false);
     let arrived = follow(&mut s, train, 200.0, |fleet| {
         let past = x(fleet, train) - place;
         let is_white = fleet.control().aspect_of(&shunt).describe() == "Posun dovolen";
         white_before |= is_white && past > -20.0 && past < -1.0;
-        blue_behind |= !is_white && past > 1.0;
-        white_behind |= is_white && past > 1.0;
+        // The trip may end, and with it its route, while the train still stands there.
+        blue_beside |= !is_white && past > 1.0 && past < length - 1.0 && !is_done(fleet, train);
+        white_behind |= is_white && past > length + 1.0;
     });
     assert!(arrived, "the train arrives ({:?})", problem(&s, train));
     assert_eq!(s.train(train).notice(), ARRIVED);
     assert!(white_before, "the shunting signal is white before the train");
-    assert!(blue_behind && !white_behind, "it is blue behind the train");
+    assert!(!blue_beside, "and until the end of the train has passed it");
+    assert!(!white_behind && s.shows(shunt) == "Posun zakázán", "it is blue behind the train");
     assert!(s.control().routes().is_empty(), "no route is left");
 }
 

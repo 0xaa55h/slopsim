@@ -1,9 +1,11 @@
 //! Routes, blocks and what signals show.
 
-use crate::station::{EAST, Station, WEST, at, lay};
+use crate::station::{EAST, ESO, Station, WAGON, WEST, arrive, at, lay, nose, put, wait};
 use sim::math::vec2;
 use sim::signals::{Interlocking, Lamp, SignalAspect, SignalType, TrackSignal};
-use sim::tracks::{TrackEquipment, TrackNetwork, TrackTravel, path_finder};
+use sim::stations::{Platform, StationStyle};
+use sim::tracks::{TrackCurve, TrackEquipment, TrackNetwork, TrackPosition, TrackTravel, path_finder};
+use sim::trains::Destination;
 
 const STOP: &str = "Stůj";
 const CLEAR: &str = "Volno";
@@ -78,7 +80,7 @@ fn changing() {
     s.set(s.entry, s.exit_main);
     s.change(s.entry, SignalType::Entry, 60);
     assert_eq!(s.control().routes().len(), 1, "changing the speed keeps the route");
-    assert_eq!(s.shows(s.now(s.entry)), "Rychlost 60 km/h a opakování návěsti Výstraha");
+    assert_eq!(s.shows(s.now(s.entry)), "Rychlost 40 km/h a opakování návěsti Výstraha", "60 never shines with white");
     s.edit(TrackNetwork::undo);
     assert_eq!(s.now(s.entry).speed, 0, "a change can be undone");
     s.change(s.exit_main, SignalType::Distant, 0);
@@ -119,7 +121,7 @@ fn placing() {
 #[test]
 fn speeds() {
     for (radius, speed) in
-        [(190.0, 40), (300.0, 40), (500.0, 60), (760.0, 80), (1200.0, 100), (1750.0, 120), (4000.0, 0)]
+        [(190.0, 40), (300.0, 50), (500.0, 60), (600.0, 70), (760.0, 80), (1200.0, 100), (1750.0, 120), (4000.0, 0)]
     {
         assert_eq!(SignalAspect::speed_for_radius(radius), speed, "radius {radius} m");
     }
@@ -136,6 +138,158 @@ fn speeds() {
     );
     let aspect = SignalAspect::expecting(false, 120);
     assert_eq!((aspect.green, aspect.expect_120), (Lamp::Fast, true), "expect 120");
+    let announced = TrackSignal::LIGHT_SPEEDS.map(|speed| SignalAspect::expecting(false, speed).describe());
+    let expected = [40, 40, 40, 60, 60, 80, 80, 100, 100, 120].map(|speed| format!("Očekávejte rychlost {speed} km/h"));
+    assert_eq!(announced, expected, "30, 50, 70, 90 and 110 have no light of their own to announce them");
+    assert_eq!(SignalAspect::expecting(true, 0).with_speed(30).describe(), "Rychlost 30 km/h a výstraha");
+}
+
+/// TNŽ 34 2620, 4.15.7 and 4.15.8.
+#[test]
+fn white_never_shines_with_a_number() {
+    let shown = |own: i32, next: Option<i32>, is_far: bool| {
+        let mut s = Station::new();
+        if is_far {
+            s.board(-950.0, 0.0, 60);
+        }
+        s.change(s.entry, SignalType::Entry, own);
+        s.change(s.exit_main, SignalType::Exit, next.unwrap_or(0));
+        s.set(s.entry, s.exit_main);
+        if next.is_some() {
+            // Far enough from its next signal to warn of nothing itself.
+            s.edit(|n| n.remove_signal(s_block(n, 700.0)));
+            s.edit(|n| n.remove_signal(s_block(n, 1000.0)));
+            assert!(s.set(s.exit_main, s.far_entry).is_valid());
+        }
+        let entry = s.now(s.entry);
+        (s.control().speed_at(&entry), s.shows(entry))
+    };
+    let of = |speed: i32, name: &str| (speed, name.to_owned());
+    let stops = "Rychlost 40 km/h a opakování návěsti Výstraha";
+    for own in [40, 50, 80, 120] {
+        assert_eq!(shown(own, None, false), of(40, stops), "{own} before a signal at stop");
+    }
+    assert_eq!(shown(30, None, false), of(30, "Rychlost 30 km/h a opakování návěsti Výstraha"));
+    assert_eq!(shown(0, None, false), of(0, REPEATED_CAUTION), "without a number it may");
+    assert_eq!(shown(80, None, true), of(80, "Rychlost 80 km/h a výstraha"), "nor is it needed far enough");
+    let expect = |given: i32, next: i32| of(given, &format!("Rychlost {given} km/h a očekávejte rychlost {next} km/h"));
+    assert_eq!(shown(100, Some(60), false), expect(60, 60), "as slow as the next signal");
+    assert_eq!(shown(100, Some(70), false), expect(70, 60));
+    assert_eq!(shown(100, Some(30), false), expect(40, 40), "but never less than 40");
+    assert_eq!(shown(40, Some(30), false), expect(40, 40), "30 after 40 is not warned of");
+    assert_eq!(shown(50, Some(40), false), expect(50, 40), "nor 40 after 50");
+    assert_eq!(shown(50, Some(30), true), expect(40, 40), "50 and 30 look the same from afar");
+    assert_eq!(shown(60, Some(80), false), expect(60, 80), "a higher speed is no reason");
+    assert_eq!(shown(0, Some(60), false), of(0, "Opakování návěsti Očekávejte rychlost 60 km/h"));
+}
+
+fn s_block(network: &TrackNetwork, x: f32) -> i32 {
+    let is_there = |signal: &&TrackSignal| network.nodes()[&signal.node_id].position.distance(vec2(x, 0.0)) < 1.0;
+    network.signals().values().find(is_there).expect("there is a block signal").id
+}
+
+/// TNŽ 34 2620, 9.3.1 and 9.3.3.
+#[test]
+fn vehicles_too_close_to_a_switch() {
+    // On the leg to the loop, its far end this many metres before the clear place.
+    let with_wagon = |further: f32| {
+        let mut s = Station::new();
+        let leg = s.segment_at(-398.0);
+        let network = s.network();
+        let side = network.segments().values().find(|segment| {
+            segment.id != leg && !segment.curve.is_straight() && segment.curve.may_be_within(vec2(-395.0, 0.5), 3.0)
+        });
+        let side = side.expect("there is a leg to the loop").id;
+        let towards = [true, false].map(|forward| TrackTravel::new(side, forward));
+        let towards =
+            towards.into_iter().find(|t| s.control().fouling_length(*t) > 0.0).expect("it ends at the switch");
+        let clear = s.control().fouling_length(towards);
+        let length = s.network().length_of(towards);
+        assert!(clear > 15.0 && clear < length, "{clear} of {length} m");
+        let from_switch = clear + further + WAGON.length / 2.0;
+        let distance = if towards.forward { length - from_switch } else { from_switch };
+        put(&mut s, TrackPosition { segment_id: side, distance }, true, &[&WAGON]);
+        s
+    };
+    let mut s = with_wagon(-1.0);
+    let plan = s.set(s.entry, s.exit_main);
+    assert_eq!(plan.problem.as_deref(), Some("Vozidlo na sousední koleji stojí příliš blízko výhybky"));
+    let wagon = *s.trains().keys().next().expect("it is there");
+    s.remove(wagon);
+    assert!(s.set(s.entry, s.exit_main).is_valid(), "until it is gone");
+
+    let mut s = with_wagon(1.0);
+    assert_eq!(s.set(s.entry, s.exit_main).problem, None, "a little further it is in nobody's way");
+    assert_eq!(s.shows(s.entry), REPEATED_CAUTION);
+}
+
+/// TNŽ 34 2620, 8.1.4 and 8.1.5.
+#[test]
+fn shunting_against_a_train_that_has_not_stopped() {
+    let set_up = || {
+        let mut s = Station::new();
+        s.signal(-250.0, 0.0, WEST, SignalType::Exit);
+        let west = s.signal(450.0, 0.0, WEST, SignalType::Shunting);
+        let train = s.put(-900.0, true, &[&ESO]);
+        let exit = s.exit_main.node_id;
+        s.send(train, &Destination::joint(exit));
+        // The whole train is past the switch, so its route has dissolved.
+        assert!(wait(&mut s, 200.0, |fleet| nose(fleet, train).x > -200.0 && fleet.control().routes().is_empty()));
+        assert!(s.train(train).speed() > 1.0);
+        (s, west, train)
+    };
+    let end = |s: &Station| s.node_at(-250.0);
+    let plan = |s: &Station, west: TrackSignal| s.control().plan(west.id, end(s), false).problem;
+    let (mut s, west, train) = set_up();
+    assert_eq!(plan(&s, west).as_deref(), Some("Proti jede vlak, který ještě nezastavil"));
+    assert!(arrive(&mut s, train, 200.0));
+    assert_eq!(plan(&s, west), None, "it has stopped, so shunting may come to it");
+
+    let (s, _, _) = set_up();
+    let saved = s.control().save();
+    let [arrival] = &saved.arrivals[..] else { panic!("one train is coming: {:?}", saved.arrivals) };
+    let length: f32 = arrival.track.iter().map(|t| s.network().length_of(*t)).sum();
+    assert!(arrival.left < length / 10.0 + 25.0 && arrival.left > 0.0, "{} s for {length} m", arrival.left);
+}
+
+/// TNŽ 34 2620, 4.4.5, 4.5.1, 4.5.2, 4.7.2, 4.10.2 and 4.12.2.
+#[test]
+fn warnings() {
+    let has = |s: &Station, signal: TrackSignal, text: &str| {
+        s.control().find_warnings(&signal).iter().any(|warning| warning.contains(text))
+    };
+    let mut s = Station::new();
+    assert!(!has(&s, s.entry, "Výhybka"), "200 m before the switch");
+    let near = s.signal(-440.0, 0.0, EAST, SignalType::Entry);
+    assert!(has(&s, near, "Výhybka je jen 40 m"), "{:?}", s.control().find_warnings(&near));
+    let trailing = s.signal(260.0, 0.0, EAST, SignalType::Entry);
+    assert!(!has(&s, trailing, "Výhybka"), "140 m before it");
+    let trailing = s.signal(320.0, 0.0, EAST, SignalType::Entry);
+    assert!(has(&s, trailing, "Výhybka"), "80 m before it, but less to where the loop comes close");
+
+    assert!(has(&s, s.block1, "Další návěstidlo je 300 m daleko") && has(&s, s.block2, "zábrzdná vzdálenost"));
+    assert!(!has(&s, s.exit_main, "Další"), "from an exit signal it is allowed");
+    assert!(!has(&s, s.block2, "Chybí"), "the block signal before announces it");
+
+    let mut s = Station::new();
+    s.lay(-1900.0, 300.0, 1900.0, 300.0);
+    let entry = s.signal(1500.0, 300.0, EAST, SignalType::Entry);
+    assert!(has(&s, entry, "Chybí předvěst, do 2000 m"));
+    let distant = s.signal(-400.0, 300.0, EAST, SignalType::Distant);
+    assert!(!has(&s, entry, "Chybí") && s.control().find_warnings(&distant).is_empty());
+    s.edit(|n| n.remove_signal(distant.id));
+    let distant = s.signal(-600.0, 300.0, EAST, SignalType::Distant);
+    assert!(has(&s, entry, "Chybí") && has(&s, distant, "nejvýš 2000 m"));
+    s.board(-1850.0, 300.0, 60);
+    assert!(has(&s, distant, "nejvýš 800 m"), "slower lines need less");
+
+    assert!(!has(&s, entry, "nástupiště"));
+    let platform =
+        Platform::new(vec![TrackCurve::new(vec2(1450.0, 300.0), 0.0, 100.0, 0.0)], 1, 3.0, None, StationStyle::Modern);
+    s.edit(|n| n.add_platform(platform));
+    assert!(has(&s, entry, "nástupiště"), "no entry signal beside a platform");
+    s.change(entry, SignalType::Exit, 0);
+    assert!(s.control().find_warnings(&s.now(entry)).is_empty(), "exit signals belong there");
 }
 
 #[test]
@@ -408,8 +562,8 @@ fn set_speeds() {
     assert!(entry.id == first.id && s.control().routes().len() == 1, "changing a speed keeps the signal and its route");
     assert_eq!(
         s.shows(entry),
-        "Rychlost 80 km/h a opakování návěsti Výstraha",
-        "a signal shows the speed of its section"
+        "Rychlost 40 km/h a opakování návěsti Výstraha",
+        "no more than what may shine with white"
     );
     let distant = s.signal(-900.0, 0.0, EAST, SignalType::Distant);
     assert_eq!(s.shows(distant), CAUTION, "the distant already warns when the signal behind it is too near the next");
@@ -417,8 +571,8 @@ fn set_speeds() {
     s.set(s.exit_main, s.block1);
     assert_eq!(
         s.shows(entry),
-        "Rychlost 80 km/h a opakování návěsti Očekávejte rychlost 60 km/h",
-        "and so does the signal before"
+        "Rychlost 60 km/h a očekávejte rychlost 60 km/h",
+        "or than the next signal gives, which leaves white out"
     );
 
     let mut s = Station::new();

@@ -5,8 +5,8 @@ use super::power_supply::Gap;
 use super::train::SwitchLimit;
 use super::{Fleet, Train, TrainStep, Trip};
 use crate::signals::{SignalType, TrackSignal, faster, slower};
+use crate::tracks::TrackTravel;
 use crate::tracks::electrification::RUN_UP;
-use crate::tracks::{TrackCurve, TrackTravel};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Progress {
@@ -42,9 +42,6 @@ const STOP_BEFORE_NEUTRAL: f32 = 1.0;
 
 // From how far drivers read the lights of the next signal.
 const SIGHT: f32 = 250.0;
-// Trains on two tracks that part at a switch are clear of each other this far apart.
-const CLEARANCE: f32 = 3.5;
-const CLEARANCE_STEP: f32 = 5.0;
 
 /// What a driver sees ahead.
 struct Outlook {
@@ -309,7 +306,7 @@ impl Fleet {
                 break;
             };
             if network.continuations(*travel).len() > 1 {
-                switches = Some(along + self.clear_of(*travel, onward));
+                switches = Some(along + self.control().fouling_length(onward.reversed()));
             } else if network.continuations(onward.reversed()).len() > 1 {
                 switches = Some(along);
             }
@@ -329,27 +326,6 @@ impl Fleet {
         if !leaves {
             (train.section_speed, train.may_section_rise) = (control.speed_beyond_switches(signal), true);
         }
-    }
-
-    /// Metres after a switch to where trains on its two legs no longer touch.
-    fn clear_of(&self, before: TrackTravel, leg: TrackTravel) -> f32 {
-        let network = self.network();
-        let others: Vec<&TrackCurve> = network
-            .continuations(before)
-            .into_iter()
-            .filter(|t| t.segment_id != leg.segment_id)
-            .map(|t| network.curve(t.segment_id))
-            .collect();
-        let curve = network.curve(leg.segment_id);
-        let mut metres = CLEARANCE_STEP;
-        while metres < curve.length {
-            let point = curve.point_at(leg.along(curve.length, metres));
-            if others.iter().all(|o| o.distance_to(point) >= CLEARANCE) {
-                return metres;
-            }
-            metres += CLEARANCE_STEP;
-        }
-        curve.length
     }
 
     /// Lets a train go faster once its driver sees that the next signal allows it.

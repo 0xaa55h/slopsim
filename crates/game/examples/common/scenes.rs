@@ -402,7 +402,7 @@ fn every_signal(scenery: &mut Scenery) -> Vec<Entity> {
     let mut speeds = vec![0];
     speeds.extend(TrackSignal::LIGHT_SPEEDS);
     for (i, speed) in speeds.iter().enumerate() {
-        let at = GALLERY + Vec3::new(1.0, 0.0, -1.0) * (i as f32 - 2.5) * 2.6;
+        let at = GALLERY + Vec3::new(1.0, 0.0, -1.0) * (i as f32 - (speeds.len() - 1) as f32 / 2.0) * 1.8;
         let place = Transform::from_translation(at).with_rotation(Quat::from_rotation_y(FRAC_PI_4));
         let next = speeds[speeds.len() - 1 - i];
         add(SignalType::Entry, 0, ground, place, SignalAspect::expecting(false, next).with_speed(*speed));

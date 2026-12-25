@@ -533,7 +533,7 @@ impl Fleet {
     }
 
     fn is_taken(&self, segment_id: i32, own: &HashSet<i32>) -> bool {
-        !own.contains(&segment_id) && (self.control().is_locked(segment_id) || self.control().is_occupied(segment_id))
+        !own.contains(&segment_id) && self.control().is_taken(segment_id)
     }
 
     fn is_goal(&self, travel: TrackTravel, destination: &Destination) -> bool {

@@ -3,7 +3,7 @@ use super::driver::Progress;
 use super::train::SwitchLimit;
 use super::{Car, Destination, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named};
 use crate::math::{Vec2, normalized, sum};
-use crate::signals::{Interlocking, NamedPlace, TrackSignal};
+use crate::signals::{Fouled, Interlocking, NamedPlace, TrackSignal};
 use crate::stations::BUFFER_STOP_REACH;
 use crate::tracks::{TrackNetwork, TrackPosition, TrackTravel};
 use serde::{Deserialize, Serialize};
@@ -658,6 +658,7 @@ impl Fleet {
         while seconds > 0.0 {
             let tick = seconds.min(LONGEST_TICK);
             seconds -= tick;
+            self.control.pass_time(tick);
             for id in self.trains.keys().copied().collect::<Vec<_>>() {
                 if self.advance_one(id, tick) {
                     moved.insert(id);
@@ -687,6 +688,12 @@ impl Fleet {
         if !entered.is_empty() || train.steps.len() != before {
             let standing: Vec<i32> = self.trains.values().chain([&train]).flat_map(Train::segments).collect();
             self.control.move_train(&entered, standing);
+        }
+        if progress != Progress::Standing {
+            self.control.set_fouled(id, self.fouled_by(&train));
+            if train.speed == 0.0 {
+                self.control.note_stop(train.steps.iter().map(|step| step.travel.segment_id));
+            }
         }
 
         let has_arrived = progress == Progress::Arrived;
@@ -862,7 +869,25 @@ impl Fleet {
             train.nose = nose;
         }
         self.control.set_standing(self.trains.values().flat_map(Train::segments));
+        self.control.clear_fouled();
+        for (id, train) in &self.trains {
+            let fouled = self.fouled_by(train);
+            self.control.set_fouled(*id, fouled);
+        }
         self.revision += 1;
+    }
+
+    /// What nothing can pass because the train stands on the other leg of a switch, too close to it.
+    fn fouled_by(&self, train: &Train) -> Vec<Fouled> {
+        let mut fouled = Vec::new();
+        for (i, step) in train.steps.iter().enumerate() {
+            let behind = if i == 0 { self.tail_of(train).max(0.0) } else { 0.0 };
+            let is_head = i == train.steps.len() - 1;
+            let ahead = if is_head { (self.length_of(step.travel) - train.front).max(0.0) } else { 0.0 };
+            self.control.add_fouled(step.travel, ahead, &mut fouled);
+            self.control.add_fouled(step.travel.reversed(), behind, &mut fouled);
+        }
+        fouled
     }
 
     fn train_mut(&mut self, id: i32) -> &mut Train {

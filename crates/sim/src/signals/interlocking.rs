@@ -1,6 +1,7 @@
 use super::{Lamp, Names, SignalAspect, SignalType, TrackSignal};
 use crate::math::sum;
 use crate::stations::{StationLayout, layout};
+use crate::tracks::planner::CLEARANCE;
 use crate::tracks::{Catenary, NetworkChange, TrackNetwork, TrackTravel, electrification, path_finder};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ pub struct Route {
     pub is_open: bool,
     /// A train has passed the start signal.
     pub is_entered: bool,
+    /// A shunting movement is passing the start signal, which stays white for it.
+    is_passing: bool,
     /// Segments not yet released, in travel order.
     locked: Vec<i32>,
     used: BTreeSet<i32>,
@@ -44,6 +47,18 @@ pub struct SavedControl {
     pub directions: BTreeMap<i32, bool>,
     /// What segments were split into.
     pub halves: BTreeMap<i32, [i32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrivals: Vec<Arrival>,
+}
+
+/// Station track that a train has come onto and may not have stopped on yet.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Arrival {
+    /// The way the train goes.
+    pub track: Vec<TrackTravel>,
+    /// Seconds after which it must have stopped.
+    pub left: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,6 +74,8 @@ pub struct SavedRoute {
     pub locked: Vec<i32>,
     pub used: Vec<i32>,
     pub is_entered: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_passing: bool,
 }
 
 /// Routes that would be set together, or why they cannot be.
@@ -97,6 +114,17 @@ pub const MOST_WITHOUT_ETCS: i32 = 160;
 /// For trains that go on sight, in km/h (SŽ D1, article 23).
 pub const SPEED_ON_SIGHT: i32 = 40;
 
+/// Metres that an entry signal must have before the first switch.
+const BEFORE_SWITCH: f32 = 50.0;
+/// White may shine together with this speed, but not with a higher one that needs a number or stripes.
+const MOST_WITH_WHITE: i32 = 40;
+
+/// Whether a signal has to warn of a lower speed that comes suddenly. It does not between 50, 40 and 30 km/h (SŽ TNŽ 34
+/// 2620, 4.15.8).
+fn is_much_slower(speed: i32, before: i32) -> bool {
+    speed > 0 && slower(speed, before) != before && !(1..=50).contains(&before)
+}
+
 /// The lower speed, where 0 means unrestricted.
 pub fn slower(a: i32, b: i32) -> i32 {
     match (a, b) {
@@ -119,9 +147,17 @@ pub fn braking_distance_for(line_speed: i32) -> f32 {
     }
 }
 
-/// What to expect ahead of a signal, and in how many metres.
+/// Seconds after which a train must have stopped on station track of this length, from when it came there (SŽ TNŽ 34
+/// 2620, 8.1.4).
+fn time_to_stop(metres: f32) -> f32 {
+    metres / 10.0 + 25.0
+}
+
+/// What a main signal tells: the speed from there on, what to expect ahead, and in how many metres.
 #[derive(Clone, Copy)]
 struct News {
+    /// What the lower light gives; 0 means no restriction.
+    given: i32,
     stops: bool,
     speed: i32,
     distance: f32,
@@ -135,6 +171,20 @@ impl News {
     }
 }
 
+/// How far from a switch vehicles on one of its legs are in the way of the other one.
+#[derive(Clone, Debug, Default)]
+struct Fouling {
+    metres: f32,
+    others: Vec<i32>,
+}
+
+/// A segment on which nothing can pass, because a vehicle on another one stands too close to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Fouled {
+    pub segment_id: i32,
+    pub by: i32,
+}
+
 /// Keeps trains apart: sets and releases routes, holds switches, watches occupancy and
 /// decides what every signal shows. Has no visuals, so schedules can use it directly.
 ///
@@ -146,6 +196,9 @@ pub struct Interlocking {
     last_route: RouteId,
     occupied: BTreeSet<i32>,
     standing: HashSet<i32>,
+    // What the vehicles of each train are in the way of.
+    fouled: BTreeMap<i32, Vec<Fouled>>,
+    arrivals: Vec<Arrival>,
     // At a switch joint: the segment chosen on the side with two.
     switches: BTreeMap<i32, i32>,
     // The direction trains were last let onto a segment.
@@ -155,6 +208,8 @@ pub struct Interlocking {
     wholes: HashMap<i32, i32>,
     // Finding these means following the line back a long way.
     line_speeds: Mutex<HashMap<TrackTravel, i32>>,
+    // By travel towards the switch.
+    foulings: Mutex<HashMap<TrackTravel, Fouling>>,
     // Made anew when the network has changed and somebody asks.
     names: OnceLock<Names>,
     stations: OnceLock<Vec<StationLayout>>,
@@ -223,6 +278,7 @@ impl Interlocking {
             locked: r.locked.clone(),
             used: r.used.iter().copied().collect(),
             is_entered: r.is_entered,
+            is_passing: r.is_passing,
         };
         SavedControl {
             routes: self.routes.iter().map(saved).collect(),
@@ -236,6 +292,7 @@ impl Interlocking {
                 .collect(),
             directions: self.directions.clone(),
             halves: self.halves.clone(),
+            arrivals: self.arrivals.clone(),
         }
     }
 
@@ -244,11 +301,13 @@ impl Interlocking {
         self.routes.clear();
         self.occupied.clear();
         self.standing.clear();
+        self.fouled.clear();
+        self.arrivals.clear();
         self.switches.clear();
         self.directions.clear();
         self.halves.clear();
         self.wholes.clear();
-        self.line_speeds.get_mut().expect("never poisoned").clear();
+        self.forget_found();
         self.announce();
     }
 
@@ -266,6 +325,7 @@ impl Interlocking {
                 line: r.line,
                 is_open: r.is_open,
                 is_entered: r.is_entered,
+                is_passing: r.is_passing,
                 locked: r.locked,
                 used: r.used.into_iter().collect(),
             };
@@ -278,7 +338,14 @@ impl Interlocking {
             self.wholes.extend(halves.iter().map(|half| (*half, *whole)));
         }
         self.halves = saved.halves;
+        self.arrivals = saved.arrivals;
         self.announce();
+    }
+
+    /// Forgets what follows from how the track is laid and how switches lie.
+    fn forget_found(&mut self) {
+        self.line_speeds.get_mut().expect("never poisoned").clear();
+        self.foulings.get_mut().expect("never poisoned").clear();
     }
 
     pub fn is_locked(&self, segment_id: i32) -> bool {
@@ -311,7 +378,7 @@ impl Interlocking {
             )
         };
         // Prefer a free way; otherwise find any, to explain what is in the way.
-        let is_taken = |t: TrackTravel| self.is_locked(t.segment_id) || self.is_occupied(t.segment_id);
+        let is_taken = |t: TrackTravel| self.is_taken(t.segment_id);
         let Some(path) = search(&is_taken).or_else(|| search(&|_| false)) else {
             return RoutePlan::refused(Vec::new(), "Tímto směrem tam žádná kolej nevede");
         };
@@ -418,6 +485,7 @@ impl Interlocking {
                     line,
                     is_open: !self.is_route_end(*travel),
                     is_entered: false,
+                    is_passing: false,
                     locked: leg.iter().map(|t| t.segment_id).collect(),
                     used: BTreeSet::new(),
                     path: std::mem::take(&mut leg),
@@ -457,11 +525,16 @@ impl Interlocking {
         }
     }
 
-    /// The speed a route is signalled with: the slower of its signal's setting and its switches.
+    /// The speed a route allows: the slower of its signal's setting and its switches. The signal may show less.
     pub fn speed_of(&self, route: &Route) -> i32 {
         let signalled = route.start_signal.map_or(0, |id| self.network.signals()[&id].speed);
         let speed = slower(signalled, route.switch_speed);
-        if route.is_call_on { slower(speed, SPEED_ON_SIGHT) } else { speed }
+        if route.is_call_on {
+            return slower(speed, SPEED_ON_SIGHT);
+        }
+        // Both 30 and 50 are announced as 40, so they never follow each other (SŽ TNŽ 34 2620, 4.15.7).
+        let end = route.path.last().and_then(|t| self.network.signal_at_end(*t));
+        if speed == 50 && end.is_some_and(|end| end.speed == 30) { 40 } else { speed }
     }
 
     /// The speed in km/h that a segment's curve and equipment allow; 0 means no restriction.
@@ -561,6 +634,101 @@ impl Interlocking {
         self.release(entered);
     }
 
+    /// Tells what a train is in the way of beside its own track.
+    pub(crate) fn set_fouled(&mut self, train: i32, fouled: Vec<Fouled>) {
+        if self.fouled.get(&train).map_or(&[][..], Vec::as_slice) == fouled {
+            return;
+        }
+        if fouled.is_empty() {
+            self.fouled.remove(&train);
+        } else {
+            self.fouled.insert(train, fouled);
+        }
+        self.announce();
+    }
+
+    /// Forgets what trains are in the way of.
+    pub(crate) fn clear_fouled(&mut self) {
+        self.fouled.clear();
+    }
+
+    /// Whether a vehicle on neighbouring track stands too close to a segment to pass it.
+    pub fn is_fouled(&self, segment_id: i32) -> bool {
+        self.fouled.values().flatten().any(|f| f.segment_id == segment_id)
+    }
+
+    /// Whether anything keeps a route from being set over a segment.
+    pub fn is_taken(&self, segment_id: i32) -> bool {
+        self.is_locked(segment_id) || self.is_occupied(segment_id) || self.is_fouled(segment_id)
+    }
+
+    /// Metres from a switch within which vehicles on a leg are in the way of the other leg. The leg is given as travel
+    /// towards the switch. 0 if there is none at its end.
+    pub fn fouling_length(&self, leg: TrackTravel) -> f32 {
+        self.with_fouling(leg, |fouling| fouling.metres)
+    }
+
+    /// Adds what a vehicle is in the way of when it stands this many metres from the end of a segment.
+    pub(crate) fn add_fouled(&self, leg: TrackTravel, metres: f32, fouled: &mut Vec<Fouled>) {
+        self.with_fouling(leg, |fouling| {
+            if metres < fouling.metres {
+                fouled.extend(fouling.others.iter().map(|id| Fouled { segment_id: *id, by: leg.segment_id }));
+            }
+        });
+    }
+
+    fn with_fouling<T>(&self, leg: TrackTravel, read: impl FnOnce(&Fouling) -> T) -> T {
+        let mut known = self.foulings.lock().expect("never poisoned");
+        read(known.entry(leg).or_insert_with(|| self.find_fouling(leg)))
+    }
+
+    fn find_fouling(&self, leg: TrackTravel) -> Fouling {
+        const STEP: f32 = 5.0;
+        const PRECISION: f32 = 0.05;
+        if !self.is_switch_leg(leg) {
+            return Fouling::default();
+        }
+        let network = &self.network;
+        let others: Vec<i32> = network
+            .continuations(leg)
+            .into_iter()
+            .flat_map(|beyond| network.continuations(beyond.reversed()))
+            .map(|other| other.segment_id)
+            .filter(|id| *id != leg.segment_id)
+            .collect();
+        let curve = network.curve(leg.segment_id);
+        let is_clear = |metres: f32| {
+            let point = curve.point_at(leg.along(curve.length, curve.length - metres));
+            others.iter().all(|id| network.curve(*id).distance_to(point) >= CLEARANCE)
+        };
+        let mut clear = STEP;
+        while clear < curve.length && !is_clear(clear) {
+            clear += STEP;
+        }
+        if clear >= curve.length {
+            return Fouling { metres: curve.length, others };
+        }
+        let mut taken = clear - STEP;
+        while clear - taken > PRECISION {
+            let middle = (clear + taken) / 2.0;
+            if is_clear(middle) { clear = middle } else { taken = middle }
+        }
+        Fouling { metres: clear, others }
+    }
+
+    /// Lets time pass for trains that are coming to a stop on station track.
+    pub(crate) fn pass_time(&mut self, seconds: f32) {
+        for arrival in &mut self.arrivals {
+            arrival.left -= seconds;
+        }
+        self.arrivals.retain(|arrival| arrival.left > 0.0);
+    }
+
+    /// Reports that a train on these segments has stopped.
+    pub(crate) fn note_stop(&mut self, segment_ids: impl Iterator<Item = i32> + Clone) {
+        self.arrivals.retain(|arrival| !arrival.track.iter().any(|t| segment_ids.clone().any(|id| id == t.segment_id)));
+    }
+
     /// Marked by hand, or with a vehicle on it.
     pub fn is_occupied(&self, segment_id: i32) -> bool {
         self.occupied.contains(&segment_id) || self.standing.contains(&segment_id)
@@ -591,19 +759,43 @@ impl Interlocking {
     }
 
     fn release(&mut self, entered: &[i32]) {
-        let (occupied, standing) = (&self.occupied, &self.standing);
+        self.note_arrivals(entered);
+        let (occupied, standing, network) = (&self.occupied, &self.standing, &self.network);
+        let is_occupied = |id: &i32| occupied.contains(id) || standing.contains(id);
         for route in &mut self.routes {
             route.used.extend(entered.iter().filter(|id| route.locked.contains(id)));
-            if entered.contains(&route.path[0].segment_id) {
+            if !route.is_entered && entered.contains(&route.path[0].segment_id) {
                 route.is_entered = true;
+                route.is_passing = route.is_shunting;
             }
-            let is_left = |id: &i32| route.used.contains(id) && !occupied.contains(id) && !standing.contains(id);
+            let is_left = |id: &i32| route.used.contains(id) && !is_occupied(id);
             let left = route.locked[..route.locked.len().saturating_sub(1)].iter().take_while(|id| is_left(id)).count();
             route.locked.drain(..left);
+            // Until the whole of it has left the track before the signal, or at least the track right behind it, if
+            // vehicles have stayed there (SŽ TNŽ 34 2620, 9.4.1).
+            route.is_passing = route.is_passing
+                && !is_left(&route.path[0].segment_id)
+                && network.continuations(route.path[0].reversed()).iter().any(|t| is_occupied(&t.segment_id));
         }
         // Done once the whole train stands on the last segment.
-        self.routes.retain(|r| !(r.is_entered && r.locked.len() == 1 && r.used.contains(&r.locked[0])));
+        self.routes
+            .retain(|r| !(r.is_entered && !r.is_passing && r.locked.len() == 1 && r.used.contains(&r.locked[0])));
         self.announce();
+    }
+
+    /// Remembers trains that come onto the track their routes end with. Shunting must not come against them until they
+    /// have stopped (SŽ TNŽ 34 2620, 8.1.4 and 8.1.5).
+    fn note_arrivals(&mut self, entered: &[i32]) {
+        let mut arrivals = std::mem::take(&mut self.arrivals);
+        arrivals.retain(|arrival| arrival.track.iter().any(|t| self.is_occupied(t.segment_id)));
+        for route in self.routes.iter().filter(|r| !r.is_shunting && r.line.is_empty()) {
+            let track = &route.path[self.after_last_switch(&route.path)..];
+            let first = track[0].segment_id;
+            if entered.contains(&first) && !route.used.contains(&first) {
+                arrivals.push(Arrival { track: track.to_vec(), left: time_to_stop(self.length_of(track)) });
+            }
+        }
+        self.arrivals = arrivals;
     }
 
     pub fn aspect_of(&self, signal: &TrackSignal) -> SignalAspect {
@@ -618,6 +810,9 @@ impl Interlocking {
 
         if self.is_calling_on(signal) {
             return SignalAspect::call_on(signal.kind == SignalType::EtcsStop);
+        }
+        if self.is_being_passed(signal) {
+            return SignalAspect::SHUNTING_ALLOWED;
         }
         if !self.may_pass(signal) {
             return match signal.kind {
@@ -634,20 +829,22 @@ impl Interlocking {
         }
         let news = self.news_at(signal);
         let white = if news.is_sudden { Lamp::On } else { Lamp::Off };
-        SignalAspect { white, ..news.aspect() }.with_speed(self.speed_at(signal))
+        SignalAspect { white, ..news.aspect() }.with_speed(news.given)
     }
 
     /// The speed in km/h that a main signal's lower light gives now; 0 means no restriction.
     pub fn speed_at(&self, signal: &TrackSignal) -> i32 {
-        self.route_from(signal.id).map_or(0, |route| self.speed_of(route))
+        let Some(route) = self.route_from(signal.id) else { return 0 };
+        let speed = self.speed_of(route);
+        // Only that much is ever lowered.
+        if speed <= MOST_WITH_WHITE || route.is_shunting { speed } else { self.news_at(signal).given }
     }
 
     /// The speed allowed past the switches behind a main signal, up to the next one: the one its
     /// upper light tells to expect if that is higher than the lower light's (SŽ D1, article 125).
     pub fn speed_beyond_switches(&self, signal: &TrackSignal) -> i32 {
         let news = self.news_at(signal);
-        let speed = self.speed_at(signal);
-        if news.stops { speed } else { faster(speed, news.speed) }
+        if news.stops { news.given } else { faster(news.given, SignalAspect::announced(news.speed)) }
     }
 
     /// The speed of the last board before a place, or 0 if there is none.
@@ -692,6 +889,106 @@ impl Interlocking {
             .then(|| format!("Hlavní návěstidlo je blíž než {least:.0} m, patří sem opakovací předvěst"))
     }
 
+    /// What else is against the rules about where a signal stands (SŽ TNŽ 34 2620). Everything works all the same.
+    pub fn find_warnings(&self, signal: &TrackSignal) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let is_entry = signal.kind == SignalType::Entry;
+        if !is_entry && !matches!(signal.kind, SignalType::Block | SignalType::Distant) {
+            return warnings;
+        }
+        // 4.4.5
+        if is_entry && let Some(metres) = self.metres_to_switch(signal).filter(|metres| *metres < BEFORE_SWITCH) {
+            warnings.push(format!("Výhybka je jen {:.0} m za návěstidlem, má být aspoň {BEFORE_SWITCH:.0} m", metres));
+        }
+        let least = self.braking_distance_before(signal);
+        let way = self.way_to_next_main(signal);
+        let distance = self.length_of(&way);
+        let next = way.last().and_then(|t| self.network.signal_at_end(*t)).filter(|next| next.is_main());
+        // 4.12.2
+        if signal.kind == SignalType::Distant {
+            if next.is_some() && distance > 2.0 * least {
+                let most = 2.0 * least;
+                warnings
+                    .push(format!("Hlavní návěstidlo je {distance:.0} m daleko, předvěst smí být nejvýš {most:.0} m"));
+            }
+            return warnings;
+        }
+        // 4.7.2 and 4.10.2
+        let place = self.network.nodes()[&signal.node_id].position;
+        if self.network.platforms().values().any(|p| p.locate(place, p.edge() + 0.3).is_some()) {
+            warnings.push("U nástupiště nesmí stát vjezdové ani oddílové návěstidlo".into());
+        }
+        // 4.5.2
+        let is_block = signal.kind == SignalType::Block;
+        if is_block
+            && distance < least
+            && next.is_some_and(|next| matches!(next.kind, SignalType::Block | SignalType::Entry))
+        {
+            warnings
+                .push(format!("Další návěstidlo je {distance:.0} m daleko, zábrzdná vzdálenost je tu {least:.0} m"));
+        }
+        // 4.5.1
+        if let Some(most) = self.lacks_announcement(signal) {
+            warnings.push(format!("Chybí předvěst, do {most:.0} m před návěstidlem ho nic nepředvěstí"));
+        }
+        warnings
+    }
+
+    /// Metres to the first switch before the next main signal: to its point, or to where the other leg comes too close.
+    fn metres_to_switch(&self, signal: &TrackSignal) -> Option<f32> {
+        let mut seen = HashSet::new();
+        let mut metres = 0.0;
+        let mut travel = *self.network.departures(signal).first()?;
+        while seen.insert(travel) {
+            metres += self.network.length_of(travel);
+            if self.network.signal_at_end(travel).is_some_and(TrackSignal::is_main) {
+                return None;
+            }
+            match self.network.continuations(travel)[..] {
+                [] => return None,
+                [next] if self.is_switch_leg(travel) => {
+                    debug_assert!(self.network.continuations(next.reversed()).len() > 1);
+                    return Some(metres - self.fouling_length(travel));
+                }
+                [next] => travel = next,
+                _ => return Some(metres),
+            }
+        }
+        None
+    }
+
+    /// In how many metres before a signal there is no other one that would announce it, or none if there is. Neither has
+    /// one to be where drivers see it in the cab, or where the track is too short.
+    fn lacks_announcement(&self, signal: &TrackSignal) -> Option<f32> {
+        let ahead = self.network.departures(signal).first()?.reversed();
+        let first = *self.network.continuations(ahead).first()?;
+        if self.network.segment(first.segment_id).equipment.etcs {
+            return None;
+        }
+        let least = braking_distance_for(self.line_speed_on(first.reversed()));
+        let mut longest = 0.0_f32;
+        let mut seen = HashSet::new();
+        let mut ways = vec![(first, 0.0)];
+        while let Some((back, before)) = ways.pop() {
+            if !seen.insert(back) {
+                continue;
+            }
+            let metres = before + self.network.length_of(back);
+            longest = longest.max(metres);
+            if metres > 2.0 * least {
+                continue;
+            }
+            for next in self.network.continuations(back) {
+                let at_joint = self.network.signal_at_end(next.reversed());
+                if at_joint.is_some_and(|s| s.is_main() || s.kind == SignalType::Distant) {
+                    return None;
+                }
+                ways.push((next, metres));
+            }
+        }
+        (longest >= least).then_some(2.0 * least)
+    }
+
     fn metres_to_neutral(&self, signal: &TrackSignal) -> f32 {
         let mut metres = 0.0;
         for travel in self.way_to_next_main(signal) {
@@ -734,12 +1031,15 @@ impl Interlocking {
             return !block.is_empty()
                 && block.iter().all(|t| {
                     !self.is_occupied(t.segment_id)
+                        && !self.is_fouled(t.segment_id)
                         && self.directions.get(&t.segment_id).is_none_or(|d| *d == t.forward)
                 });
         }
         self.route_from(signal.id).is_some_and(|route| {
             let needed = &route.path[..route.path.len() - route.is_shunting as usize];
-            !route.is_call_on && needed.iter().all(|t| !self.is_occupied(t.segment_id))
+            !route.is_call_on
+                && needed.iter().all(|t| !self.is_occupied(t.segment_id))
+                && route.path.iter().all(|t| !self.is_fouled(t.segment_id))
         })
     }
 
@@ -773,6 +1073,13 @@ impl Interlocking {
             if i < free && self.is_occupied(travel.segment_id) {
                 return Some("Kolej je obsazená");
             }
+            let mut fouled = self.fouled.values().flatten();
+            if fouled.any(|f| f.segment_id == travel.segment_id && !own.contains(&f.by)) {
+                return Some("Vozidlo na sousední koleji stojí příliš blízko výhybky");
+            }
+            if self.arrivals.iter().any(|a| a.track.contains(&travel.reversed())) {
+                return Some("Proti jede vlak, který ještě nezastavil");
+            }
         }
 
         let claimed: HashSet<TrackTravel> =
@@ -787,25 +1094,30 @@ impl Interlocking {
     }
 
     fn news_at(&self, signal: &TrackSignal) -> News {
-        self.news_within(signal, f32::INFINITY)
+        self.news_within(signal, f32::INFINITY, &mut HashSet::new())
     }
 
-    /// What the upper light tells. That is about the next main signal, unless that one has news which
+    /// What both lights tell. The upper one is about the next main signal, unless that one has news which
     /// come too suddenly: then this one tells them already (SŽ D1, picture A.10).
-    /// `within` is in metres; nothing beyond matters to who asks.
-    fn news_within(&self, signal: &TrackSignal, within: f32) -> News {
+    /// `within` is in metres; nothing beyond matters to who asks. Track may run in a circle, so it knows what it has
+    /// `seen`.
+    fn news_within(&self, signal: &TrackSignal, within: f32, seen: &mut HashSet<i32>) -> News {
         let way = self.route_from(signal.id).map_or_else(|| self.way_to_next_main(signal), |r| r.path.clone());
         let distance = self.length_of(&way);
-        if distance >= within {
-            return News { stops: false, speed: 0, distance, is_sudden: false };
+        let set = self.route_from(signal.id).map_or(0, |route| self.speed_of(route));
+        if distance >= within || !seen.insert(signal.id) {
+            return News { given: set, stops: false, speed: 0, distance, is_sudden: false };
         }
-        let speed = self.speed_at(signal);
         let least = self.braking_distance_before(signal);
-        let tell = |stops: bool, expected: i32, metres: f32| News {
-            stops,
-            speed: expected,
-            distance: metres,
-            is_sudden: metres < least && (stops || (expected > 0 && slower(expected, speed) != speed)),
+        let tell = |stops: bool, speed: i32, metres: f32| {
+            let is_sudden = metres < least && (stops || is_much_slower(speed, set));
+            let news = News { given: set, stops, speed, distance: metres, is_sudden };
+            if !is_sudden || set <= MOST_WITH_WHITE || !signal.kind.can_show_speed() {
+                return news;
+            }
+            // White never shines with a number or stripes (SŽ TNŽ 34 2620, 4.15.8).
+            let given = if stops { MOST_WITH_WHITE } else { speed.max(MOST_WITH_WHITE) };
+            News { given, is_sudden: stops, ..news }
         };
 
         // Track that just ends counts as a signal at stop.
@@ -815,11 +1127,16 @@ impl Interlocking {
         let Some(next) = next else {
             return tell(true, 0, distance);
         };
-        let beyond = self.news_within(next, (within - distance).min(self.braking_distance_before(next)));
-        if beyond.is_sudden {
-            tell(beyond.stops, beyond.speed, distance + beyond.distance)
-        } else {
-            tell(false, self.speed_at(next), distance)
+        let beyond = self.news_within(next, self.braking_distance_before(next), seen);
+        let about_next = tell(false, beyond.given, distance);
+        if !beyond.is_sudden {
+            return about_next;
+        }
+        let about_beyond = tell(beyond.stops, beyond.speed, distance + beyond.distance);
+        News {
+            given: slower(about_next.given, about_beyond.given),
+            is_sudden: about_next.is_sudden || about_beyond.is_sudden,
+            ..about_beyond
         }
     }
 
@@ -832,16 +1149,30 @@ impl Interlocking {
         sum(way.iter().map(|t| self.network.length_of(*t)))
     }
 
-    /// Whether a shunting signal lies on a route for shunting, and nothing has passed it there yet. It is valid for
+    /// Whether a shunting signal lies on a route for shunting, and has not been passed whole there yet. It is valid for
     /// shunting only (SŽ D1, article 213), so on a route that a main signal gives to a train it stays as it is
     /// (SŽ TNŽ 34 2620, 4.15.2 and 9.3.3). A train that has no main signal before it needs its leave to set off.
     fn allows_shunting(&self, signal: &TrackSignal) -> bool {
         if self.route_from(signal.id).is_some() {
             return self.may_pass(signal);
         }
+        if self.is_being_passed(signal) {
+            return true;
+        }
         let beyond = self.network.departures(signal);
         let mut shunting = self.routes.iter().filter(|r| r.is_shunting || r.start_signal.is_none());
-        shunting.any(|r| r.path[1..].iter().any(|t| beyond.contains(t) && !r.used.contains(&t.segment_id)))
+        shunting.any(|r| {
+            let is_left = |id: i32| r.used.contains(&id) && !self.is_occupied(id);
+            let is_before = |pair: &[TrackTravel]| {
+                beyond.contains(&pair[1]) && r.locked.contains(&pair[0].segment_id) && !is_left(pair[1].segment_id)
+            };
+            r.path.windows(2).any(is_before)
+        })
+    }
+
+    /// Whether a shunting movement has passed a signal, but not the whole of it.
+    fn is_being_passed(&self, signal: &TrackSignal) -> bool {
+        self.routes.iter().any(|r| r.is_passing && r.start_signal == Some(signal.id))
     }
 
     /// Segments up to the next main signal for the same direction, as the switches lie.
@@ -949,7 +1280,7 @@ impl Interlocking {
     fn follow_edit(&mut self) {
         self.names.take();
         self.stations.take();
-        self.line_speeds.get_mut().expect("never poisoned").clear();
+        self.forget_found();
         let occupied = std::mem::take(&mut self.occupied);
         self.occupied = occupied.into_iter().flat_map(|id| self.kept_or_successors(id)).collect();
         let directions = std::mem::take(&mut self.directions);
@@ -957,6 +1288,12 @@ impl Interlocking {
             .into_iter()
             .flat_map(|(id, forward)| self.kept_or_successors(id).into_iter().map(move |id| (id, forward)))
             .collect();
+        let mut arrivals = std::mem::take(&mut self.arrivals);
+        for arrival in &mut arrivals {
+            arrival.track = arrival.track.iter().flat_map(|t| self.current(*t)).collect();
+        }
+        arrivals.retain(|arrival| !arrival.track.is_empty());
+        self.arrivals = arrivals;
         let mut routes = std::mem::take(&mut self.routes);
         for route in &mut routes {
             self.follow_route(route);

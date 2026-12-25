@@ -49,7 +49,7 @@ impl SignalAspect {
     pub fn expecting(next_stops: bool, next_speed: i32) -> Self {
         let yellow = |upper_yellow| Self { upper_yellow, ..Self::DARK };
         let green = |green| Self { green, ..Self::DARK };
-        match next_speed {
+        match Self::announced(next_speed) {
             _ if next_stops => yellow(Lamp::On),
             0 => green(Lamp::On),
             40 => yellow(Lamp::Slow),
@@ -57,6 +57,16 @@ impl SignalAspect {
             80 => green(Lamp::Slow),
             100 => green(Lamp::Fast),
             _ => Self { expect_120: true, ..green(Lamp::Fast) },
+        }
+    }
+
+    /// The speed the upper light tells to expect before a signal that gives this one. There is no light of its own for
+    /// 30, 50, 70, 90 and 110 km/h (SŽ D1, article 113).
+    pub fn announced(speed: i32) -> i32 {
+        match speed {
+            30 | 50 => 40,
+            70 | 90 | 110 => speed - 10,
+            _ => speed,
         }
     }
 
@@ -77,7 +87,8 @@ impl SignalAspect {
         if speed >= 160.0 {
             return 0;
         }
-        [120, 100, 80, 60].into_iter().find(|signalled| speed >= *signalled as f32).unwrap_or(40)
+        // No switch is so tight that it would need 30.
+        [120, 110, 100, 90, 80, 70, 60, 50].into_iter().find(|signalled| speed >= *signalled as f32).unwrap_or(40)
     }
 
     /// The Czech name of the aspect, as in SŽ D1.

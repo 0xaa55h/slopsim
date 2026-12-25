@@ -1,11 +1,12 @@
-//! Compares the station of Jihlava that is built from tests/data with the one that the C# game built. That one had no names, and
-//! trains stopped 5 m before main signals.
+//! Compares the station of Jihlava that is built from tests/data with the one that the C# game built. That one had no names,
+//! trains stopped 5 m before main signals, and lights did not show 50, 70, 90 and 110 km/h.
 
 #[path = "../examples/build_jihlava.rs"]
 mod build_jihlava;
 
 use serde_json::Value;
 use sim::saves::SavedGame;
+use sim::signals::SignalAspect;
 
 /// Metres and radians.
 const NEAR: f64 = 0.001;
@@ -23,6 +24,13 @@ fn the_same_station_is_built() {
     built.network.track_names.clear();
     let trips = expected.fleet.trains.iter_mut().filter_map(|train| train.trip.as_mut());
     trips.for_each(|trip| trip.stop -= 5.0);
+    for (built, expected) in built.fleet.trains.iter_mut().zip(&expected.fleet.trains) {
+        for (built, expected) in built.steps.iter_mut().zip(&expected.steps) {
+            if SignalAspect::announced(built.limit) == expected.limit {
+                built.limit = expected.limit;
+            }
+        }
+    }
 
     // Sets come out in another order.
     for game in [&mut built, &mut expected] {

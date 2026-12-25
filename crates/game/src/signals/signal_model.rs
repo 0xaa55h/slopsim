@@ -172,8 +172,8 @@ impl SignalModel {
                     color,
                 );
             }
-            if aspect.speed == 120 {
-                number(&mut b, "12", bottom + 0.37, WHITE_LIGHT, 0.01);
+            if matches!(aspect.speed, 30 | 50 | 70 | 90 | 110 | 120) {
+                number(&mut b, &(aspect.speed / 10).to_string(), bottom + 0.37, WHITE_LIGHT, 0.01);
             }
             if aspect.expect_120 {
                 number(&mut b, "12", top + 0.3, YELLOW_LIGHT, 0.01);
@@ -600,6 +600,7 @@ impl Builder {
 mod tests {
     use super::*;
     use crate::model::check_faces;
+    use sim::signals::TrackSignal;
 
     #[test]
     fn every_signal_can_be_built() {
@@ -642,6 +643,9 @@ mod tests {
         for (paint, shape) in look.lights(&fast.with_speed(100)).unwrap() {
             check_faces(&format!("{paint:?}"), shape);
         }
+        let has_number = |speed| paints(SignalAspect::STOP.with_speed(speed)).contains(&Paint::Lettering);
+        let numbered: Vec<_> = TrackSignal::LIGHT_SPEEDS.into_iter().filter(|speed| has_number(*speed)).collect();
+        assert_eq!(numbered, [30, 50, 70, 90, 110, 120], "the others have stripes, and 40 nothing");
     }
 
     #[test]

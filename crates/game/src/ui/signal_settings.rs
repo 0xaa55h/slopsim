@@ -94,16 +94,6 @@ static KINDS: [Kind; 12] = [
     ),
 ];
 
-const LIGHT_SPEEDS: [i32; TrackSignal::LIGHT_SPEEDS.len() + 1] = {
-    // The first one is up to the switches.
-    let mut speeds = [0; TrackSignal::LIGHT_SPEEDS.len() + 1];
-    let mut i = 0;
-    while i < TrackSignal::LIGHT_SPEEDS.len() {
-        speeds[i + 1] = TrackSignal::LIGHT_SPEEDS[i];
-        i += 1;
-    }
-    speeds
-};
 const LEAST_BOARD_SPEED: i32 = 30;
 const GREATEST_BOARD_SPEED: i32 = 200;
 const TITLE_WIDTH: f32 = 56.0;
@@ -146,27 +136,32 @@ pub fn signal_settings(ui: &mut Ui, pictures: &Pictures, prefix: &str, columns: 
     });
 }
 
+/// A speed between two buttons. Returns -1 or 1 when it is to go down or up.
+fn step_speed(ui: &mut Ui, prefix: &str, caption: &str, width: f32) -> i32 {
+    ui.spacing_mut().item_spacing.x = 2.0;
+    title(ui, "Rychlost", TITLE_WIDTH + 6.0);
+    let press = |ui: &mut Ui, name: &str, sign| Button::text(&format!("{prefix}{name}"), sign).show(ui).clicked();
+    let is_slower = press(ui, "Slower", "−");
+    let (_, rect) = ui.allocate_space(vec2(width, ROW_HEIGHT));
+    write(ui, rect, Align2::CENTER_CENTER, caption, text_font(), IVORY);
+    let is_faster = press(ui, "Faster", "+");
+    i32::from(is_faster) - i32::from(is_slower)
+}
+
 fn choose_speed(ui: &mut Ui, prefix: &str, wish: &mut SignalWish) {
     if wish.kind.can_show_speed() {
-        title(ui, "Rychlost", TITLE_WIDTH);
-        ui.add_space(7.0);
-        let captions = LIGHT_SPEEDS.map(|speed| if speed == 0 { "Podle výhybek".into() } else { speed.to_string() });
-        let chosen = LIGHT_SPEEDS.iter().position(|speed| *speed == wish.light_speed);
-        if let Some(i) = choice(ui, &format!("{prefix}SignalSpeed"), &captions, chosen, &[]) {
-            wish.light_speed = LIGHT_SPEEDS[i];
+        let speeds = TrackSignal::LIGHT_SPEEDS;
+        let at = speeds.iter().position(|speed| *speed == wish.light_speed);
+        let caption = at.map_or("Podle výhybek".into(), |_| format!("{} km/h", wish.light_speed));
+        // Below the lowest one it is up to the switches.
+        match step_speed(ui, prefix, &caption, 104.0) {
+            -1 => wish.light_speed = at.and_then(|at| at.checked_sub(1)).map_or(0, |at| speeds[at]),
+            1 => wish.light_speed = speeds[at.map_or(0, |at| (at + 1).min(speeds.len() - 1))],
+            _ => {}
         }
     } else if wish.kind.is_speed_board() {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        title(ui, "Rychlost", TITLE_WIDTH + 6.0);
-        let step = |ui: &mut Ui, name: &str, sign| Button::text(&format!("{prefix}{name}"), sign).show(ui).clicked();
-        if step(ui, "Slower", "−") {
-            wish.board_speed = (wish.board_speed - 10).max(LEAST_BOARD_SPEED);
-        }
-        let (_, rect) = ui.allocate_space(vec2(64.0, ROW_HEIGHT));
-        write(ui, rect, Align2::CENTER_CENTER, &format!("{} km/h", wish.board_speed), text_font(), IVORY);
-        if step(ui, "Faster", "+") {
-            wish.board_speed = (wish.board_speed + 10).min(GREATEST_BOARD_SPEED);
-        }
+        let step = step_speed(ui, prefix, &format!("{} km/h", wish.board_speed), 64.0);
+        wish.board_speed = (wish.board_speed + 10 * step).clamp(LEAST_BOARD_SPEED, GREATEST_BOARD_SPEED);
         if wish.board_speed > MOST_WITHOUT_ETCS {
             note(ui, &format!("  Nad {MOST_WITHOUT_ETCS} km/h jen na kolejích s ETCS"));
         }
