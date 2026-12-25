@@ -5,7 +5,7 @@ use super::recording::Recording;
 use bevy::log::{debug, warn};
 use bevy::prelude::Resource;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
+use cpal::{ErrorKind, FromSample, I24, SampleFormat, SizedSample, Stream, StreamConfig, U24};
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -186,6 +186,8 @@ fn open(mix: &Arc<Mutex<Mix>>) -> Result<Stream, String> {
         SampleFormat::F32 => open_as::<f32>(&device, config.into(), mix),
         SampleFormat::I16 => open_as::<i16>(&device, config.into(), mix),
         SampleFormat::U16 => open_as::<u16>(&device, config.into(), mix),
+        SampleFormat::I24 => open_as::<I24>(&device, config.into(), mix),
+        SampleFormat::U24 => open_as::<U24>(&device, config.into(), mix),
         SampleFormat::I32 => open_as::<i32>(&device, config.into(), mix),
         _ => Err(format!("the speakers want {format}")),
     }
@@ -250,6 +252,23 @@ mod tests {
         let mut out = [0.0; 2];
         speakers.mix().fill(&mut out, 2, RATE);
         assert!(speakers.mix().voices[&1].now.left < 0.01);
+    }
+
+    /// Many headphones want samples of 24 bits.
+    #[test]
+    fn samples_of_24_bits_are_as_loud() {
+        let play = || {
+            let speakers = Speakers::silent();
+            speakers.begin(1);
+            speakers.change(1, 1.0, Gain { left: 1.0, right: 1.0, highs: 1.0 });
+            speakers
+        };
+        let expected = listen(&play(), 1.0);
+        let mut out = vec![I24::new(0).expect("it fits"); expected.len()];
+        play().mix().fill(&mut out, 2, RATE);
+        assert!(loudest(expected.iter().copied()) > 0.01);
+        let is_same = |(sample, expected): (&I24, &f32)| (sample.inner() as f32 / 8_388_608.0 - expected).abs() < 1e-5;
+        assert!(out.iter().zip(&expected).all(is_same));
     }
 
     /// Nothing is heard, as the train is silent.
