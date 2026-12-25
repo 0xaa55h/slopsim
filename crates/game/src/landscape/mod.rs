@@ -1,9 +1,11 @@
 //! What the map has before anything is built: tunnels at its edges, and plants.
 
+mod ghosts;
 mod plant_models;
 mod plants;
 mod tunnel_model;
 
+pub use ghosts::ghosts_of;
 pub use plants::Plants;
 
 use crate::railway::Railway;

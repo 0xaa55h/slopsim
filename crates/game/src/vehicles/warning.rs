@@ -1,5 +1,6 @@
 //! The sign over a locomotive without power.
 
+use crate::detail::Detail;
 use crate::lettering::picture_in_colour;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::camera::visibility::NoFrustumCulling;
@@ -91,6 +92,7 @@ impl Warnings {
             Transform::from_translation(place),
             NoFrustumCulling,
             NotShadowCaster,
+            Detail::from_above(),
         )
     }
 }

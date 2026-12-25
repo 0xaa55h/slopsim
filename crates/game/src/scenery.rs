@@ -50,15 +50,15 @@ impl Scenery<'_, '_> {
     /// Adds a model whose parts are placed in the world.
     pub fn add(&mut self, name: &'static str, parts: Vec<Part>) -> Entity {
         let model = self.commands.spawn((Name::new(name), Transform::default(), Visibility::default())).id();
-        for Part { look, seen, has_shadow } in parts {
+        for Part { look, seen, in_film, has_shadow } in parts {
             let part =
                 self.commands.spawn((Transform::default(), seen.visibility(self.rig.size()), ChildOf(model))).id();
-            if seen != Seen::Always {
-                self.commands.entity(part).insert(Detail(seen));
-            }
-            match look {
+            let bounds = match look {
                 Look::Own(paint, shape) => self.add_own(part, paint, shape, has_shadow),
-                Look::Shared(shared, places, crowd) => self.add_shared(model, part, shared, &places, crowd),
+                Look::Shared(shared, places, crowd) => self.add_shared(model, part, shared, &places, crowd, has_shadow),
+            };
+            if seen != Seen::Always || in_film.is_some() {
+                self.commands.entity(part).insert(Detail::new(seen, in_film, bounds));
             }
         }
         model
@@ -92,7 +92,7 @@ impl Scenery<'_, '_> {
             let part = self.commands.spawn((look, Mesh3d(mesh), bounds, NoAutoAabb)).id();
             self.paint(part, paint);
             if seen != Seen::Always {
-                self.commands.entity(part).insert(Detail(seen));
+                self.commands.entity(part).insert(Detail::new(seen, None, bounds));
             }
         }
         dress
@@ -101,6 +101,12 @@ impl Scenery<'_, '_> {
     /// Shows something that `dress` gave, or leaves it out.
     pub fn show(&mut self, dress: Entity, is_seen: bool) {
         self.commands.entity(dress).insert(if is_seen { Visibility::Inherited } else { Visibility::Hidden });
+    }
+
+    /// Puts something added here elsewhere. Commands of another system parameter might come before those
+    /// that add it.
+    pub fn move_to(&mut self, thing: Entity, place: Transform) {
+        self.commands.entity(thing).insert(place);
     }
 
     fn paint(&mut self, part: Entity, paint: Paint) {
@@ -115,7 +121,7 @@ impl Scenery<'_, '_> {
         }
     }
 
-    fn add_own(&mut self, part: Entity, paint: Paint, shape: Shape, has_shadow: bool) {
+    fn add_own(&mut self, part: Entity, paint: Paint, shape: Shape, has_shadow: bool) -> Aabb {
         let bounds = shape.bounds();
         let mesh = Mesh3d(self.meshes.add(shape.into_mesh()));
         self.commands.entity(part).insert((mesh, bounds, NoAutoAabb));
@@ -123,24 +129,40 @@ impl Scenery<'_, '_> {
         if !has_shadow {
             self.commands.entity(part).insert(NotShadowCaster);
         }
+        bounds
     }
 
-    fn add_shared(&mut self, thing: Entity, part: Entity, model: &'static Model, places: &[Place], crowd: Crowd) {
+    fn add_shared(
+        &mut self,
+        thing: Entity,
+        part: Entity,
+        model: &'static Model,
+        places: &[Place],
+        crowd: Crowd,
+        has_shadow: bool,
+    ) -> Aabb {
+        let mut around: Option<Aabb> = None;
         let range = self.places.add(crowd, places, room_for(places.len()));
         for surface in self.surfaces(model, crowd) {
             for (size, first) in divide(places.len()) {
                 let drawn = &places[first..(first + COPIES[size]).min(places.len())];
-                self.commands.spawn((
+                // The mesh knows nothing of where its copies are.
+                let bounds = bounds_at(&surface.bounds, drawn);
+                around = Some(around.map_or(bounds, |around| join(&around, &bounds)));
+                let mut copies = self.commands.spawn((
                     Mesh3d(surface.meshes[size].clone()),
                     MeshMaterial3d(surface.paint.clone()),
                     tag(range.start + first),
-                    // The mesh knows nothing of where its copies are.
-                    (bounds_at(&surface.bounds, drawn), NoAutoAabb),
+                    (bounds, NoAutoAabb),
                     ChildOf(part),
                 ));
+                if !has_shadow {
+                    copies.insert(NotShadowCaster);
+                }
             }
         }
         self.library.taken.entry(thing).or_default().push((crowd, range));
+        around.unwrap_or_default()
     }
 
     fn surfaces(&mut self, model: &'static Model, crowd: Crowd) -> Vec<Surface> {
@@ -154,6 +176,10 @@ impl Scenery<'_, '_> {
         });
         surfaces.clone()
     }
+}
+
+fn join(a: &Aabb, b: &Aabb) -> Aabb {
+    Aabb::from_min_max(a.min().min(b.min()).into(), a.max().max(b.max()).into())
 }
 
 /// Around copies of something at different places.

@@ -19,8 +19,8 @@ use super::shunter_parts::{add_end_gear, add_lamp, add_louvre, add_rail, add_ste
 pub const LENGTH: f32 = 13.58;
 pub const HALF_FRAME: f32 = 6.15;
 pub const FRAME_TOP: f32 = 1.64;
-const CAB_FRONT: f32 = 4.32;
-const CAB_BACK: f32 = 2.37;
+pub(super) const CAB_FRONT: f32 = 4.32;
+pub(super) const CAB_BACK: f32 = 2.37;
 const HOOD_END: f32 = 5.98;
 const HOOD_WIDTH: f32 = 0.95;
 /// Colours change at these heights: red, yellow, red, and grey under the roof.
@@ -44,7 +44,7 @@ const PLATE: Color = Color::srgb_u8(0xc4, 0x2a, 0x26);
 const WOOD: Color = Color::srgb_u8(0xa9, 0x7c, 0x4c);
 const WHITE: Color = Color::srgb(0.90, 0.90, 0.88);
 /// Half width of the cab, whose walls lean a little.
-fn cab_width(height: f32) -> f32 {
+pub(super) fn cab_width(height: f32) -> f32 {
     1.50 - (height - FRAME_TOP) * 0.03
 }
 

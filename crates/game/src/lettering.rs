@@ -285,7 +285,7 @@ fn picture_of_svg(svg: &[u8], width: u32) -> Drawing {
     white(&draw_svg(svg, width))
 }
 
-fn draw_svg(svg: &[u8], width: u32) -> Pixmap {
+pub fn draw_svg(svg: &[u8], width: u32) -> Pixmap {
     let tree = usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default())
         .expect("the game's own pictures can be read");
     let scale = width as f32 / tree.size().width();

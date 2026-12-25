@@ -26,7 +26,7 @@ const FRAME_TOP: f32 = 1.51;
 const PLATFORM_TOP: f32 = 1.30;
 const PLATFORM_FROM: f32 = 6.02;
 const CAB_HALF: f32 = 1.33;
-const WAIST: f32 = 2.97;
+pub(super) const WAIST: f32 = 2.97;
 const CAB_TOP: f32 = 3.79;
 const ROOF_TOP: f32 = 3.95;
 const HOOD_TOP: f32 = 2.95;
@@ -131,7 +131,7 @@ pub fn build(livery: Livery) -> VehicleModel {
 }
 
 /// Half width and half length of the cab, which gets smaller above the waist.
-fn cab_at(height: f32) -> (f32, f32) {
+pub(super) fn cab_at(height: f32) -> (f32, f32) {
     let up = f32::max(0.0, height - WAIST) / (CAB_TOP - WAIST);
     (CABINET_WIDTH + 0.02 - 0.15 * up, CAB_HALF - 0.17 * up)
 }

@@ -2,8 +2,9 @@
 
 use super::electric_signs;
 use super::signal_model::{HANGER_DEPTH, MAST_DEPTH, SignalLook, SignalModel};
+use crate::camera_rig::Sight;
 use crate::lights::Flashing;
-use crate::model::Part;
+use crate::model::{Part, Seen};
 use crate::paint::Paint;
 use crate::railway::{Railway, Version};
 use crate::scenery::Scenery;
@@ -12,8 +13,8 @@ use crate::tracks::overhead_model::{BEAM_BOTTOM, BEAM_DEPTH};
 use crate::tracks::{Ends, Overheads, TracksSystems, place, sweep};
 use bevy::prelude::*;
 use glam::Affine3A;
-use sim::math::right_of;
-use sim::signals::{ElectricSign, Lamp, SignalAspect, electric_signs as signs_for};
+use sim::math::{min_by_key, right_of};
+use sim::signals::{ElectricSign, Lamp, SignalAspect, TrackSignal, electric_signs as signs_for};
 use sim::stations::{ground_height_at, room_at};
 use sim::tracks::overhead::{POLE_OFFSET, SignalMount};
 use sim::tracks::{TrackCurve, TrackNetwork};
@@ -23,6 +24,8 @@ use std::collections::BTreeMap;
 pub const SIDE_OFFSET: f32 = 2.5;
 /// Metres above the ground, and to both sides of the track's middle.
 const RIBBON: [Vec2; 2] = [Vec2::new(-0.4, 0.5), Vec2::new(0.4, 0.5)];
+/// Pixels from the middle of a sign within which it is hit.
+const SIGN_PICK: f32 = 14.0;
 const LOCKED: Color = Color::srgb(1.0, 0.85, 0.2);
 const OCCUPIED: Color = Color::srgb(1.0, 0.15, 0.1);
 
@@ -30,7 +33,8 @@ pub struct SignalsPlugin;
 
 impl Plugin for SignalsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (show_signals, show_ribbons, show_electric_signs).after(TracksSystems));
+        app.init_resource::<ElectricSigns>()
+            .add_systems(Update, (show_signals, show_ribbons, show_electric_signs).after(TracksSystems));
     }
 }
 
@@ -46,6 +50,11 @@ pub fn place_for(model: &SignalModel, room: Option<f32>, on_track: Vec2, heading
     };
     place(&TrackCurve::new(on_track, heading, 0.0, 0.0), forward, right, height)
         * Affine3A::from_scale(Vec3::splat(size))
+}
+
+/// Where a signal stands on the ground, or would stand if it did not hang.
+pub fn foot_of(network: &TrackNetwork, signal: &TrackSignal) -> Vec2 {
+    network.nodes()[&signal.node_id].position + right_of(network.heading_of(signal)) * SIDE_OFFSET
 }
 
 struct Shown {
@@ -157,11 +166,31 @@ fn show_ribbons(
         shape.uvs.clear();
         shape.colors = vec![linear(color); shape.vertices.len()];
         if !shape.is_empty() {
-            parts.push(Part::own(Paint::Glowing, shape).shadowless());
+            parts.push(Part::own(Paint::Glowing, shape).seen(Seen::FromAbove).shadowless());
         }
     }
     *model = Some(scenery.add("Ribbons", parts));
     *shown = marked;
+}
+
+/// All signs that hang in the catenary now.
+#[derive(Resource, Default)]
+pub struct ElectricSigns(Vec<ElectricSign>);
+
+impl ElectricSigns {
+    pub fn all(&self) -> &[ElectricSign] {
+        &self.0
+    }
+
+    /// The sign seen at a place on the screen, if any.
+    pub fn find_under(&self, sight: &Sight, mouse: Vec2) -> Option<&ElectricSign> {
+        let away = |sign: &ElectricSign| {
+            let place = electric_signs::place_of(sign).translation;
+            sight.pixel_of(place.into()).distance(mouse)
+        };
+        let reach = (electric_signs::HALF / sight.metres_per_pixel()).max(SIGN_PICK);
+        min_by_key(self.0.iter().filter(|sign| away(sign) <= reach), |sign| away(sign))
+    }
 }
 
 fn show_electric_signs(
@@ -169,7 +198,7 @@ fn show_electric_signs(
     overheads: Res<Overheads>,
     mut scenery: Scenery,
     mut model: Local<Option<Entity>>,
-    mut shown: Local<Vec<ElectricSign>>,
+    mut shown: ResMut<ElectricSigns>,
     mut built: Local<Option<Version>>,
 ) {
     let version = railway.network_version();
@@ -178,12 +207,12 @@ fn show_electric_signs(
     }
     *built = Some(version);
     let signs = signs_for::plan(railway.fleet.control(), overheads.lines());
-    if *shown == signs {
+    if shown.0 == signs {
         return;
     }
     if let Some(model) = model.take() {
         scenery.remove(model);
     }
     *model = Some(scenery.add("ElectricSigns", electric_signs::build(&signs)));
-    *shown = signs;
+    shown.0 = signs;
 }

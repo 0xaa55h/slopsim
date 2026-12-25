@@ -40,6 +40,11 @@ const PLATE: Color = Color::srgb_u8(0xc5, 0x40, 0x2f);
 const WHITE: Color = Color::srgb(0.92, 0.92, 0.90);
 const BLACK: Color = Color::srgb(0.10, 0.10, 0.11);
 
+/// Half width and half length of the body at a height, where the driver sits.
+pub(super) fn cab_at(height: f32) -> (f32, f32) {
+    (SHELL.half_width(), SHELL.reach_at(0.6, height))
+}
+
 pub fn build(is_trailer: bool) -> VehicleModel {
     let body = ModelBuilder::make(|b| {
         build_body(b, is_trailer);

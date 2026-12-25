@@ -1,12 +1,11 @@
 //! Lights of signals: what makes them glow, and what makes some of them flash.
 
 use crate::paint::{Paint, Paints};
+use crate::redraw::NextFrame;
 use bevy::asset::embedded_asset;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
-use bevy::winit::{UpdateMode, WinitSettings};
-use std::time::Duration;
 
 /// SŽ D1: about 54 and 108 flashes per minute, lit half the time.
 const SLOW_HALF: f32 = 60.0 / 54.0 / 2.0;
@@ -76,7 +75,7 @@ fn flash(
     paints: Res<Paints>,
     mut lenses: ResMut<Assets<StandardMaterial>>,
     mut halos: ResMut<Assets<HaloMaterial>>,
-    mut settings: ResMut<WinitSettings>,
+    mut next_frame: ResMut<NextFrame>,
     mut shown: Local<Option<[bool; 2]>>,
 ) {
     let now = time.elapsed_secs_f64();
@@ -100,17 +99,11 @@ fn flash(
     }
 
     let next = |half: f32| half - (now % f64::from(half)) as f32;
-    let wait = match (flashing.slow > 0, flashing.fast > 0) {
-        (_, true) => next(FAST_HALF),
-        (true, false) => next(SLOW_HALF),
-        (false, false) => crate::LONGEST_WAIT,
-    };
     // Just after the change, not just before it.
-    let wait = Duration::from_secs_f32(wait + 0.002);
-    let settings = settings.bypass_change_detection();
-    for mode in [&mut settings.focused_mode, &mut settings.unfocused_mode] {
-        if let UpdateMode::Reactive { wait: until, .. } = mode {
-            *until = wait;
-        }
+    if flashing.slow > 0 {
+        next_frame.within(next(SLOW_HALF) + 0.002);
+    }
+    if flashing.fast > 0 {
+        next_frame.within(next(FAST_HALF) + 0.002);
     }
 }

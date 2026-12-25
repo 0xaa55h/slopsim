@@ -14,10 +14,10 @@ use std::sync::LazyLock;
 use super::class_742::{FRAME_TOP, HALF_FRAME, LENGTH, add_frame, add_tank};
 use super::shunter_parts::{add_end_gear, add_lamp, add_louvre, add_rail, build_bogie};
 
-const CAB_FRONT: f32 = 4.25;
-const CAB_BACK: f32 = 1.95;
+pub(super) const CAB_FRONT: f32 = 4.25;
+pub(super) const CAB_BACK: f32 = 1.95;
 /// The walls of the cab lean inwards above this.
-const WAIST: f32 = 3.05;
+pub(super) const WAIST: f32 = 3.05;
 const CAB_TOP: f32 = 3.90;
 const HOOD_END: f32 = 5.95;
 const HOOD_WIDTH: f32 = 1.02;
@@ -32,7 +32,7 @@ const SILVER: Color = Color::srgb(0.68, 0.68, 0.66);
 const YELLOW: Color = Color::srgb_u8(0xe9, 0xb5, 0x2a);
 const PLATE: Color = Color::srgb_u8(0xc4, 0x2a, 0x26);
 const WHITE: Color = Color::srgb(0.93, 0.94, 0.95);
-fn cab_width(height: f32) -> f32 {
+pub(super) fn cab_width(height: f32) -> f32 {
     1.49 - f32::max(0.0, height - WAIST) * 0.36
 }
 

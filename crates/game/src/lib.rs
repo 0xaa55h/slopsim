@@ -1,24 +1,31 @@
 //! Everything of Slopsim that is seen, heard and clicked.
 
 pub mod camera_rig;
+pub mod clock;
 mod daylight;
 pub mod detail;
+pub mod film;
 pub mod landscape;
 pub mod lettering;
 mod lights;
 pub mod model;
 pub mod model_builder;
+mod mouse;
 pub mod paint;
 pub mod railway;
 mod redraw;
 mod repeated;
+pub mod saves;
 pub mod scenery;
 pub mod signals;
+pub mod sound;
 pub mod stations;
 pub mod terrain;
 mod textures;
 pub mod tones;
+pub mod tools;
 pub mod tracks;
+pub mod ui;
 pub mod vehicles;
 
 use bevy::core_pipeline::Core3d;
@@ -29,9 +36,6 @@ use bevy::render::{ExtractSchedule, Render, RenderApp};
 use bevy::window::PresentMode;
 use bevy::winit::{UpdateMode, WinitSettings};
 use std::time::Duration;
-
-/// Seconds without a frame while nothing changes.
-const LONGEST_WAIT: f32 = 60.0;
 
 /// The whole game. Needs a [`railway::Railway`] to show, or starts with an empty map.
 pub struct GamePlugin {
@@ -48,7 +52,7 @@ impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         let window = Window { title: "Slopsim".into(), present_mode: self.present_mode, ..default() };
         // Nothing changes by itself, so frames are only drawn when something happens.
-        let when_needed = UpdateMode::reactive_low_power(Duration::from_secs_f32(LONGEST_WAIT));
+        let when_needed = UpdateMode::reactive_low_power(Duration::from_secs_f32(redraw::LONGEST_WAIT));
         app.insert_resource(WinitSettings { focused_mode: when_needed, unfocused_mode: when_needed })
             .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
             .init_resource::<railway::Railway>()
@@ -57,14 +61,20 @@ impl Plugin for GamePlugin {
             .init_resource::<paint::Paints>()
             .add_plugins((
                 redraw::RedrawPlugin,
+                clock::ClockPlugin,
                 daylight::DaylightPlugin,
                 camera_rig::CameraRigPlugin,
+                mouse::MousePlugin,
+                film::FilmPlugin,
                 terrain::TerrainPlugin,
                 tracks::TracksPlugin,
                 signals::SignalsPlugin,
                 stations::StationsPlugin,
                 landscape::LandscapePlugin,
                 vehicles::VehiclesPlugin,
+                tools::ToolsPlugin,
+                ui::UiPlugin,
+                sound::SoundPlugin,
             ))
             .add_systems(
                 PostUpdate,

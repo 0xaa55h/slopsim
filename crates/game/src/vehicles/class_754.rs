@@ -134,6 +134,11 @@ fn cab_length(height: f32) -> f32 {
     7.70 + (height - LEDGE) * 0.11
 }
 
+/// Half width and half length of the cab.
+pub(super) fn cab_at(height: f32) -> (f32, f32) {
+    (HALF_WIDTH, cab_length(height))
+}
+
 /// The ends below the windows, which lean the same way.
 fn lower_length(height: f32) -> f32 {
     7.49 + (height - FRAME_TOP) * 0.11

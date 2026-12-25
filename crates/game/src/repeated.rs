@@ -27,17 +27,16 @@ pub struct Repeated {
     places: Handle<ShaderBuffer>,
 }
 
-// Their shadows would need a shader of their own; from above, nothing has any.
 impl MaterialExtension for Repeated {
     fn vertex_shader() -> ShaderRef {
         "embedded://game/repeated.wesl".into()
     }
 
-    fn enable_prepass() -> bool {
-        false
+    fn prepass_vertex_shader() -> ShaderRef {
+        "embedded://game/repeated_shadow.wesl".into()
     }
 
-    fn enable_shadows() -> bool {
+    fn enable_prepass() -> bool {
         false
     }
 }
@@ -47,6 +46,7 @@ pub struct RepeatedPlugin;
 impl Plugin for RepeatedPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "repeated.wesl");
+        embedded_asset!(app, "repeated_shadow.wesl");
         app.add_plugins(MaterialPlugin::<RepeatedMaterial>::default())
             .init_resource::<Places>()
             .add_systems(PostUpdate, send_places);

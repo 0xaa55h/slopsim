@@ -36,7 +36,7 @@ pub fn stand(stance: &Stance) -> [Transform; 3] {
 }
 
 /// A vehicle in the world.
-struct Shown {
+pub struct Shown {
     /// Its body, its front bogie and its rear bogie.
     parts: [Entity; 3],
     /// Its lowered and its raised pantograph.
@@ -44,13 +44,26 @@ struct Shown {
 }
 
 impl Shown {
-    fn add(model: &'static VehicleModel, places: [Transform; 3], scenery: &mut Scenery) -> Self {
+    pub fn add(model: &'static VehicleModel, places: [Transform; 3], scenery: &mut Scenery) -> Self {
         let [body, front, rear] = places;
         let body = scenery.add_movable("Vehicle", &model.body, body);
         let bogie: &'static crate::model::Model = model.bogie;
         let parts = [body, scenery.add_movable("Bogie", bogie, front), scenery.add_movable("Bogie", bogie, rear)];
         let pantographs = model.pantograph.as_ref().map(|p| [&p.lowered, &p.raised].map(|p| scenery.dress(body, p)));
         Self { parts, pantographs }
+    }
+
+    pub fn remove(self, scenery: &mut Scenery) {
+        self.parts.into_iter().for_each(|part| scenery.remove(part));
+    }
+
+    /// Lifts its pantograph or lowers it, if it has one.
+    pub fn raise(&self, is_raised: bool, scenery: &mut Scenery) {
+        if let Some(pantographs) = self.pantographs {
+            for (pantograph, is_seen) in pantographs.into_iter().zip([!is_raised, is_raised]) {
+                scenery.show(pantograph, is_seen);
+            }
+        }
     }
 }
 
@@ -89,7 +102,7 @@ fn show(
         let cars = fleet.trains().values().flat_map(|train| train.cars());
         let present: HashSet<i32> = cars.map(|car| car.id).filter(|_| is_same_game).collect();
         for (_, gone) in shown.extract_if(|id, _| !present.contains(id)) {
-            gone.parts.into_iter().for_each(|part| scenery.remove(part));
+            gone.remove(&mut scenery);
         }
         for sign in warnings.drain().flat_map(|(_, signs)| signs) {
             commands.entity(sign).despawn();
@@ -132,11 +145,6 @@ fn show_train(
             }
         }
         // They are only raised to a wire the vehicle can use.
-        if let Some(pantographs) = vehicle.pantographs {
-            let is_raised = fleet.is_fed(train, i);
-            for (pantograph, is_seen) in pantographs.into_iter().zip([!is_raised, is_raised]) {
-                scenery.show(pantograph, is_seen);
-            }
-        }
+        vehicle.raise(fleet.is_fed(train, i), scenery);
     }
 }

@@ -1,6 +1,7 @@
 //! Takes the same pictures as the C# version did for tests/golden/pictures:
 //! cargo run --example pictures -- /some/folder [beginnings of names]
 
+#[allow(dead_code, reason = "each example uses other parts of it")]
 mod common;
 
 use bevy::camera::{Camera3dDepthLoadOp, RenderTarget, ScalingMode};

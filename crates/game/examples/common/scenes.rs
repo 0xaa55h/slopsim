@@ -287,7 +287,7 @@ fn signals() -> Railway {
 }
 
 /// A modern and an old station, and one round a curve.
-fn stations() -> Railway {
+pub fn stations() -> Railway {
     let mut railway = build(|network| {
         let wired = TrackEquipment::wired(Catenary::Dc3kV);
         let modern = |has_roof, width| PlatformWish { style: StationStyle::Modern, has_roof, width };
@@ -332,7 +332,7 @@ fn stations() -> Railway {
 }
 
 /// Buildings of every kind beside platforms, in a map with woods.
-fn landscape() -> Railway {
+pub fn landscape() -> Railway {
     let mut railway = build(|network| {
         let wired = TrackEquipment::wired(Catenary::Dc3kV);
         let modern = |has_roof, width| PlatformWish { style: StationStyle::Modern, has_roof, width };

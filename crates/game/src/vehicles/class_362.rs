@@ -33,8 +33,8 @@ const WHEEL_CENTRE: f32 = 0.75;
 const ROOF_TOP: f32 = 3.80;
 const BODY_BOTTOM: f32 = 1.20;
 const LAMP_BAND_TOP: f32 = 1.58;
-const WAIST: f32 = 2.22;
-const WALL_TOP: f32 = 3.38;
+pub(super) const WAIST: f32 = 2.22;
+pub(super) const WALL_TOP: f32 = 3.38;
 const END_TOP: f32 = 3.58;
 /// Between the cabs, where the wall is ribbed.
 const ROOM_END: f32 = 5.53;
@@ -231,6 +231,12 @@ fn shape_at(height: f32) -> Outline {
     let (low, high) = (&SHAPE[i], &SHAPE[i + 1]);
     let t = (height - low.height) / (high.height - low.height);
     Outline { height, width: lerp(low.width, high.width, t), length: lerp(low.length, high.length, t) }
+}
+
+/// Half width and half length of the body at a height.
+pub(super) fn cab_at(height: f32) -> (f32, f32) {
+    let shape = shape_at(height);
+    (shape.width, shape.length)
 }
 
 /// A patch on the front (end 1) or rear (end -1), following its slope.

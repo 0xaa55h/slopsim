@@ -96,6 +96,20 @@ pub fn build(car: Car) -> VehicleModel {
     VehicleModel { body, bogie: &AXLE, pantograph: None }
 }
 
+/// Half width and half length of the body at a height, where the driver sits.
+pub(super) fn cab_at(height: f32) -> (f32, f32) {
+    (SHELL.half_width(), SHELL.reach_at(0.6, height))
+}
+
+/// Whether the car with this picture has its cab there.
+pub(super) fn has_cab(icon: &str, is_at_rear: bool) -> bool {
+    match icon {
+        "814_cd" | "8142_cd" => !is_at_rear,
+        "914_cd" | "8142_rear_cd" => is_at_rear,
+        _ => false,
+    }
+}
+
 /// Upper edge of the green, a hill on motor cars and a valley on the others.
 fn green_at(along: f32, is_low: bool) -> f32 {
     let part = along / GREEN_HALF;

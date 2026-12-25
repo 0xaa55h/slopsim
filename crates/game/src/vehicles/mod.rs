@@ -1,7 +1,7 @@
 //! Locomotives, railcars and wagons.
 #![allow(clippy::approx_constant, reason = "some places happen to be 3.14 m or 6.28 m away")]
-#![allow(clippy::too_many_arguments, reason = "a panel is given by its four edges, its colour and its depth")]
 
+mod cabs;
 mod class_210;
 mod class_362;
 mod class_742;
@@ -20,7 +20,8 @@ mod vectron;
 mod view;
 mod warning;
 
-pub use view::{VehiclesPlugin, stand};
+pub use cabs::{Cab, cab_of};
+pub use view::{Shown, VehiclesPlugin, stand};
 
 use crate::lettering::Picture;
 use crate::model::Model;

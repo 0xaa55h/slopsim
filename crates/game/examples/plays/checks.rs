@@ -1,0 +1,899 @@
+//! Uses every tool as a player would, and checks what comes of it.
+
+use super::{fleet, look_at, with_rig, zoom};
+use crate::common::player::Step::{self, Click, Drag, Frame, PointAt, RightClick, Tap, TapWith, Wait, Write};
+use crate::common::player::{act, press, then};
+use bevy::prelude::*;
+use game::camera_rig::{CameraRig, MAX_SIZE, MIN_SIZE};
+use game::clock::Clock;
+use game::film::{Film, Shot};
+use game::landscape::Plants;
+use game::railway::Railway;
+use game::signals::ElectricSigns;
+use game::terrain::Terrain;
+use game::tools::{Selection, Tools, TrackMode};
+use game::tracks::Overheads;
+use game::ui::Interface;
+use sim::map::PlantKind;
+use sim::math::right_of;
+use sim::signals::SignalType;
+use sim::stations::{BuildingKind, StationStyle};
+use sim::tracks::overhead::SignalMount;
+use sim::tracks::{Catenary, TrackAnchor, TrackCurve, TrackEquipment, TrackNetwork, planner};
+use sim::trains::{self, Fleet, Train, Vehicle};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub static FAILURES: AtomicUsize = AtomicUsize::new(0);
+
+/// Numbers to compare with later.
+#[derive(Resource, Default)]
+struct Notes(BTreeMap<&'static str, f32>);
+
+fn note(name: &'static str, count: impl FnOnce(&mut World) -> f32 + Send + Sync + 'static) -> Step {
+    act(move |world| {
+        let number = count(world);
+        world.get_resource_or_init::<Notes>().0.insert(name, number);
+    })
+}
+
+fn noted(world: &World, name: &str) -> f32 {
+    world.resource::<Notes>().0[name]
+}
+
+fn check(name: &'static str, is_right: impl FnOnce(&mut World) -> bool + Send + Sync + 'static) -> Step {
+    act(move |world| {
+        let is_right = is_right(world);
+        println!("{} {name}", if is_right { "ok  " } else { "FAIL" });
+        if !is_right {
+            FAILURES.fetch_add(1, Ordering::Relaxed);
+        }
+    })
+}
+
+fn network(world: &World) -> &TrackNetwork {
+    world.resource::<Railway>().network()
+}
+
+fn trains(world: &World) -> &Fleet {
+    &world.resource::<Railway>().fleet
+}
+
+/// Without the tracks into the tunnels.
+fn laid(world: &World) -> usize {
+    network(world).segments().values().filter(|segment| !segment.fixed).count()
+}
+
+fn mode(world: &World) -> TrackMode {
+    world.resource::<Tools>().mode()
+}
+
+fn selection(world: &World) -> Selection {
+    world.resource::<Tools>().selection()
+}
+
+fn plan(world: &World) -> &[Vehicle] {
+    &world.resource::<Tools>().options.vehicles
+}
+
+fn rig(world: &mut World) -> &CameraRig {
+    world.query::<&CameraRig>().single(world).expect("there is a camera")
+}
+
+fn is_seen(world: &mut World, button: &str) -> bool {
+    crate::common::player::find(world, button).is_some()
+}
+
+/// The train that was placed first of those there are.
+fn first(world: &World) -> &Train {
+    trains(world).trains().values().next().expect("there is a train")
+}
+
+fn standing(world: &World) -> usize {
+    world.resource::<Overheads>().lines().values().map(|line| line.supports.len()).sum()
+}
+
+fn describe(world: &World) -> String {
+    let signal = network(world).signals().values().next().expect("there is a signal");
+    trains(world).control().aspect_of(signal).describe()
+}
+
+fn only_signal(world: &World) -> sim::signals::TrackSignal {
+    *network(world).signals().values().next().expect("there is a signal")
+}
+
+fn click(x: f32, z: f32) -> Step {
+    Click(Vec2::new(x, z))
+}
+
+fn undo() -> Step {
+    TapWith(KeyCode::ControlLeft, KeyCode::KeyZ)
+}
+
+fn presses(names: &str) -> impl Iterator<Item = Step> + '_ {
+    names.split_whitespace().map(press)
+}
+
+fn pass(seconds: f32) -> Step {
+    super::pass(seconds, |_| false)
+}
+
+/// Games are saved in this folder, which has to be empty.
+pub fn play(saves: PathBuf) -> (Railway, Vec<Step>) {
+    let mut steps = vec![with_rig(|rig| rig.jump_to(Vec2::ZERO, None)), zoom(8), Wait(1.0)];
+    for part in [view, laying, equipment, removing, signals, masts, parallels, planner_and_trains] {
+        steps.extend(part());
+    }
+    for part in [filming, rostering, building, naming, planting, time] {
+        steps.extend(part());
+    }
+    steps.extend(saving(saves));
+    steps.extend(limits());
+    (Railway::default(), steps)
+}
+
+fn view() -> Vec<Step> {
+    let mut steps = vec![
+        check("a new map has only its four tunnel tracks", |w| network(w).segments().len() == 4 && laid(w) == 0),
+        check("the grid starts hidden", |w| !w.resource::<Terrain>().is_grid_visible),
+        Tap(KeyCode::KeyG),
+        check("G shows the grid", |w| w.resource::<Terrain>().is_grid_visible),
+        Tap(KeyCode::KeyG),
+        check("G hides the grid again", |w| !w.resource::<Terrain>().is_grid_visible),
+    ];
+    for (key, name, x, y) in [
+        (KeyCode::KeyW, "W moves the view up", 0.0, -1.0),
+        (KeyCode::KeyD, "D moves the view right", 1.0, 0.0),
+        (KeyCode::KeyA, "A moves the view left", -1.0, 0.0),
+        (KeyCode::KeyS, "S moves the view down", 0.0, 1.0),
+    ] {
+        steps.extend([
+            Step::Hold(key),
+            Wait(0.2),
+            Step::LetGo(key),
+            Frame,
+            check(name, move |w| {
+                let rig = rig(w);
+                let sight = rig.sight(Vec2::splat(1152.0));
+                let at = |place: Vec2| sight.pixel_of(Vec3::new(place.x, 0.0, place.y));
+                let moved = at(rig.target_focus()) - at(Vec2::ZERO);
+                moved.length() > 0.01 && moved.normalize().dot(Vec2::new(x, y)) > 0.99
+            }),
+            look_at(0.0, 0.0),
+            Wait(0.4),
+        ]);
+    }
+    steps.extend([
+        click(0.0, 0.0),
+        check("clicks do nothing while no tool is chosen", |w| laid(w) == 0 && selection(w) == Selection::Nothing),
+    ]);
+    steps
+}
+
+fn laying() -> Vec<Step> {
+    let joints = |w: &World| {
+        let ends =
+            network(w).segments().values().filter(|s| !s.fixed).flat_map(|s| [s.node_at(false), s.node_at(true)]);
+        ends.collect::<std::collections::BTreeSet<_>>().len()
+    };
+    vec![
+        Tap(KeyCode::KeyT),
+        check("T starts laying", |w| mode(w) == TrackMode::Lay),
+        click(-40.0, 0.0),
+        click(20.0, 0.0),
+        check("two clicks lay a track", |w| laid(w) == 1),
+        click(80.0, 8.0),
+        check("a third click continues it", move |w| laid(w) == 2 && joints(w) == 3),
+        click(82.0, 60.0),
+        check("an impossible curve is not built", |w| laid(w) == 2),
+        undo(),
+        check("Ctrl+Z undoes", |w| laid(w) == 1),
+        click(20.0, 0.0),
+        click(80.0, 8.0),
+        check("laying goes on from the old end after undo", move |w| laid(w) == 2 && joints(w) == 3),
+        RightClick(Vec2::ZERO),
+        check("a right click ends the chain and keeps the tool", |w| mode(w) == TrackMode::Lay),
+        click(80.0, 40.0),
+        check("so that the next click only starts another", |w| laid(w) == 2),
+        RightClick(Vec2::ZERO),
+        press("Paint"),
+        check("the panel changes the tool and lays nothing underneath", |w| {
+            mode(w) == TrackMode::Paint && laid(w) == 2
+        }),
+    ]
+}
+
+fn equipment() -> Vec<Step> {
+    let mut steps: Vec<_> = presses("Catenary2 Tunnel").collect();
+    steps.extend([
+        check("the tunnel button shows a tunnel", |w| rig(w).target_focus().length() > 1500.0),
+        look_at(0.0, 0.0),
+        Wait(0.8),
+    ]);
+    steps.extend(presses("Signal Signal10 Faster"));
+    steps.push(check("speed boards are chosen by icon and step", |w| {
+        let wish = w.resource::<Tools>().options.signal;
+        wish.kind == SignalType::SpeedBoard && wish.speed() == 90
+    }));
+    steps.extend(presses("Signal0 SignalSpeed2"));
+    steps.push(check("signals get their speed from a button", |w| w.resource::<Tools>().options.signal.speed() == 60));
+    steps.extend(presses("SignalSpeed0 Mount1"));
+    steps.push(check("they can be hung up", |w| w.resource::<Tools>().options.signal.is_hung));
+    steps.extend(presses("Mount0 OpenLay"));
+    steps.extend([
+        check("a group opens with the tool used last", |w| mode(w) == TrackMode::Paint),
+        click(-10.0, 0.0),
+        check("refitting changes the whole piece", |w| {
+            let mut own = network(w).segments().values().filter(|segment| !segment.fixed);
+            own.all(|segment| segment.equipment.catenary == Catenary::Ac25kV)
+        }),
+    ]);
+    steps
+}
+
+fn removing() -> Vec<Step> {
+    vec![
+        Tap(KeyCode::KeyX),
+        click(-10.0, 0.0),
+        check("remove takes the whole piece", |w| laid(w) == 0),
+        undo(),
+        check("removed track comes back", |w| laid(w) == 2),
+    ]
+}
+
+fn signals() -> Vec<Step> {
+    let count = |w: &World| network(w).signals().len();
+    let mut steps = vec![
+        Tap(KeyCode::KeyN),
+        click(-20.0, 3.0),
+        check("a click on the right of the track places a signal for that direction", move |w| {
+            count(w) == 1 && network(w).heading_of(&only_signal(w)).cos() > 0.9
+        }),
+        click(-20.0, -3.0),
+        check("a click on the other side serves the other direction", move |w| count(w) == 2),
+        undo(),
+        Tap(KeyCode::KeyR),
+        click(-20.0, 3.0),
+        check("R turns the signal around", move |w| count(w) == 2),
+        undo(),
+        Tap(KeyCode::KeyR),
+        Tap(KeyCode::KeyC),
+        click(-20.0, 3.0),
+        click(80.0, 8.0),
+        check("two clicks set a route to the end of the track", |w| {
+            trains(w).control().route_from(only_signal(w).id).is_some()
+        }),
+        Tap(KeyCode::KeyO),
+        click(10.0, 0.0),
+        check("occupying marks the section up to the signal", |w| {
+            describe(w) == "Stůj" && trains(w).control().occupied().len() == 2
+        }),
+        click(10.0, 0.0),
+        check("freeing it keeps the route", |w| {
+            let control = trains(w).control();
+            control.routes().len() == 1 && control.occupied().is_empty()
+        }),
+        Tap(KeyCode::KeyC),
+        check("the route clears the signal", |w| describe(w) == "Opakování návěsti Výstraha"),
+        click(-20.0, 3.0),
+        check("clicking its start again cancels the route", |w| trains(w).control().routes().is_empty()),
+        Tap(KeyCode::KeyO),
+        click(-32.0, 0.0),
+        check("track can be marked as occupied", |w| trains(w).control().occupied().len() == 1),
+        click(-32.0, 0.0),
+        check("and as free", |w| trains(w).control().occupied().is_empty()),
+        Tap(KeyCode::Escape),
+        click(-20.0, 3.0),
+        check("without a tool a click selects a signal", |w| {
+            selection(w) == Selection::Signal(only_signal(w).id) && is_seen(w, "TurnSignal")
+        }),
+    ];
+    steps.extend(presses("SelectedSignal1 SelectedSignalSpeed3"));
+    steps.push(check("its type and speed can be changed", |w| {
+        let signal = only_signal(w);
+        signal.kind == SignalType::Exit && signal.speed == 80
+    }));
+    let mount = |w: &World| w.resource::<Overheads>().mount_of(network(w), &only_signal(w));
+    steps.extend([
+        check("it stands on the ground", move |w| mount(w) == SignalMount::Ground),
+        press("SelectedMount1"),
+        check("it can be hung from the catenary", move |w| only_signal(w).is_hung && mount(w) != SignalMount::Ground),
+        press("SelectedMount0"),
+        check("and put back", move |w| !only_signal(w).is_hung && mount(w) == SignalMount::Ground),
+        act(|w| {
+            fleet(w).edit(|network| {
+                let (from, to) = (network.anchor_at(Vec2::ZERO, 1.0), TrackAnchor::free(Vec2::new(90.0, -20.0)));
+                let branch = planner::plan(network, &from, &to, false);
+                assert!(branch.is_valid(), "{:?}", branch.problem);
+                network.build(from, to, branch.curves, TrackEquipment::default());
+            })
+        }),
+        Frame,
+        press("SelectedSignal3"),
+        check("it cannot become a block signal before a switch", |w| only_signal(w).kind == SignalType::Exit),
+        act(|w| assert!(fleet(w).edit(|network| network.undo()))),
+        Frame,
+        press("SelectedSignal3"),
+        check("without the switch it can", |w| only_signal(w).kind == SignalType::Block),
+        press("SelectedSignal1"),
+        note("ahead", |w| f32::from(u8::from(only_signal(w).ahead))),
+        press("TurnSignal"),
+        check("it can be turned and stays selected", |w| {
+            let signal = only_signal(w);
+            f32::from(u8::from(signal.ahead)) != noted(w, "ahead") && selection(w) == Selection::Signal(signal.id)
+        }),
+        press("TurnSignal"),
+        Tap(KeyCode::Escape),
+        check("Escape closes the window", |w| selection(w) == Selection::Nothing && !is_seen(w, "TurnSignal")),
+    ]);
+    steps
+}
+
+fn masts() -> Vec<Step> {
+    /// Where the wire is held, away from the ends of its track.
+    fn hang(world: &World) -> Vec2 {
+        let hangs = world.resource::<Overheads>().lines().values().flat_map(|line| {
+            let curve = line.segment.curve;
+            let is_inside = move |along: f32| along > 3.0 && along < curve.length - 3.0;
+            line.hangs.iter().map(|hang| hang.along).filter(move |a| is_inside(*a)).map(move |a| curve.point_at(a))
+        });
+        hangs.min_by(|a, b| a.length().total_cmp(&b.length())).expect("there is a mast")
+    }
+    vec![
+        Tap(KeyCode::KeyN),
+        press("Mount1"),
+        // The signal will divide the track there.
+        note("mast x", |w| hang(w).x),
+        note("mast z", |w| hang(w).y),
+        then(|w| vec![Click(hang(w) + Vec2::new(3.0, 2.0))]),
+        check("a click near a mast hangs a signal on it", |w| {
+            let network = network(w);
+            let mast = Vec2::new(noted(w, "mast x"), noted(w, "mast z"));
+            let at_mast = |s: &&sim::signals::TrackSignal| network.nodes()[&s.node_id].position.distance(mast) < 0.1;
+            network.signals().len() == 2
+                && network.signals().values().filter(|s| s.is_hung).filter(at_mast).count() == 1
+        }),
+        undo(),
+        press("Mount0"),
+        Tap(KeyCode::Escape),
+        note("standing", |w| standing(w) as f32),
+        note("laid", |w| laid(w) as f32),
+        Tap(KeyCode::KeyX),
+        then(|w| {
+            let feet = w.resource::<Overheads>().lines().values().flat_map(|line| {
+                let curve = line.segment.curve;
+                line.supports
+                    .iter()
+                    .map(move |s| (curve.point_at(s.along), right_of(curve.heading_at(s.along)) * s.feet[0]))
+            });
+            let (place, aside) = feet.min_by(|a, b| a.0.length().total_cmp(&b.0.length())).expect("there is a mast");
+            vec![Click(place + aside)]
+        }),
+        check("remove takes a mast, not the track beside it", |w| {
+            standing(w) as f32 == noted(w, "standing") - 1.0 && laid(w) as f32 == noted(w, "laid")
+        }),
+        undo(),
+        check("which undo puts back", |w| standing(w) as f32 == noted(w, "standing")),
+        click(-20.0, 2.5),
+        check("remove picks the signal, not the track", |w| {
+            network(w).signals().is_empty() && laid(w) as f32 == noted(w, "laid")
+        }),
+    ]
+}
+
+fn parallels() -> Vec<Step> {
+    let is_laid = |w: &World, more: f32| laid(w) as f32 == noted(w, "laid") + more;
+    let wire = |w: &World| {
+        let network = network(w);
+        let place = network.find(Vec2::new(0.0, -45.0), 1.0).expect("there is track");
+        network.segment(place.segment_id).equipment.catenary
+    };
+    let mut steps = vec![
+        Tap(KeyCode::KeyT),
+        click(-40.0, 6.0),
+        click(82.0, 13.0),
+        check("a parallel track is laid along the whole neighbour", move |w| is_laid(w, noted(w, "laid"))),
+        undo(),
+        check("and undone in one step", move |w| is_laid(w, 0.0)),
+        Drag(Vec2::new(-40.0, -50.0), Vec2::new(40.0, -50.0)),
+        check("dragging lays a track", move |w| is_laid(w, 1.0)),
+        undo(),
+    ];
+    for z in [-50.0, -45.0] {
+        steps.extend([click(-40.0, z), click(40.0, z), RightClick(Vec2::ZERO)]);
+    }
+    steps.extend([
+        check("two parallel tracks for a crossover", move |w| is_laid(w, 2.0)),
+        Tap(KeyCode::KeyP),
+        press("Catenary3"),
+        click(0.0, -45.0),
+        check("a click makes a neutral section", move |w| wire(w) == Catenary::Neutral),
+        act(|w| {
+            fleet(w).edit(|network| {
+                let beyond = TrackCurve::new(Vec2::new(40.0, -45.0), 0.0, 60.0, 0.0);
+                let start = network.anchor_at(beyond.start, 1.0);
+                let equipment = TrackEquipment::wired(Catenary::Ac25kV);
+                network.build(start, TrackAnchor::free(beyond.end()), vec![beyond], equipment);
+            })
+        }),
+        Wait(0.1),
+        check("signs appear by themselves where the wire goes on", |w| w.resource::<ElectricSigns>().all().len() == 3),
+        undo(),
+        undo(),
+        Wait(0.1),
+        check("undo takes both back", move |w| {
+            wire(w) == Catenary::Ac25kV && w.resource::<ElectricSigns>().all().is_empty()
+        }),
+        press("Catenary2"),
+    ]);
+    steps
+}
+
+fn planner_and_trains() -> Vec<Step> {
+    let is_laid = |w: &World, more: f32| laid(w) as f32 == noted(w, "laid") + more;
+    let count = |w: &World| trains(w).trains().len();
+    let mut steps = vec![
+        Tap(KeyCode::KeyL),
+        click(0.0, -50.0),
+        click(5.0, -50.0),
+        check("one click places a locomotive, a second one does not fit there", move |w| count(w) == 1),
+        Tap(KeyCode::KeyX),
+        click(35.0, -50.0),
+        check("track under a locomotive is not removed", move |w| is_laid(w, 2.0)),
+        click(0.0, -50.0),
+        check("remove takes the locomotive, not its track", move |w| count(w) == 0 && is_laid(w, 2.0)),
+        Tap(KeyCode::KeyL),
+        click(0.0, -50.0),
+        undo(),
+        check("undo takes back the locomotive before any track", move |w| count(w) == 0 && is_laid(w, 2.0)),
+    ];
+    let mut plans = |names: &'static str, name: &'static str, wanted: Vec<Vehicle>| {
+        steps.extend(presses(names));
+        steps.push(check(name, move |w| {
+            let is_right = plan(w).iter().map(|v| v.icon).eq(wanted.iter().map(|v| v.icon));
+            if !is_right {
+                println!("     {:?}", plan(w).iter().map(|v| v.icon).collect::<Vec<_>>());
+            }
+            is_right
+        }));
+    };
+    let two: [Vehicle; 2] = [&trains::ESO_REGIOJET, &trains::ESO_CESKE_DRAHY];
+    let with = |more: &[Vehicle]| [&two[..], more].concat();
+    plans("Vehicle362_regiojet PlannedCar0 Vehicle362_cd", "the planner adds and takes away vehicles", with(&[]));
+    plans("Family1 Vehiclebpee_cd", "it offers coaches in a group of their own", with(&[&trains::BPEE]));
+    plans(
+        "Kind1_1 Vehicleeas_cdc Model1 Vehiclermms_elzel",
+        "and freight wagons in another",
+        with(&[&trains::BPEE, &trains::OPEN_WAGON, &trains::FLAT_WAGON]),
+    );
+    let engines: [Vehicle; 3] = [&trains::BPEE, &trains::BREJLOVEC_WHITE_CABS, &trains::PERSHING_GREEN];
+    plans(
+        "PlannedCar4 PlannedCar3 Kind1_0 Family0 Kind0_1 Vehicle754_white Kind0_0 Model1 Vehicle163_green",
+        "and locomotives by their drive, class and livery",
+        with(&engines),
+    );
+    plans(
+        "Model2 Vehicle193_db",
+        "the Vectron in its other liveries",
+        with(&[&engines[..], &[&trains::VECTRON_DB]].concat()),
+    );
+    plans(
+        "Model4 Vehicle210_red Kind0_1 Model2 Vehicle7427_cdc",
+        "and shunting locomotives",
+        with(&[&engines[..], &[&trains::VECTRON_DB, &trains::ZEHLICKA_210_RED, &trains::KOCOUR_REBUILT]].concat()),
+    );
+    let railcar: &[Vehicle] = &[&trains::ORCHESTRION];
+    let (trio, unit) = (trains::REGIONOVA_TRIO.unit(), trains::REGIONOVA_814.unit());
+    plans(
+        "PlannedCar7 PlannedCar6 PlannedCar5 Kind0_2 Vehicle810_cd Model2 Vehicle8142_cd Model1 Vehicle814_cd",
+        "units are added as a whole",
+        with(&[&engines[..], railcar, &trio[..], &unit[..]].concat()),
+    );
+    plans("PlannedCar7", "and removed as a whole", with(&[&engines[..], railcar, &unit[..]].concat()));
+    plans("PlannedCar7 PlannedCar5 PlannedCar4 PlannedCar3 PlannedCar2", "until the first two are left", with(&[]));
+
+    let id = |w: &World| first(w).id();
+    steps.extend([
+        click(-15.0, -50.0),
+        check("the planned train is placed and selected", move |w| {
+            count(w) == 1 && first(w).cars().len() == 2 && matches!(selection(w), Selection::Train(t, _) if t == id(w))
+        }),
+        check("locomotives under the right wire have power", |w| trains(w).has_power(first(w))),
+        act(|w| {
+            let segments: Vec<i32> = first(w).segments().collect();
+            fleet(w).edit(|network| network.set_equipment(&segments, TrackEquipment::default()));
+        }),
+        check("without the wire they have none", |w| !trains(w).has_power(first(w))),
+        act(|w| assert!(fleet(w).edit(|network| network.undo()))),
+        press("SendTrain"),
+        check("its trip can be planned at once", |w| mode(w) == TrackMode::Destination),
+        click(12.0, -50.0),
+        check("a click on the track sends it there", |w| {
+            first(w).trip().is_some_and(|trip| trip.destination.node_id.is_none()) && mode(w) == TrackMode::Off
+        }),
+        press("SendTrain"),
+        click(40.0, -50.0),
+        check("a click on the end of the track sends it there", move |w| {
+            let is_selected = matches!(selection(w), Selection::Train(t, _) if t == id(w));
+            first(w).trip().is_some_and(|t| t.destination.node_id.is_some()) && mode(w) == TrackMode::Off && is_selected
+        }),
+        pass(60.0),
+        check("it drives there by itself", |w| {
+            let train = first(w);
+            train.notice() == Some("V cíli") && trains(w).stances_of(train)[0].front.x > 25.0
+        }),
+        check("its statistics grow", |w| first(w).driven() > 25.0 && first(w).driving_time() > 5.0),
+    ]);
+    steps
+}
+
+fn filming() -> Vec<Step> {
+    let eye = |w: &mut World| w.resource::<Film>().seat().map(|seat| seat.place);
+    let mut steps = vec![
+        press("FilmTrain"),
+        Wait(0.5),
+        check("a button starts the film", |w| {
+            w.resource::<Film>().train() == Some(first(w).id()) && !is_seen(w, "Undo") && is_seen(w, "LeaveFilm")
+        }),
+    ];
+    let keys = [
+        (KeyCode::Digit1, "1 goes through all shots"),
+        (KeyCode::Digit2, "2 shows the way from the cab"),
+        (KeyCode::Digit3, "3 shows the train from behind"),
+        (KeyCode::Digit4, "4 shows it from the side"),
+        (KeyCode::Digit5, "5 waits for it beside the track"),
+        (KeyCode::Digit6, "6 flies around it"),
+    ];
+    for ((key, name), shot) in keys.into_iter().zip(Shot::ALL) {
+        steps.extend([
+            Tap(key),
+            Frame,
+            check(name, move |w| {
+                w.resource::<Film>().shot() == Some(shot) && eye(w).is_some_and(|eye| eye.y > 1.0) && time_speed(w) == 1
+            }),
+        ]);
+        if shot == Shot::Cab {
+            steps.push(check("from inside, just behind the windscreen", move |w| {
+                let eye = eye(w).expect("a film runs");
+                let train = first(w);
+                let stance = trains(w).stances_of(train)[0];
+                let way = if train.is_reversed() { -1.0 } else { 1.0 };
+                let ahead = (eye.xz() - stance.middle()).dot((stance.front - stance.rear).normalize()) * way;
+                (6.8..7.3).contains(&ahead)
+            }));
+            steps.push(check("in a cab that is there only for that", |w| cabs(w) == 1));
+        }
+    }
+    steps.extend([
+        note("before", |w| laid(w) as f32),
+        Tap(KeyCode::KeyX),
+        undo(),
+        check("nothing can be built or undone meanwhile", |w| {
+            mode(w) == TrackMode::Off && laid(w) as f32 == noted(w, "before") && trains(w).trains().len() == 1
+        }),
+        Tap(KeyCode::KeyK),
+        Frame,
+        check("K leaves it again", |w| !w.resource::<Film>().is_on() && cabs(w) == 0 && is_seen(w, "Undo")),
+        check("and the view is from above again", |w| {
+            let projection = w.query_filtered::<&Projection, With<CameraRig>>().single(w).expect("there is a camera");
+            matches!(projection, Projection::Orthographic(_))
+        }),
+        Tap(KeyCode::KeyK),
+        check("and K starts it", |w| w.resource::<Film>().is_on()),
+        press("LeaveFilm"),
+        check("a button leaves it", |w| !w.resource::<Film>().is_on()),
+        Tap(KeyCode::KeyK),
+        Tap(KeyCode::Escape),
+        check("Escape leaves it with the train still selected", |w| {
+            !w.resource::<Film>().is_on() && matches!(selection(w), Selection::Train(..))
+        }),
+        look_at(0.0, 0.0),
+        Wait(0.6),
+    ]);
+    steps
+}
+
+fn cabs(world: &mut World) -> usize {
+    world.query::<&Name>().iter(world).filter(|name| name.as_str() == "Cab").count()
+}
+
+fn rostering() -> Vec<Step> {
+    let rows = |w: &mut World| {
+        let ids: Vec<i32> = trains(w).trains().values().flat_map(|train| train.cars()).map(|car| car.id).collect();
+        ids.into_iter().filter(|id| is_seen(w, &format!("Row{id}"))).count()
+    };
+    let other = |w: &World| trains(w).trains().values().nth(1).expect("there are two trains").id();
+    let row = |nth: usize| {
+        then(move |w| {
+            let train = trains(w).trains().values().nth(nth).expect("there are two trains");
+            vec![press(&format!("Row{}", train.cars()[0].id))]
+        })
+    };
+    vec![
+        Tap(KeyCode::KeyF),
+        Frame,
+        check("F lists every vehicle", move |w| rows(w) == 2),
+        press("Filter3"),
+        check("no wagons are parked", move |w| rows(w) == 0),
+        press("Filter0"),
+        press("Uncouple1"),
+        Frame,
+        check("a click between two vehicles uncouples them", move |w| {
+            trains(w).trains().len() == 2 && first(w).cars().len() == 1 && rows(w) == 2
+        }),
+        row(1),
+        check(
+            "a click in the list selects a vehicle",
+            move |w| matches!(selection(w), Selection::Train(id, Some(_)) if id == other(w)),
+        ),
+        row(0),
+        look_at(0.0, 0.0),
+        Wait(0.6),
+        press("CloseRoster"),
+        check("the list can be closed", move |w| rows(w) == 0),
+        press("CoupleTrain"),
+        check("a train can be sent to couple", |w| mode(w) == TrackMode::Couple),
+        then(move |w| {
+            let other = trains(w).train(other(w));
+            vec![Click(trains(w).stances_of(other)[0].middle())]
+        }),
+        check("with a click on what it is to fetch", |w| mode(w) == TrackMode::Off),
+        pass(20.0),
+        check("and they are one train again", |w| {
+            let is_selected = matches!(selection(w), Selection::Train(id, _) if id == first(w).id());
+            trains(w).trains().len() == 1 && first(w).cars().len() == 2 && is_selected
+        }),
+        press("RemoveTrain"),
+        check("the window can remove it", |w| trains(w).trains().is_empty() && !is_seen(w, "RemoveTrain")),
+    ]
+}
+
+fn building() -> Vec<Step> {
+    let is_laid = |w: &World, more: f32| laid(w) as f32 == noted(w, "laid") + more;
+    let mut steps = vec![
+        Tap(KeyCode::KeyV),
+        click(0.0, -47.5),
+        check("one click builds a crossover", move |w| mode(w) == TrackMode::Crossover && is_laid(w, 6.0)),
+        undo(),
+        undo(),
+        undo(),
+        check("which undoes in one step", move |w| is_laid(w, 0.0)),
+        press("OpenPlatform"),
+        check("stations open with platforms", |w| mode(w) == TrackMode::Platform),
+        press("PlatformStyle1"),
+        click(-35.0, 3.0),
+        click(15.0, 3.0),
+        check("two clicks build a platform", |w| {
+            let platforms = network(w).platforms();
+            platforms.len() == 1
+                && platforms.values().all(|p| p.has_roof && p.style == StationStyle::Modern && p.length() > 45.0)
+        }),
+        Tap(KeyCode::KeyM),
+        press("CrosswalkStyle1"),
+        click(-10.0, -4.0),
+        click(-10.0, 4.0),
+        check("and two more a crosswalk", |w| {
+            let crosswalks = network(w).crosswalks();
+            crosswalks.len() == 1 && crosswalks.values().all(|c| c.style == StationStyle::Old)
+        }),
+        Tap(KeyCode::KeyX),
+        click(-10.0, 0.0),
+        check("remove takes the crosswalk, not the track under it", move |w| {
+            network(w).crosswalks().is_empty() && is_laid(w, 0.0)
+        }),
+        click(0.0, 4.0),
+        check("and the platform", move |w| network(w).platforms().is_empty() && is_laid(w, 0.0)),
+    ];
+    steps.extend((0..4).map(|_| undo()));
+    steps.push(check("all of which undoes", move |w| {
+        network(w).platforms().is_empty() && network(w).crosswalks().is_empty() && is_laid(w, 0.0)
+    }));
+    steps
+}
+
+/// It has moved to behind the platform.
+fn click_building() -> Step {
+    then(|w| vec![Click(network(w).buildings().values().next().expect("there is a building").place)])
+}
+
+fn naming() -> Vec<Step> {
+    let name = |w: &World| network(w).stations().values().next().map(|station| station.name.clone());
+    vec![
+        Tap(KeyCode::KeyB),
+        click(-35.0, 3.0),
+        click(15.0, 3.0),
+        Tap(KeyCode::KeyI),
+        press("BuildingKind3"),
+        click(-10.0, 9.0),
+        check("a click puts up a building of the station", |w| {
+            let (buildings, platforms) = (network(w).buildings(), network(w).platforms());
+            let station = platforms.values().next().map(|platform| platform.station_id);
+            buildings.len() == 1
+                && buildings.values().all(|b| b.kind == BuildingKind::SignalBox && Some(b.station_id) == station)
+        }),
+        Tap(KeyCode::Escape),
+        click_building(),
+        check("a click selects it", |w| matches!(selection(w), Selection::Building(_)) && is_seen(w, "RemovePlace")),
+        press("StationName"),
+        note("x", |w| rig(w).target_focus().x),
+        Write("Wsetgín".into()),
+        Tap(KeyCode::KeyW),
+        Tap(KeyCode::KeyG),
+        Tap(KeyCode::Digit2),
+        check("writing its name does not move the map or change anything else", |w| {
+            rig(w).target_focus().x == noted(w, "x")
+                && mode(w) == TrackMode::Off
+                && !w.resource::<Terrain>().is_grid_visible
+                && time_speed(w) == 1
+        }),
+        press("StationName"),
+        TapWith(KeyCode::ControlLeft, KeyCode::KeyA),
+        Write("Vsetín".into()),
+        click(-10.0, 3.0),
+        check("the new name holds once the map is clicked", move |w| {
+            name(w).as_deref() == Some("Vsetín") && matches!(selection(w), Selection::Platform(_))
+        }),
+        press("RemovePlace"),
+        check("the window removes what is selected", |w| {
+            network(w).platforms().is_empty() && !is_seen(w, "RemovePlace")
+        }),
+        undo(),
+        check("which undoes", |w| network(w).platforms().len() == 1),
+    ]
+}
+
+fn planting() -> Vec<Step> {
+    let planted = |w: &World| network(w).planted().len() as f32;
+    let mut steps = vec![Tap(KeyCode::KeyY), press("PlantKind4"), click(-30.0, -28.0)];
+    steps.push(check("a click plants a bush", move |w| {
+        planted(w) == 1.0 && network(w).planted().iter().all(|plant| plant.kind == PlantKind::Bush)
+    }));
+    steps.extend(presses("PlantKind1 PlantReach1"));
+    steps.extend([
+        click(10.0, -32.0),
+        note("circle", move |w| planted(w)),
+        check("or a circle of trees", |w| {
+            let near = w.resource::<Plants>().within(Vec2::new(10.0, -32.0), 10.0).len() as f32;
+            noted(w, "circle") > 4.0 && near >= noted(w, "circle") - 1.0
+        }),
+        undo(),
+        check("which undoes in one step", move |w| planted(w) == 1.0),
+        Drag(Vec2::new(-20.0, -36.0), Vec2::new(10.0, -36.0)),
+        note("row", move |w| planted(w)),
+        check("dragging plants a row of them", |w| noted(w, "row") > noted(w, "circle") * 1.5),
+        Tap(KeyCode::KeyX),
+        press("PlantReach0"),
+        // Where its middle is seen, which is not where it stands.
+        then(|w| {
+            let tree = network(w).planted().iter().find(|plant| plant.kind == PlantKind::Spruce);
+            let tree = tree.expect("some were planted");
+            let middle = Vec3::new(tree.place.x, tree.size / 2.0, tree.place.y);
+            vec![
+                PointAt(middle),
+                Frame,
+                Step::Button(bevy::input::ButtonState::Pressed),
+                Step::Button(bevy::input::ButtonState::Released),
+                Frame,
+            ]
+        }),
+        check("remove fells the tree that is clicked", move |w| planted(w) == noted(w, "row") - 1.0),
+        note("segments", |w| network(w).segments().len() as f32),
+        press("PlantReach3"),
+        click(-5.0, -34.0),
+        check("or all in a circle, but no track", move |w| {
+            planted(w) < 3.0 && network(w).segments().len() as f32 == noted(w, "segments")
+        }),
+        undo(),
+        check("which undoes", move |w| planted(w) == noted(w, "row") - 1.0),
+        undo(),
+        undo(),
+        undo(),
+        check("all undone", move |w| planted(w) == 0.0),
+        press("PlantReach0"),
+        Tap(KeyCode::Escape),
+    ]);
+    steps
+}
+
+fn time_speed(world: &World) -> u32 {
+    world.resource::<Clock>().speed()
+}
+
+fn time() -> Vec<Step> {
+    vec![
+        check("time passes as it does", |w| time_speed(w) == 1),
+        Tap(KeyCode::Space),
+        check("Space pauses", |w| time_speed(w) == 0),
+        press("Time3"),
+        check("a button makes it faster", |w| time_speed(w) == 10),
+        Tap(KeyCode::Space),
+        Tap(KeyCode::Space),
+        check("after a pause it is as fast as before", |w| time_speed(w) == 10),
+        Tap(KeyCode::Digit1),
+        check("1 brings it back", |w| time_speed(w) == 1),
+    ]
+}
+
+fn saving(folder: PathBuf) -> Vec<Step> {
+    let _ = std::fs::remove_dir_all(&folder);
+    let files = {
+        let folder = folder.clone();
+        move || std::fs::read_dir(&folder).map_or(0, |files| files.count())
+    };
+    let counts = |w: &World| {
+        let network = network(w);
+        [network.segments().len(), network.signals().len(), network.buildings().len(), network.platforms().len()]
+    };
+    vec![
+        press("ShowSaves"),
+        press("SaveGame"),
+        check("a button saves the game", {
+            let files = files.clone();
+            move |_| files() == 1
+        }),
+        note("segments", move |w| counts(w)[0] as f32),
+        Tap(KeyCode::KeyX),
+        click_building(),
+        Tap(KeyCode::Escape),
+        act(|w| {
+            fleet(w).edit(|network| {
+                let own: Vec<i32> = network.segments().keys().copied().collect();
+                network.remove(&own);
+            })
+        }),
+        with_rig(|rig| rig.jump_to(Vec2::new(500.0, 500.0), Some(300.0))),
+        // Platforms stay when their track goes.
+        check("then everything else is torn down", move |w| counts(w)[..3] == [4, 0, 0]),
+        then(|w| if is_seen(w, "Load0") { Vec::new() } else { vec![press("ShowSaves")] }),
+        press("Load0"),
+        check("loading brings it back", move |w| {
+            counts(w)[0] as f32 == noted(w, "segments")
+                && counts(w)[2..] == [1, 1]
+                && laid(w) as f32 == noted(w, "laid")
+        }),
+        check("with the view it was saved with", |w| {
+            rig(w).target_focus().length() < 0.01 && rig(w).target_size() < 299.0 && !is_seen(w, "Load0")
+        }),
+        act(|w| {
+            fleet(w).edit(|network| {
+                let (building, platform) =
+                    (*network.buildings().keys().next().unwrap(), *network.platforms().keys().next().unwrap());
+                network.remove_building(building);
+                network.remove_platform(platform);
+            })
+        }),
+        TapWith(KeyCode::ControlLeft, KeyCode::KeyS),
+        check("Ctrl+S saves over it", {
+            let files = files.clone();
+            move |_| {
+                let file = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+                files() == 1 && !std::fs::read_to_string(file).unwrap().contains("Vsetín")
+            }
+        }),
+        press("ShowSaves"),
+        press("Delete0"),
+        check("deleting asks first", {
+            let files = files.clone();
+            move |_| files() == 1
+        }),
+        press("Delete0"),
+        check("and then deletes", {
+            let files = files.clone();
+            move |_| files() == 0
+        }),
+        press("ShowSaves"),
+        check("the window closes", |w| !w.resource::<Interface>().is_saving()),
+    ]
+}
+
+fn limits() -> Vec<Step> {
+    vec![
+        with_rig(|rig| (0..500).for_each(|_| rig.pan(-Vec2::Y, 0.1))),
+        check("the view stops at the edge of the map", |w| rig(w).target_focus().abs().max_element() <= 2048.0),
+        with_rig(|rig| (0..100).for_each(|_| rig.zoom_by(1))),
+        check("it can only be so far", |w| rig(w).target_size() == MAX_SIZE),
+        with_rig(|rig| (0..100).for_each(|_| rig.zoom_by(-1))),
+        check("and so near", |w| rig(w).target_size() == MIN_SIZE),
+    ]
+}

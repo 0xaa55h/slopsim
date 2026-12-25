@@ -2,10 +2,12 @@
 //! the camera moves nor anything is built.
 
 use super::plant_models::{detailed, place_of, simple};
-use crate::camera_rig::CameraRig;
+use crate::camera_rig::{CameraRig, Sight, distance_to_line};
+use crate::film::Film;
 use crate::model::{Crowd, Part, Seen};
 use crate::railway::{Railway, Version};
 use crate::scenery::Scenery;
+use crate::tracks::to_world;
 use bevy::prelude::*;
 use glam::Vec2;
 use imbl::ordmap::DiffItem;
@@ -25,8 +27,17 @@ const GRASS_UP_TO: f32 = 130.0;
 const GRASS_MOVES: f32 = 8.0;
 /// From further away trees are drawn in their simplest form.
 const DETAILED_WITHIN: f32 = 275.0;
+/// The same in a film, by the distance of the wood, and up to where bushes are seen at all.
+const DETAILED_IN_FILM: f32 = 60.0;
+const BUSHES_IN_FILM: f32 = 500.0;
+/// Metres of grass around the camera of a film.
+const GRASS_IN_FILM: f32 = 110.0;
 /// Metres around something built within which plants may have to go.
 const REACH: f32 = 27.0;
+
+/// Metres from what the mouse points at to the foot of the tallest tree seen there, and the pixels in which any is hit.
+const TALLEST_SEEN: f32 = 32.0;
+const LEAST_PICK: f32 = 6.0;
 
 const TREES: [PlantKind; 4] = [PlantKind::Spruce, PlantKind::Oak, PlantKind::Birch, PlantKind::Bush];
 
@@ -137,6 +148,32 @@ impl Plants {
         self.woods.values().map(|wood| wood.plants.len()).sum()
     }
 
+    /// All trees and bushes that stand in a circle.
+    pub fn within(&self, centre: Vec2, radius: f32) -> Vec<Plant> {
+        let around = Rect { position: centre, size: Vec2::ZERO }.grow(radius);
+        let squares = squares_under(&[around], WOOD_SQUARE);
+        let plants = squares.iter().filter_map(|square| self.woods.get(square)).flat_map(|wood| &wood.plants);
+        plants.filter(|plant| plant.place.distance(centre) <= radius).copied().collect()
+    }
+
+    /// The tree or bush that is seen at a point of the screen. What counts is its leaves, not where
+    /// it stands.
+    pub fn find_under(&self, sight: &Sight, mouse: Vec2) -> Option<Plant> {
+        let mut found = None;
+        let mut nearest = f32::INFINITY;
+        for plant in self.within(sight.ground_at(mouse), TALLEST_SEEN) {
+            let at = |height: f32| sight.pixel_of(to_world(plant.place, height * plant.size));
+            let foot = if plant.kind == PlantKind::Bush { 0.0 } else { 0.2 };
+            let away = distance_to_line(mouse, at(foot), at(0.85));
+            // The one in front hides those behind it.
+            let depth = sight.depth_of(to_world(plant.place, 0.0));
+            if away <= (plant.crown() / sight.metres_per_pixel()).max(LEAST_PICK) && depth < nearest {
+                (found, nearest) = (Some(plant), depth);
+            }
+        }
+        found
+    }
+
     /// The trees and bushes of a square that nothing built stands in the way of.
     fn standing_in(&self, network: &TrackNetwork, square: Cell) -> Vec<Plant> {
         let clearing = Clearing::in_square(network, square, WOOD_SQUARE);
@@ -203,8 +240,12 @@ fn trees(plants: &[Plant]) -> Vec<Part> {
         let places: Vec<_> = plants.iter().filter(|p| p.kind == kind).map(place_of).collect();
         if !places.is_empty() {
             let near = Part::crowd(detailed(kind), places.clone(), Crowd::Trees);
-            parts.push(near.seen(Seen::Within(DETAILED_WITHIN)));
-            parts.push(Part::crowd(simple(kind), places, Crowd::Trees).seen(Seen::Beyond(DETAILED_WITHIN)));
+            parts.push(near.seen(Seen::Within(DETAILED_WITHIN)).in_film(Seen::Within(DETAILED_IN_FILM)));
+            let far = Part::crowd(simple(kind), places, Crowd::Trees).seen(Seen::Beyond(DETAILED_WITHIN));
+            parts.push(far.in_film(match kind {
+                PlantKind::Bush => Seen::Between(DETAILED_IN_FILM, BUSHES_IN_FILM),
+                _ => Seen::Beyond(DETAILED_IN_FILM),
+            }));
         }
     }
     parts
@@ -213,12 +254,16 @@ fn trees(plants: &[Plant]) -> Vec<Part> {
 pub(super) fn show_grass(
     railway: Res<Railway>,
     rig: Single<&CameraRig>,
+    film: Res<Film>,
     mut plants: ResMut<Plants>,
     mut scenery: Scenery,
 ) {
-    // The view reaches twice as far back as it is high, and is almost as wide.
-    let radius = if rig.size() <= GRASS_UP_TO { rig.size() * 1.4 + GRASS_MOVES } else { 0.0 };
-    let middle = rig.focus();
+    let (middle, radius) = match film.seat() {
+        Some(seat) => (seat.place.xz(), GRASS_IN_FILM),
+        // The view reaches twice as far back as it is high, and is almost as wide.
+        None if rig.size() <= GRASS_UP_TO => (rig.focus(), rig.size() * 1.4 + GRASS_MOVES),
+        None => (rig.focus(), 0.0),
+    };
     let is_enough = plants.grass_around.is_some_and(|(place, reach)| {
         if radius == 0.0 {
             reach == 0.0

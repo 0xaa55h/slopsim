@@ -6,4 +6,5 @@ pub mod crosswalk_model;
 mod platform_model;
 mod view;
 
+pub use building_model::build as build_building;
 pub use view::StationsPlugin;

@@ -7,6 +7,7 @@ use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
+use bevy_egui::input::EguiWantsInput;
 use sim::tile_grid::{GroundType, TileGrid};
 
 /// The texture is a little bright for a whole map of it.
@@ -123,8 +124,8 @@ fn spawn(
     commands.spawn((Name::new("Ground"), Mesh3d(meshes.add(plane)), MeshMaterial3d(material), NotShadowCaster));
 }
 
-fn toggle_grid(keys: Res<ButtonInput<KeyCode>>, mut terrain: ResMut<Terrain>) {
-    if keys.just_pressed(KeyCode::KeyG) {
+fn toggle_grid(keys: Res<ButtonInput<KeyCode>>, interface: Res<EguiWantsInput>, mut terrain: ResMut<Terrain>) {
+    if keys.just_pressed(KeyCode::KeyG) && !interface.wants_keyboard_input() {
         terrain.is_grid_visible = !terrain.is_grid_visible;
     }
 }

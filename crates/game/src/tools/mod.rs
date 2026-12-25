@@ -1,0 +1,675 @@
+//! What the player does to the map with the mouse and the keyboard: building, removing, setting
+//! routes, sending trains, and selecting things while no tool is chosen.
+
+mod demolition;
+mod glow;
+pub mod mode;
+pub mod options;
+mod plant_tool;
+mod scene;
+mod signal_tool;
+mod station_tool;
+mod track_tool;
+mod train_tool;
+mod view;
+
+pub use mode::TrackMode;
+pub use options::{Options, SignalWish};
+pub use station_tool::metres;
+pub use train_tool::distance;
+pub use view::Hint;
+
+use crate::camera_rig::{CameraRig, CameraRigSystems};
+use crate::clock::Clock;
+use crate::film::{Film, Shot};
+use crate::landscape::Plants;
+use crate::mouse::Mouse;
+use crate::railway::Railway;
+use crate::saves::{FileWish, Saves};
+use crate::signals::ElectricSigns;
+use crate::tracks::{Overheads, TracksSystems};
+use crate::ui::Interface;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::prelude::*;
+use bevy::window::RequestRedraw;
+use bevy_egui::input::EguiWantsInput;
+use plant_tool::PlantTool;
+use scene::{Preview, Scene, TRAIN_PICK};
+use signal_tool::{IN_NEUTRAL, SignalTool, find_signal};
+use sim::map::generate_tunnels;
+use sim::math::min_by_key;
+use sim::signals::{SignalType, TrackSignal};
+use sim::tracks::electrification;
+use sim::trains::{Fleet, find_uncoupling_problem};
+use station_tool::{StationTool, find_building, find_platform};
+use track_tool::TrackTool;
+use train_tool::TrainTool;
+
+/// Pixels the mouse has to move with its button down to count as dragging.
+const DRAG_PIXELS: f32 = 25.0;
+
+/// Choose the shots of a film.
+const SHOT_KEYS: [KeyCode; Shot::ALL.len()] =
+    [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+
+pub struct ToolsPlugin;
+
+impl Plugin for ToolsPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Tools>()
+            .init_resource::<Wishes>()
+            .init_resource::<Saves>()
+            .add_plugins(view::ViewPlugin)
+            .add_systems(Update, act.in_set(ToolsSystems).before(TracksSystems).before(CameraRigSystems));
+    }
+}
+
+/// Afterwards everything the player has asked for is done.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ToolsSystems;
+
+/// Something the player wants to happen, picked in the interface or by a key.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Wish {
+    /// Chooses a tool, or drops it if it is chosen already.
+    Toggle(TrackMode),
+    ShowNextTunnel,
+    Undo,
+    ToggleRoster,
+    SetTime(u32),
+    Deselect,
+    RemoveSelected,
+    ChangeSignal {
+        kind: SignalType,
+        speed: i32,
+        is_hung: bool,
+    },
+    TurnSignal,
+    /// A vehicle of the selected train, by its place in it.
+    PickCar(usize),
+    /// Divides the selected train before a vehicle.
+    Uncouple(usize),
+    CallOn,
+    StopTrain,
+    RenameStation(i32, String),
+    /// Watches the selected train.
+    Film,
+    Shoot(Shot),
+    LeaveFilm,
+    File(FileWish),
+    /// Selects a vehicle, given by the numbers of its train and its own, and looks at it.
+    ShowCar(i32, i32),
+}
+
+/// What is still to be done.
+#[derive(Resource, Debug, Default)]
+pub struct Wishes(pub Vec<Wish>);
+
+/// What the player has clicked on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Selection {
+    #[default]
+    Nothing,
+    Signal(i32),
+    /// The numbers of a train and of a vehicle in it, if one was clicked.
+    Train(i32, Option<i32>),
+    Platform(i32),
+    Building(i32),
+}
+
+impl Selection {
+    /// Nothing if it is gone.
+    fn still_in(self, fleet: &Fleet) -> Self {
+        let network = fleet.network();
+        let is_there = match self {
+            Self::Nothing => true,
+            Self::Signal(id) => network.signals().contains_key(&id),
+            Self::Train(id, _) => fleet.trains().contains_key(&id),
+            Self::Platform(id) => network.platforms().contains_key(&id),
+            Self::Building(id) => network.buildings().contains_key(&id),
+        };
+        if is_there { self } else { Self::Nothing }
+    }
+}
+
+/// How often the track and the trains have been changed.
+type Changes = (u64, u64);
+
+fn changes_of(fleet: &Fleet) -> Changes {
+    (fleet.network().revision(), fleet.recouplings())
+}
+
+#[derive(Resource, Debug, Default)]
+pub struct Tools {
+    mode: TrackMode,
+    pub options: Options,
+    selection: Selection,
+    tracks: TrackTool,
+    signals: SignalTool,
+    stations: StationTool,
+    plants: PlantTool,
+    trains: TrainTool,
+    /// Where the button went down, if that click started a track or a part of a station.
+    drag_from: Option<Vec2>,
+    /// Trains placed since the last change to the track, so that undo takes them away first. Undoing
+    /// it later would take away vehicles that are part of another train by now.
+    placed: Vec<i32>,
+    placed_after: Changes,
+    next_tunnel: usize,
+}
+
+impl Tools {
+    pub fn mode(&self) -> TrackMode {
+        self.mode
+    }
+
+    pub fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    /// The selected vehicle, by its number.
+    pub fn selected_car(&self) -> Option<i32> {
+        if let Selection::Train(_, car) = self.selection { car } else { None }
+    }
+
+    /// Whether something has its start but not its end yet.
+    fn is_building(&self) -> bool {
+        self.tracks.has_start() || self.stations.has_start()
+    }
+
+    pub fn toggle(&mut self, mode: TrackMode) {
+        self.set_mode(if self.mode == mode { TrackMode::Off } else { mode });
+    }
+
+    pub fn set_mode(&mut self, mode: TrackMode) {
+        self.mode = mode;
+        self.tracks.cancel();
+        self.signals.cancel();
+        self.stations.cancel();
+        self.plants.end();
+        if mode != TrackMode::Off && !mode.is_errand() {
+            self.selection = Selection::Nothing;
+        }
+    }
+
+    /// Drops the tool and whatever is selected, before another game is loaded.
+    pub fn reset(&mut self) {
+        self.set_mode(TrackMode::Off);
+        self.selection = Selection::Nothing;
+        self.placed.clear();
+    }
+
+    fn deselect(&mut self) {
+        self.selection = Selection::Nothing;
+        if self.mode.is_errand() {
+            self.set_mode(TrackMode::Off);
+        }
+    }
+
+    /// Forgets what is gone.
+    fn settle(&mut self, fleet: &Fleet) {
+        self.selection = self.selection.still_in(fleet);
+        if self.mode.is_errand() && !matches!(self.selection, Selection::Train(..)) {
+            self.set_mode(TrackMode::Off);
+        }
+    }
+
+    /// Takes back one step: what was begun, then the tool, or else what is selected.
+    fn go_back(&mut self) {
+        if self.tracks.cancel() {
+            return;
+        }
+        if self.mode == TrackMode::Off {
+            self.deselect();
+        } else if !self.signals.cancel() && !self.stations.cancel() {
+            self.set_mode(TrackMode::Off);
+        }
+    }
+
+    /// Does whatever R does to the tool.
+    fn vary(&mut self) {
+        match self.mode {
+            TrackMode::Lay => self.tracks.change_side(),
+            TrackMode::Crossover => self.tracks.flip_crossover(),
+            TrackMode::Train => self.trains.turn(),
+            TrackMode::Building => self.stations.turn(),
+            TrackMode::Plant => self.plants.vary(),
+            _ => self.signals.flip(),
+        }
+    }
+
+    fn undo(&mut self, fleet: &mut Fleet) {
+        // The joint a chain continues from may vanish.
+        self.tracks.cancel();
+        self.stations.cancel();
+        self.plants.end();
+        if self.placed_after == changes_of(fleet) {
+            while let Some(id) = self.placed.pop() {
+                if fleet.trains().contains_key(&id) {
+                    fleet.remove(id);
+                    return;
+                }
+            }
+        }
+        fleet.edit(|network| network.undo());
+    }
+
+    fn select(&mut self, fleet: &Fleet, scene: &Scene) {
+        let (network, ground) = (fleet.network(), scene.ground());
+        self.selection = if let Some(train) = fleet.find(ground, TRAIN_PICK) {
+            let stances = fleet.stances_of(train);
+            let cars = train.cars().iter().zip(&stances);
+            let nearest = min_by_key(cars, |(_, stance)| stance.middle().distance(ground));
+            Selection::Train(train.id(), nearest.map(|(car, _)| car.id))
+        } else if let Some(signal) = find_signal(network, ground, scene.pick_range()) {
+            Selection::Signal(signal.id)
+        } else if let Some(building) = find_building(network, ground) {
+            Selection::Building(building.id)
+        } else if let Some(platform) = find_platform(network, ground) {
+            Selection::Platform(platform.id)
+        } else {
+            Selection::Nothing
+        };
+    }
+
+    fn click(&mut self, fleet: &mut Fleet, scene: &Scene) {
+        let options = &self.options;
+        match self.mode {
+            TrackMode::Off => self.select(fleet, scene),
+            TrackMode::Destination | TrackMode::Couple => {
+                if let Selection::Train(id, _) = self.selection.still_in(fleet)
+                    && train_tool::send(fleet, id, self.mode, scene)
+                {
+                    self.set_mode(TrackMode::Off);
+                }
+            }
+            TrackMode::Lay => self.tracks.lay(fleet, scene, options),
+            TrackMode::Crossover => self.tracks.build_crossover(fleet, scene, options),
+            TrackMode::Paint => track_tool::refit(fleet, scene, options),
+            TrackMode::Train => {
+                if fleet.find(scene.ground(), TRAIN_PICK).is_some() {
+                    self.select(fleet, scene);
+                } else if let Some(id) = self.trains.place(fleet, scene, options) {
+                    if self.placed_after != changes_of(fleet) {
+                        self.placed.clear();
+                        self.placed_after = changes_of(fleet);
+                    }
+                    self.placed.push(id);
+                    // The next step is to plan its trip.
+                    self.selection = Selection::Train(id, None);
+                }
+            }
+            TrackMode::Signal => self.signals.place(fleet, scene, options.signal),
+            TrackMode::Route => self.signals.click_route(fleet, scene),
+            TrackMode::Occupy => signal_tool::occupy(fleet, scene),
+            TrackMode::Platform | TrackMode::Crosswalk | TrackMode::Building => {
+                self.stations.click(self.mode, fleet, scene, options);
+            }
+            TrackMode::Plant => {
+                self.plants.begin(false, fleet, scene, options);
+            }
+            TrackMode::Remove => demolition::click(fleet, scene, options, &mut self.plants),
+        }
+    }
+
+    /// The button is let go. Dragging from start to end is as good as two clicks.
+    fn release(&mut self, fleet: &mut Fleet, scene: Option<&Scene>) {
+        if self.is_building()
+            && let (Some(from), Some(scene)) = (self.drag_from, scene)
+            && scene.mouse.distance(from) > DRAG_PIXELS
+        {
+            self.click(fleet, scene);
+        }
+        self.drag_from = None;
+        self.plants.end();
+    }
+
+    /// Shows what a click would do and returns the hint for it.
+    fn preview(&self, fleet: &Fleet, scene: &Scene, preview: &mut Preview) -> String {
+        let (network, options) = (fleet.network(), &self.options);
+        match self.mode {
+            TrackMode::Off => describe(fleet, scene),
+            TrackMode::Destination | TrackMode::Couple => match self.selection.still_in(fleet) {
+                Selection::Train(id, _) => train_tool::preview_destination(fleet, id, self.mode, scene, preview),
+                _ => String::new(),
+            },
+            TrackMode::Lay => self.tracks.preview_laying(network, scene, options, preview),
+            TrackMode::Crossover => self.tracks.preview_crossover(network, scene, options, preview),
+            TrackMode::Paint => track_tool::preview_refit(fleet, scene, options, preview),
+            TrackMode::Remove => demolition::preview(fleet, scene, options, preview),
+            TrackMode::Train => self.trains.preview_placing(fleet, scene, options, preview),
+            TrackMode::Signal => self.signals.preview_placing(fleet, scene, options.signal, preview),
+            TrackMode::Route => self.signals.preview_route(fleet, scene, preview),
+            TrackMode::Occupy => signal_tool::preview_occupying(fleet, scene, preview),
+            TrackMode::Platform | TrackMode::Crosswalk | TrackMode::Building => {
+                self.stations.preview(self.mode, network, scene, options, preview)
+            }
+            TrackMode::Plant => self.plants.preview_planting(network, scene, options, preview),
+        }
+    }
+
+    /// Returns why it cannot be done, if it is about the selected signal.
+    fn change_signal(&mut self, fleet: &mut Fleet, kind: SignalType, speed: i32, is_hung: bool) -> Option<String> {
+        let Selection::Signal(id) = self.selection else { return None };
+        let network = fleet.network();
+        let signal = network.signals().get(&id)?;
+        let changed = TrackSignal { kind, ..*signal };
+        let is_same = (kind, speed) == (signal.kind, signal.speed);
+        let mut problem = if is_same { None } else { fleet.find_stopping_problem(id) };
+        if kind == SignalType::Block && signal.kind != kind {
+            problem = problem.or_else(|| fleet.control().find_fault(&changed));
+        }
+        let place = network.nodes()[&signal.node_id];
+        if changed.is_main() && electrification::is_inside_neutral(network, &network.anchor_at_node(&place)) {
+            problem = problem.or_else(|| Some(IN_NEUTRAL.into()));
+        }
+        if problem.is_none() {
+            fleet.edit(|network| network.change_signal(id, kind, speed, is_hung));
+        }
+        problem
+    }
+
+    /// Returns why it cannot be done, if there is a reason worth telling.
+    fn turn_signal(&mut self, fleet: &mut Fleet) -> Option<String> {
+        let Selection::Signal(id) = self.selection.still_in(fleet) else { return None };
+        if !fleet.network().can_turn_signal(id) {
+            return None;
+        }
+        let problem = fleet.find_stopping_problem(id);
+        if problem.is_none() {
+            self.selection = Selection::Signal(fleet.edit(|network| network.turn_signal(id)).id);
+        }
+        problem
+    }
+
+    /// Returns why it cannot be done, if there is a reason.
+    fn remove_selected(&mut self, fleet: &mut Fleet) -> Option<String> {
+        match self.selection.still_in(fleet) {
+            Selection::Nothing => {}
+            Selection::Signal(id) => {
+                if let Some(problem) = fleet.find_stopping_problem(id) {
+                    return Some(problem);
+                }
+                fleet.edit(|network| network.remove_signal(id));
+            }
+            Selection::Train(id, _) => fleet.remove(id),
+            Selection::Platform(id) => fleet.edit(|network| network.remove_platform(id)),
+            Selection::Building(id) => fleet.edit(|network| network.remove_building(id)),
+        }
+        self.deselect();
+        None
+    }
+}
+
+/// What is under the mouse while no tool is chosen.
+fn describe(fleet: &Fleet, scene: &Scene) -> String {
+    let (network, ground) = (fleet.network(), scene.ground());
+    if let Some(train) = fleet.find(ground, TRAIN_PICK) {
+        return format!("{}. Klepnutím vybereš", train.name());
+    }
+    if let Some(signal) = find_signal(network, ground, scene.pick_range()) {
+        let name = crate::ui::name_of_signal(signal.kind);
+        return if signal.kind.is_speed_board() {
+            format!("{name}, {} km/h", signal.speed)
+        } else if signal.kind == SignalType::EtcsLocation {
+            name.into()
+        } else {
+            format!("{name}: {}", fleet.control().aspect_of(signal).describe())
+        };
+    }
+    let station = |id: i32| network.stations().get(&id).map(|station| &station.name);
+    if let Some(building) = find_building(network, ground)
+        && let Some(home) = station(building.station_id)
+    {
+        return format!("{}, stanice {home}. Klepnutím vybereš", building.kind.name());
+    }
+    if let Some(platform) = find_platform(network, ground)
+        && let Some(home) = station(platform.station_id)
+    {
+        return format!("Nástupiště {}, stanice {home}. Klepnutím vybereš", platform.number);
+    }
+    let sign = scene.signs.find_under(&scene.sight, scene.mouse);
+    sign.map_or_else(String::new, |sign| sign.describe().into())
+}
+
+/// Everything the player does with the mouse and the keyboard comes in here.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Hands<'w, 's> {
+    mouse: Res<'w, Mouse>,
+    buttons: Res<'w, ButtonInput<MouseButton>>,
+    codes: Res<'w, ButtonInput<KeyCode>>,
+    keys: MessageReader<'w, 's, KeyboardInput>,
+    interface: Res<'w, EguiWantsInput>,
+}
+
+impl Hands<'_, '_> {
+    fn is_ctrl(&self) -> bool {
+        self.codes.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    }
+
+    fn is_shift(&self) -> bool {
+        self.codes.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight])
+    }
+
+    fn scene<'a>(&self, mouse: Vec2, rig: &CameraRig, screen: Vec2, land: &'a Land) -> Scene<'a> {
+        Scene {
+            overheads: &land.overheads,
+            plants: &land.plants,
+            signs: &land.signs,
+            sight: rig.sight(screen),
+            mouse,
+            is_ctrl: self.is_ctrl(),
+            is_shift: self.is_shift(),
+        }
+    }
+}
+
+/// What stands on the map without being in the network.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Land<'w> {
+    overheads: Res<'w, Overheads>,
+    plants: Res<'w, Plants>,
+    signs: Res<'w, ElectricSigns>,
+}
+
+fn act(
+    mut hands: Hands,
+    mut tools: ResMut<Tools>,
+    mut railway: ResMut<Railway>,
+    mut wishes: ResMut<Wishes>,
+    mut interface: ResMut<Interface>,
+    (mut clock, mut saves, mut film): (ResMut<Clock>, ResMut<Saves>, ResMut<Film>),
+    view: Single<(&mut CameraRig, &Camera)>,
+    land: Land,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let (mut rig, camera) = view.into_inner();
+    let mut wishes = std::mem::take(&mut wishes.bypass_change_detection().0);
+    let game = railway.bypass_change_detection();
+    if film.is_on() {
+        direct(&mut film, &mut hands.keys, wishes, &game.fleet, &mut rig);
+        redraw.write(RequestRedraw);
+        return;
+    }
+    let mut has_acted = !wishes.is_empty();
+    // Drawing is only told of changes when there may be some.
+    let hand = tools.bypass_change_detection();
+    let selected = hand.selection;
+
+    if hands.interface.wants_keyboard_input() {
+        hands.keys.clear();
+    }
+    let is_ctrl = hands.is_ctrl();
+    for key in hands.keys.read().filter(|key| key.state == ButtonState::Pressed) {
+        match &key.logical_key {
+            Key::Escape => {
+                hand.go_back();
+                has_acted = true;
+            }
+            Key::Character(text) => {
+                let letter = text.chars().next().and_then(|letter| letter.to_uppercase().next()).unwrap_or(' ');
+                if let Some(wish) = wish_of_key(letter, is_ctrl, key.repeat, hand, &game.fleet) {
+                    wishes.push(wish);
+                    has_acted = true;
+                } else if letter == 'R' && !is_ctrl && !key.repeat {
+                    hand.vary();
+                    has_acted = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    for wish in wishes {
+        match wish {
+            Wish::SetTime(speed) => clock.set_speed(speed),
+            Wish::ToggleRoster => interface.toggle_roster(),
+            Wish::ShowNextTunnel => {
+                let tunnels = generate_tunnels(game.seed);
+                rig.jump_to(tunnels[hand.next_tunnel % tunnels.len()].portal, None);
+                hand.next_tunnel += 1;
+            }
+            Wish::Film => {
+                if let Selection::Train(id, _) = hand.selection.still_in(&game.fleet) {
+                    hand.set_mode(TrackMode::Off);
+                    film.start(id);
+                }
+            }
+            Wish::File(wish) => saves.perform(wish, game, hand, &mut interface, &mut rig),
+            wish => perform(wish, hand, game, &mut interface, &mut rig),
+        }
+    }
+
+    let on_map = hands.mouse.on_map();
+    if let Some(screen) = camera.logical_viewport_size() {
+        let scene = |mouse| hands.scene(mouse, &rig, screen, &land);
+        let fleet = &mut game.fleet;
+        if hands.buttons.just_pressed(MouseButton::Left)
+            && let Some(mouse) = on_map
+        {
+            let was_building = hand.is_building();
+            hand.click(fleet, &scene(mouse));
+            hand.drag_from = (!was_building && hand.is_building()).then_some(mouse);
+            has_acted = true;
+        }
+        if hands.buttons.just_released(MouseButton::Left) {
+            hand.release(fleet, hands.mouse.at().map(scene).as_ref());
+            has_acted = true;
+        } else if hand.plants.is_working()
+            && let Some(mouse) = on_map
+        {
+            has_acted |= hand.plants.drag(fleet, &scene(mouse), &hand.options);
+        }
+        if hands.buttons.just_pressed(MouseButton::Right) && on_map.is_some() {
+            hand.go_back();
+            has_acted = true;
+        }
+    }
+
+    hand.settle(&game.fleet);
+    if has_acted || hand.selection != selected {
+        tools.set_changed();
+        railway.set_changed();
+        redraw.write(RequestRedraw);
+    }
+}
+
+/// Does what the player wants while a film runs.
+fn direct(
+    film: &mut Film,
+    keys: &mut MessageReader<KeyboardInput>,
+    wishes: Vec<Wish>,
+    fleet: &Fleet,
+    rig: &mut CameraRig,
+) {
+    let mut is_over = false;
+    for key in keys.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
+        // By place, as the number row gives letters on a Czech keyboard.
+        if let Some(shot) = SHOT_KEYS.iter().position(|code| *code == key.key_code) {
+            film.show(Shot::ALL[shot]);
+        }
+        is_over |= match &key.logical_key {
+            Key::Escape => true,
+            Key::Character(text) => text.eq_ignore_ascii_case("k"),
+            _ => false,
+        };
+    }
+    for wish in wishes {
+        match wish {
+            Wish::Shoot(shot) => film.show(shot),
+            Wish::LeaveFilm => is_over = true,
+            _ => {}
+        }
+    }
+    if is_over {
+        if let Some(train) = film.train().and_then(|id| fleet.trains().get(&id)) {
+            rig.jump_to(fleet.stances_of(train)[0].middle(), None);
+        }
+        film.stop();
+    }
+}
+
+fn wish_of_key(letter: char, is_ctrl: bool, is_repeated: bool, tools: &Tools, fleet: &Fleet) -> Option<Wish> {
+    if is_ctrl {
+        return match letter {
+            'Z' => Some(Wish::Undo),
+            'S' if !is_repeated => Some(Wish::File(FileWish::SaveAgain)),
+            _ => None,
+        };
+    }
+    if is_repeated {
+        return None;
+    }
+    let has_engine = matches!(tools.selection.still_in(fleet), Selection::Train(id, _) if fleet.train(id).is_powered());
+    match letter {
+        'F' => Some(Wish::ToggleRoster),
+        'H' => Some(Wish::ShowNextTunnel),
+        'K' => Some(Wish::Film),
+        _ => {
+            let tool = mode::every_tool().find(|tool| tool.key == letter)?;
+            (!tool.mode.is_errand() || has_engine).then_some(Wish::Toggle(tool.mode))
+        }
+    }
+}
+
+fn perform(wish: Wish, tools: &mut Tools, game: &mut Railway, interface: &mut Interface, rig: &mut CameraRig) {
+    let fleet = &mut game.fleet;
+    let train = match tools.selection.still_in(fleet) {
+        Selection::Train(id, _) => Some(id),
+        _ => None,
+    };
+    let problem = match wish {
+        Wish::ChangeSignal { kind, speed, is_hung } => tools.change_signal(fleet, kind, speed, is_hung),
+        Wish::TurnSignal => tools.turn_signal(fleet),
+        Wish::RemoveSelected => tools.remove_selected(fleet),
+        _ => None,
+    };
+    if let Some(problem) = problem {
+        interface.refuse(problem, tools.selection);
+    }
+    match (wish, train) {
+        (Wish::Toggle(mode), _) => tools.toggle(mode),
+        (Wish::Undo, _) => tools.undo(fleet),
+        (Wish::Deselect, _) => tools.deselect(),
+        (Wish::RenameStation(id, name), _) if fleet.network().stations().contains_key(&id) => {
+            fleet.edit(|network| network.rename_station(id, &name));
+        }
+        (Wish::ShowCar(id, car), _) if fleet.trains().contains_key(&id) => {
+            tools.set_mode(TrackMode::Off);
+            tools.selection = Selection::Train(id, Some(car));
+            let train = fleet.train(id);
+            let index = train.cars().iter().position(|c| c.id == car).unwrap_or(0);
+            rig.jump_to(fleet.stances_of(train)[index].middle(), None);
+        }
+        (Wish::PickCar(index), Some(id)) => {
+            tools.selection = Selection::Train(id, fleet.train(id).cars().get(index).map(|car| car.id));
+        }
+        (Wish::Uncouple(index), Some(id)) if find_uncoupling_problem(fleet.train(id)).is_none() => {
+            // What cannot be parted now stays as it is.
+            let _ = fleet.uncouple(id, index);
+        }
+        (Wish::CallOn, Some(id)) => fleet.call_on(id),
+        (Wish::StopTrain, Some(id)) => fleet.stop(id),
+        _ => {}
+    }
+}

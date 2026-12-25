@@ -85,6 +85,9 @@ pub enum Seen {
     Within(f32),
     /// Stands for things that are left out this far away.
     Beyond(f32),
+    Between(f32, f32),
+    /// Tells the player something, which has no place in a film.
+    FromAbove,
 }
 
 /// One of the places where a model is repeated.
@@ -129,12 +132,15 @@ pub enum Look {
 pub struct Part {
     pub look: Look,
     pub seen: Seen,
+    /// How far away it is made out in a film, if that is different. It is measured to the nearest
+    /// end of the part then, not to its middle.
+    pub in_film: Option<Seen>,
     pub has_shadow: bool,
 }
 
 impl Part {
     pub fn own(paint: Paint, shape: Shape) -> Self {
-        Self { look: Look::Own(paint, shape), seen: Seen::Always, has_shadow: true }
+        Self { look: Look::Own(paint, shape), seen: Seen::Always, in_film: None, has_shadow: true }
     }
 
     /// All that was built for one place.
@@ -147,11 +153,15 @@ impl Part {
     }
 
     pub fn crowd(model: &'static Model, places: Vec<Place>, crowd: Crowd) -> Self {
-        Self { look: Look::Shared(model, places, crowd), seen: Seen::Always, has_shadow: true }
+        Self { look: Look::Shared(model, places, crowd), seen: Seen::Always, in_film: None, has_shadow: true }
     }
 
     pub fn seen(self, seen: Seen) -> Self {
         Self { seen, ..self }
+    }
+
+    pub fn in_film(self, seen: Seen) -> Self {
+        Self { in_film: Some(seen), ..self }
     }
 
     /// For things that are too low or too thin for a shadow that would be noticed.

@@ -6,23 +6,51 @@ use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::time::{TimeSystems, TimeUpdateStrategy};
 use bevy::window::RequestRedraw;
+use bevy::winit::{UpdateMode, WinitSettings};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+/// Seconds without a frame while nothing changes.
+pub const LONGEST_WAIT: f32 = 60.0;
 /// Drawing runs a frame or two behind the game.
-const FRAMES_AFTER: u32 = 5;
+pub const FRAMES_AFTER: u32 = 5;
 
 /// Whether shaders are still being made. The game and the drawing, which run side by side, share it.
 #[derive(Resource, Clone, Default)]
-struct IsPreparing(Arc<AtomicBool>);
+pub struct IsPreparing(Arc<AtomicBool>);
+
+impl IsPreparing {
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// Seconds until something has to be done again even if the player does nothing.
+#[derive(Resource)]
+pub struct NextFrame(f32);
+
+impl Default for NextFrame {
+    fn default() -> Self {
+        Self(LONGEST_WAIT)
+    }
+}
+
+impl NextFrame {
+    /// Asks for a frame after so many seconds at the latest. It has to be asked for again in every frame.
+    pub fn within(&mut self, seconds: f32) {
+        self.0 = self.0.min(seconds);
+    }
+}
 
 pub struct RedrawPlugin;
 
 impl Plugin for RedrawPlugin {
     fn build(&self, app: &mut App) {
         let is_preparing = IsPreparing::default();
-        app.insert_resource(is_preparing.clone()).add_systems(Last, keep_drawing);
+        app.insert_resource(is_preparing.clone())
+            .init_resource::<NextFrame>()
+            .add_systems(Last, (keep_drawing, set_alarm));
         add_clock(app);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
@@ -43,12 +71,23 @@ fn look_for_shaders(cache: Res<PipelineCache>, is_preparing: Res<IsPreparing>) {
     is_preparing.0.store(cache.waiting_pipelines().next().is_some(), Ordering::Relaxed);
 }
 
+/// Sets how long the game may sleep.
+pub fn set_alarm(mut next_frame: ResMut<NextFrame>, mut settings: ResMut<WinitSettings>) {
+    let wait = Duration::from_secs_f32(std::mem::take(&mut *next_frame).0);
+    let settings = settings.bypass_change_detection();
+    for mode in [&mut settings.focused_mode, &mut settings.unfocused_mode] {
+        if let UpdateMode::Reactive { wait: until, .. } = mode {
+            *until = wait;
+        }
+    }
+}
+
 fn keep_drawing(
     is_preparing: Res<IsPreparing>,
     mut frames_drawn: Local<u32>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    if is_preparing.0.load(Ordering::Relaxed) {
+    if is_preparing.get() {
         *frames_drawn = 0;
     }
     if *frames_drawn < FRAMES_AFTER {

@@ -1,11 +1,15 @@
 //! An orthographic camera that looks down at a point on the ground.
 //! WASD pans, the scroll wheel zooms, Q and E turn the view by 90 degrees.
 
+use crate::film::Film;
+use crate::mouse::Mouse;
 use bevy::camera::{Exposure, ScalingMode};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::render::view::{DebandDither, Tonemapping};
 use bevy::window::RequestRedraw;
+use bevy_egui::input::EguiWantsInput;
+use glam::Affine3A;
 use sim::math::lerp;
 use sim::tile_grid::TileGrid;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
@@ -63,6 +67,11 @@ impl CameraRig {
     /// Metres of view height.
     pub fn size(&self) -> f32 {
         self.size
+    }
+
+    /// What is to the right on the screen.
+    pub fn right(&self) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * Vec3::X
     }
 
     /// Where the view is heading.
@@ -126,6 +135,11 @@ impl CameraRig {
         Transform::from_translation(focus + rotation * Vec3::Z * DISTANCE).with_rotation(rotation)
     }
 
+    /// What is seen where on a screen of this size.
+    pub fn sight(&self, screen: Vec2) -> Sight {
+        Sight { camera: self.transform().compute_affine(), size: self.size, screen }
+    }
+
     fn projection(&self) -> Projection {
         Projection::Orthographic(OrthographicProjection {
             near: 1.0,
@@ -134,6 +148,47 @@ impl CameraRig {
             ..OrthographicProjection::default_3d()
         })
     }
+}
+
+/// Turns places on the screen, in pixels of the interface, into places on the map and back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sight {
+    camera: Affine3A,
+    size: f32,
+    screen: Vec2,
+}
+
+impl Sight {
+    pub fn metres_per_pixel(&self) -> f32 {
+        self.size / self.screen.y
+    }
+
+    /// The ground that is seen there.
+    pub fn ground_at(&self, pixel: Vec2) -> Vec2 {
+        let from_middle = (pixel - self.screen / 2.0) * self.metres_per_pixel();
+        let from = self.camera.transform_point3(Vec3::new(from_middle.x, -from_middle.y, 0.0));
+        let ahead = self.camera.transform_vector3(Vec3::NEG_Z);
+        let hit = from - ahead * (from.y / ahead.y);
+        Vec2::new(hit.x, hit.z)
+    }
+
+    /// Where a place in the world is seen.
+    pub fn pixel_of(&self, place: Vec3) -> Vec2 {
+        let seen = self.camera.inverse().transform_point3(place);
+        self.screen / 2.0 + Vec2::new(seen.x, -seen.y) / self.metres_per_pixel()
+    }
+
+    /// Metres from the camera, measured the way it looks.
+    pub fn depth_of(&self, place: Vec3) -> f32 {
+        -self.camera.inverse().transform_point3(place).z
+    }
+}
+
+/// From a point to the nearest one between two others.
+pub fn distance_to_line(point: Vec2, from: Vec2, to: Vec2) -> f32 {
+    let along = to - from;
+    let part = if along == Vec2::ZERO { 0.0 } else { (point - from).dot(along) / along.length_squared() };
+    point.distance(from + along * part.clamp(0.0, 1.0))
 }
 
 pub struct CameraRigPlugin;
@@ -172,19 +227,30 @@ fn steer(
     keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
     time: Res<Time<Real>>,
+    (mouse, interface, film): (Res<Mouse>, Res<EguiWantsInput>, Res<Film>),
     mut rig: Single<&mut CameraRig>,
     mut scrolled: Local<f32>,
     mut was_panning: Local<bool>,
 ) {
+    if film.is_on() {
+        wheel.clear();
+        return;
+    }
+    let is_writing = interface.wants_keyboard_input();
     let axis = |negative, positive| f32::from(keys.pressed(positive)) - f32::from(keys.pressed(negative));
     let direction = Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyW, KeyCode::KeyS));
     let is_panning = direction != Vec2::ZERO && !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let is_panning = is_panning && !is_writing;
     if is_panning {
         let seconds = if *was_panning { time.delta_secs() } else { time.delta_secs().min(FIRST_FRAME) };
         rig.pan(direction.clamp_length_max(1.0), seconds);
     }
     *was_panning = is_panning;
 
+    if mouse.on_map().is_none() {
+        // It scrolls lists there.
+        wheel.clear();
+    }
     for turn in wheel.read() {
         *scrolled -= match turn.unit {
             MouseScrollUnit::Line => turn.y,
@@ -196,6 +262,9 @@ fn steer(
         *scrolled = scrolled.fract();
     }
 
+    if is_writing {
+        return;
+    }
     if keys.just_pressed(KeyCode::KeyQ) {
         rig.rotate_quarter(-1);
     }
@@ -206,10 +275,20 @@ fn steer(
 
 fn follow(
     time: Res<Time<Real>>,
+    film: Res<Film>,
+    mut was_filming: Local<bool>,
     rig: Single<(&mut CameraRig, &mut Transform, &mut Projection)>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let (mut rig, mut transform, mut projection) = rig.into_inner();
+    if film.is_on() {
+        *was_filming = true;
+        return;
+    }
+    if std::mem::take(&mut *was_filming) {
+        // The camera has been elsewhere.
+        rig.is_settled = false;
+    }
     if rig.ease(time.delta_secs()) {
         *transform = rig.transform();
         *projection = rig.projection();
@@ -264,6 +343,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_mouse_finds_what_is_seen_under_it() {
+        let mut rig = CameraRig::default();
+        rig.jump_to(Vec2::new(120.0, -45.0), Some(200.0));
+        let sight = rig.sight(Vec2::new(1000.0, 500.0));
+        assert!(sight.ground_at(Vec2::new(500.0, 250.0)).distance(rig.focus) < 0.05);
+        for pixel in [Vec2::new(10.0, 20.0), Vec2::new(900.0, 480.0)] {
+            let ground = sight.ground_at(pixel);
+            assert!(sight.pixel_of(Vec3::new(ground.x, 0.0, ground.y)).distance(pixel) < 0.1, "{ground}");
+        }
+        // What is further up on the screen is further away.
+        let depth = |pixel| {
+            let ground = sight.ground_at(pixel);
+            sight.depth_of(Vec3::new(ground.x, 0.0, ground.y))
+        };
+        assert!(depth(Vec2::new(500.0, 100.0)) > depth(Vec2::new(500.0, 400.0)));
     }
 
     #[test]

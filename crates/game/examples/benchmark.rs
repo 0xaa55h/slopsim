@@ -1,6 +1,7 @@
 //! Measures the largest station there is with the frame rate uncapped, from near to far:
 //! cargo run --example benchmark
 
+#[allow(dead_code, reason = "each example uses other parts of it")]
 mod common;
 
 use bevy::prelude::*;

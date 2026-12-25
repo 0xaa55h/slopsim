@@ -4,4 +4,5 @@ pub mod electric_signs;
 pub mod signal_model;
 mod view;
 
-pub use view::{SIDE_OFFSET, SignalsPlugin, place_for};
+pub use signal_model::SignalLook;
+pub use view::{ElectricSigns, SIDE_OFFSET, SignalsPlugin, foot_of, place_for};

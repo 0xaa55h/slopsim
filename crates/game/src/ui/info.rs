@@ -1,0 +1,367 @@
+//! The window that describes what is selected and lets the player change it.
+
+use super::Interface;
+use super::consist::{Clicked, Consist};
+use super::pictures::Pictures;
+use super::signal_settings::{name_of_signal, signal_settings};
+use super::theme::{GOING, IVORY, MUTED, STANDING, WAITING, small_font, text_font};
+use super::widgets::{Button, ROW_HEIGHT, Written, column, cut_text, entry, explain, note, paragraph, row};
+use super::window::Window;
+use crate::tools::{Selection, SignalWish, Tools, TrackMode, Wish, distance, metres};
+use bevy_egui::egui::{Color32, Context, Id, Sense, Ui, vec2};
+use sim::math::sum;
+use sim::signals::{SPEED_ON_SIGHT, SignalType, TrackSignal};
+use sim::stations::{NamedStation, Platform};
+use sim::tracks::Catenary;
+use sim::trains::{Fleet, Train, Vehicle, find_uncoupling_problem};
+use std::iter;
+
+const WIDTH: f32 = 300.0;
+/// Pixels per metre of the vehicles.
+const PICTURE_SCALE: f32 = 3.4;
+/// A value in the table of a train.
+const VALUE_WIDTH: f32 = 180.0;
+
+pub struct Info<'a> {
+    pub pictures: &'a Pictures,
+    pub tools: &'a Tools,
+    pub fleet: &'a Fleet,
+    pub wishes: &'a mut Vec<Wish>,
+}
+
+impl Info<'_> {
+    pub fn show(mut self, ctx: &Context, interface: &mut Interface) {
+        let fleet = self.fleet;
+        let network = fleet.network();
+        let selection = self.tools.selection();
+        let station_of = |id: i32| network.stations().get(&id);
+        let is_closed = match selection {
+            Selection::Nothing => return,
+            Selection::Signal(id) => {
+                let Some(signal) = network.signals().get(&id) else { return };
+                let title = name_of_signal(signal.kind);
+                self.window(ctx, title, |info, ui| info.show_signal(ui, signal, interface))
+            }
+            Selection::Train(id, car) => {
+                let Some(train) = fleet.trains().get(&id) else { return };
+                let car = train.cars().iter().position(|each| Some(each.id) == car);
+                let is_new = interface.shown != Some(selection);
+                self.window(ctx, &train.name(), |info, ui| info.show_train(ui, train, car, is_new))
+            }
+            Selection::Platform(id) => {
+                let Some(platform) = network.platforms().get(&id) else { return };
+                let Some(station) = station_of(platform.station_id) else { return };
+                let Platform { number, width, .. } = platform;
+                let facts = format!("{:.0} m, šířka {}. ", platform.length(), metres(*width));
+                self.show_station(ctx, station, &format!("Nástupiště {number}"), &facts, interface)
+            }
+            Selection::Building(id) => {
+                let Some(building) = network.buildings().get(&id) else { return };
+                let Some(station) = station_of(building.station_id) else { return };
+                self.show_station(ctx, station, building.kind.name(), "", interface)
+            }
+        };
+        interface.shown = Some(selection);
+        if is_closed {
+            self.wishes.push(Wish::Deselect);
+        }
+    }
+
+    fn window(&mut self, ctx: &Context, title: &str, add: impl FnOnce(&mut Self, &mut Ui)) -> bool {
+        let pictures = self.pictures;
+        Window { name: "Info", title, is_on_right: true }.show(ctx, pictures, |ui| add(self, ui))
+    }
+
+    /// Buttons side by side. Returns the one that was clicked.
+    fn buttons<const N: usize>(&mut self, ui: &mut Ui, buttons: [(Button, Wish); N]) {
+        row(ui, 2.0, ROW_HEIGHT, |ui| {
+            for (button, wish) in buttons {
+                if button.show(ui).clicked() {
+                    self.wishes.push(wish);
+                }
+            }
+        });
+    }
+
+    fn show_signal(&mut self, ui: &mut Ui, signal: &TrackSignal, interface: &mut Interface) {
+        let (network, control) = (self.fleet.network(), self.fleet.control());
+        if !signal.kind.is_speed_board() && signal.kind != SignalType::EtcsLocation {
+            let aspect = format!("Návěst: {}", control.aspect_of(signal).describe());
+            paragraph(ui, &aspect, text_font(), IVORY, WIDTH);
+        }
+        // Remembers the speed of lights while the player looks at boards.
+        let is_same = interface.signal.is_some_and(|(id, wish)| {
+            id == signal.id && (wish.kind, wish.speed(), wish.is_hung) == (signal.kind, signal.speed, signal.is_hung)
+        });
+        let mut wish = interface.signal.filter(|_| is_same).map_or_else(|| SignalWish::of(signal), |(_, wish)| wish);
+        let before = wish;
+        signal_settings(ui, self.pictures, "Selected", 8, &mut wish);
+        if wish != before {
+            self.wishes.push(Wish::ChangeSignal { kind: wish.kind, speed: wish.speed(), is_hung: wish.is_hung });
+        }
+        interface.signal = Some((signal.id, wish));
+
+        let width = ui.min_rect().width().max(WIDTH);
+        let is_routed = control.routes().iter().any(|route| {
+            let ends_here = |travel| network.signal_at_end(travel).is_some_and(|end| end.id == signal.id);
+            route.start_signal == Some(signal.id) || route.path.iter().any(|travel| ends_here(*travel))
+        });
+        if is_routed {
+            let warning = "Vede tudy postavená cesta. Změna typu nebo směru ji může zrušit.";
+            paragraph(ui, warning, small_font(), MUTED, width);
+        }
+        let refusal = interface.refusal(Selection::Signal(signal.id)).map(|(problem, left)| {
+            ui.ctx().request_repaint_after(left);
+            problem.to_owned()
+        });
+        if let Some(fault) = refusal.or_else(|| control.find_fault(signal)) {
+            paragraph(ui, &fault, text_font(), WAITING, width);
+        }
+        let can_turn = network.can_turn_signal(signal.id);
+        let why = if can_turn { "" } else { "Pro opačný směr už tu jedno návěstidlo stojí" };
+        self.buttons(
+            ui,
+            [
+                (Button::text("TurnSignal", "Otočit směr").enabled(can_turn).tooltip(why), Wish::TurnSignal),
+                (Button::text("RemoveSignal", "Odstranit"), Wish::RemoveSelected),
+            ],
+        );
+    }
+
+    fn show_train(&mut self, ui: &mut Ui, train: &Train, car: Option<usize>, is_new: bool) {
+        let fleet = self.fleet;
+        let (state, color) = state_of(train, fleet.distance_left(train));
+        paragraph(ui, &state, text_font(), color, WIDTH);
+        let consist = Consist {
+            name: "Selected",
+            cars: train.cars(),
+            scale: PICTURE_SCALE,
+            width: WIDTH,
+            help: "",
+            marked: car,
+            shows_marked: is_new,
+            couplers: Some(find_uncoupling_problem(train)),
+        };
+        match consist.show(ui, self.pictures) {
+            Some(Clicked::Car(i)) => self.wishes.push(Wish::PickCar(i)),
+            Some(Clicked::Coupler(i)) => self.wishes.push(Wish::Uncouple(i)),
+            None => {}
+        }
+        if let Some(car) = car.map(|i| &train.cars()[i]) {
+            let galley = cut_text(ui, &format!("Vůz {}: {}", car.id, car.vehicle.name()), small_font(), MUTED, WIDTH);
+            let (_, rect) = ui.allocate_space(vec2(WIDTH, galley.size().y.ceil()));
+            ui.painter().galley(rect.min, galley, MUTED);
+        }
+        note(ui, &facts_of(train.cars().iter().map(|car| car.vehicle)));
+        if train.is_powered() {
+            show_table(ui, &statistics_of(train, fleet));
+        }
+        if train.trip().is_some_and(sim::trains::Trip::may_call_on) {
+            let tooltip = format!(
+                "Kolej za návěstidlem je obsazená. Vlak na ni vjede podle rozhledu, nejvýš {SPEED_ON_SIGHT} km/h, a zastaví před stojícími vozy"
+            );
+            let button = Button::text("CallOnTrain", "Vjezd na přivolávací návěst").tooltip(&tooltip);
+            self.buttons(ui, [(button, Wish::CallOn)]);
+        }
+        let errand = |name, text, tooltip, mode| {
+            let button = Button::text(name, text).tooltip(tooltip);
+            (button.pressed(self.tools.mode() == mode).enabled(train.is_powered()), Wish::Toggle(mode))
+        };
+        let can_stop = train.trip().is_some_and(|trip| !trip.is_cancelled);
+        let stop = Button::text("StopTrain", "Zrušit cestu").tooltip("Vlak zastaví a uvolní postavené cesty");
+        let buttons = [
+            errand(
+                "SendTrain",
+                "Naplánovat cestu",
+                "Pak klepni na kolej, návěstidlo nebo nástupiště (J)",
+                TrackMode::Destination,
+            ),
+            errand(
+                "CoupleTrain",
+                "Zapřáhnout",
+                "Pak klepni na stojící vozy. Vlak k nim dojede a zapřáhne je (U)",
+                TrackMode::Couple,
+            ),
+            (stop.enabled(can_stop), Wish::StopTrain),
+        ];
+        self.buttons(ui, buttons);
+        self.buttons(
+            ui,
+            [
+                (Button::text("FilmTrain", "Filmový pohled").tooltip("Sleduj vlak kamerou (K)"), Wish::Film),
+                (Button::text("RemoveTrain", "Odstranit"), Wish::RemoveSelected),
+            ],
+        );
+    }
+
+    /// `thing` is the platform or building of it that was clicked.
+    fn show_station(
+        &mut self,
+        ctx: &Context,
+        station: &NamedStation,
+        thing: &str,
+        facts: &str,
+        interface: &mut Interface,
+    ) -> bool {
+        let network = self.fleet.network();
+        let platforms = network.platforms().values().filter(|platform| platform.station_id == station.id).count();
+        let buildings = network.buildings().values().filter(|building| building.station_id == station.id).count();
+        let facts = format!("{facts}Ve stanici nástupišť: {platforms}, budov: {buildings}");
+        // While the player writes, the old name must not come back.
+        let is_writing = ctx.memory(|memory| memory.has_focus(Id::new("StationName")));
+        if !is_writing || interface.station.as_ref().is_none_or(|(id, _)| *id != station.id) {
+            interface.station = Some((station.id, station.name.clone()));
+        }
+        self.window(ctx, &format!("Stanice {}", station.name), |info, ui| {
+            paragraph(ui, thing, text_font(), IVORY, WIDTH);
+            let Some((id, name)) = &mut interface.station else { return };
+            let written = entry(ui, "StationName", name, "Název stanice", NamedStation::LONGEST_NAME, WIDTH);
+            let rect = ui.min_rect();
+            let line = bevy_egui::egui::Rect::from_min_max(rect.left_bottom() - vec2(0.0, ROW_HEIGHT), rect.max);
+            let over = ui.interact(line, Id::new("StationNameHelp"), Sense::HOVER);
+            explain(&over, "Přepiš a potvrď Enterem. Název se ukáže na cedulích nástupišť i na budově");
+            if !matches!(written, Written::Not) {
+                info.wishes.push(Wish::RenameStation(*id, name.trim().to_owned()));
+            }
+            note(ui, &facts);
+            info.buttons(ui, [(Button::text("RemovePlace", "Odstranit"), Wish::RemoveSelected)]);
+        })
+    }
+}
+
+/// What a train is doing, in a few words, and in the colour a signal would show it.
+pub fn state_of(train: &Train, left: f32) -> (String, Color32) {
+    let color = if train.speed() > 0.0 {
+        GOING
+    } else if train.trip().is_some() {
+        WAITING
+    } else {
+        STANDING
+    };
+    (describe(train, left), color)
+}
+
+pub fn describe(train: &Train, left: f32) -> String {
+    let speed = (train.speed() * 3.6).round();
+    match train.trip() {
+        None => train.notice().unwrap_or("Stojí").into(),
+        Some(trip) if trip.is_cancelled => format!("Zastavuje, {speed} km/h"),
+        Some(trip) if train.speed() == 0.0 => match &trip.problem {
+            Some(problem) => format!("Čeká: {}", begun_small(problem)),
+            None => "Rozjíždí se".into(),
+        },
+        Some(_) => format!("{speed} km/h, do cíle {}", distance(left)),
+    }
+}
+
+/// For use inside a sentence.
+pub fn begun_small(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect())
+}
+
+/// Length, weight and top speed of a train.
+pub fn facts_of(vehicles: impl Iterator<Item = Vehicle> + Clone) -> String {
+    let Some(speed) = vehicles.clone().map(|vehicle| vehicle.top_speed).min() else { return "Prázdný vlak".into() };
+    let length = sum(vehicles.clone().map(|vehicle| vehicle.length));
+    let mass = sum(vehicles.map(|vehicle| vehicle.mass));
+    format!("{length:.0} m, {} t, nejvýš {speed} km/h", mass.round())
+}
+
+/// Only what there is something to say about.
+fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
+    let network = fleet.network();
+    let left = fleet.distance_left(train);
+    let mut facts = vec![("Povolená rychlost", format!("{} km/h", train.allowed_speed()))];
+    let next = fleet.next_signal(train).map_or("Žádná".into(), |next| {
+        let aspect = fleet.control().aspect_of(&next.signal).describe();
+        format!("{aspect}, {}", distance(next.distance.max(0.0)))
+    });
+    facts.push(("Další návěst", next));
+    if let Some(trip) = train.trip() {
+        let destination = &trip.destination;
+        let target = destination.couple_to.and_then(|id| fleet.trains().get(&id));
+        let end = trip.path.last().and_then(|travel| network.signal_at_end(*travel));
+        let place = if let Some(target) = target {
+            target.name()
+        } else if let Some(number) = destination.platform_number {
+            match destination.station_id.and_then(|id| network.stations().get(&id)) {
+                Some(station) => format!("{}, nástupiště {number}", station.name),
+                None => format!("Nástupiště {number}"),
+            }
+        } else if destination.node_id.is_none() {
+            "Místo na trati".into()
+        } else {
+            end.map_or("Konec koleje", |end| name_of_signal(end.kind)).into()
+        };
+        facts.push(("Cíl", place));
+        if train.speed() > 1.0 {
+            facts.push(("Dojezd", format!("asi za {}", time(left / train.speed()))));
+        }
+    }
+    if train.driven() > 0.0 {
+        facts.push(("Ujeto", format!("{} za {}", distance(train.driven()), time(train.driving_time()))));
+    }
+    if train.driving_time() > 0.0 {
+        let speed = train.driven() / train.driving_time() * 3.6;
+        facts.push(("Průměrná rychlost", format!("{speed:.0} km/h")));
+    }
+    let power = match train.needed_supply() {
+        None => "Nafta".into(),
+        Some(_) if fleet.has_power(train) => "Z troleje".into(),
+        Some(_) if train.speed() > 0.0 => "Sběrač stažený, jede setrvačností".into(),
+        Some(supply) => format!("Bez proudu, potřebuje trolej {supply}"),
+    };
+    facts.push(("Napájení", power));
+    facts.push(("Výkon a tah", format!("{:.0} kW, {:.0} kN", train.power(), train.pull())));
+    if let Some(step) = train.way().last() {
+        let equipment = network.segment(step.travel.segment_id).equipment;
+        let wire = if equipment.catenary == Catenary::None { "bez troleje" } else { equipment.catenary.voltage() };
+        let etcs = if equipment.etcs { ", ETCS" } else { "" };
+        facts.push(("Kolej pod vlakem", format!("{wire}{etcs}")));
+    }
+    facts
+}
+
+fn time(seconds: f32) -> String {
+    let whole = seconds.round() as i64;
+    let (hours, minutes, seconds) = (whole / 3600, whole / 60 % 60, whole % 60);
+    if hours == 0 { format!("{minutes}:{seconds:02}") } else { format!("{hours}:{minutes:02}:{seconds:02}") }
+}
+
+fn show_table(ui: &mut Ui, facts: &[(&str, String)]) {
+    const GAP: f32 = 12.0;
+    let small = |ui: &Ui, text: &str| ui.painter().layout_no_wrap(text.into(), small_font(), MUTED);
+    let widest = iter::once(0.0).chain(facts.iter().map(|(name, _)| small(ui, name).size().x)).fold(0.0, f32::max);
+    let width = VALUE_WIDTH.max(WIDTH - widest.ceil() - GAP);
+    column(ui, 0.0, |ui| {
+        for (name, value) in facts {
+            let name = small(ui, name);
+            // Some aspects have long names.
+            let value = ui.painter().layout(value.clone(), text_font(), IVORY, width);
+            let (_, rect) = ui.allocate_space(vec2(widest.ceil() + GAP + width, value.size().y.ceil()));
+            let middle = ((rect.height() - name.size().y) / 2.0).round();
+            ui.painter().galley(rect.min + vec2(0.0, middle), name, MUTED);
+            ui.painter().galley(rect.min + vec2(widest.ceil() + GAP, 0.0), value, IVORY);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sim::trains::ALL_VEHICLES;
+
+    #[test]
+    fn times_are_short() {
+        assert_eq!(time(59.6), "1:00");
+        assert_eq!(time(3725.0), "1:02:05");
+        assert_eq!(begun_small("Čeká na cestu"), "čeká na cestu");
+    }
+
+    #[test]
+    fn an_empty_train_has_no_facts() {
+        assert_eq!(facts_of(iter::empty()), "Prázdný vlak");
+        assert!(facts_of(ALL_VEHICLES[..2].iter().copied()).ends_with("km/h"));
+    }
+}

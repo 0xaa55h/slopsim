@@ -32,7 +32,7 @@ const WHEEL_RADIUS: f32 = 0.625;
 const WHEEL_CENTRE: f32 = 0.75;
 const FRAME_BOTTOM: f32 = 0.99;
 const FRAME_TOP: f32 = 1.41;
-const WALL_TOP: f32 = 3.30;
+pub(super) const WALL_TOP: f32 = 3.30;
 const ROOF_TOP: f32 = 3.80;
 const DECK_TOP: f32 = 3.70;
 /// Between the cabs, where the roof is grey and lower.
@@ -63,6 +63,12 @@ const LIT: Color = Color::srgb(1.0, 0.97, 0.85);
 const TAIL_LIT: Color = Color::srgb(0.95, 0.10, 0.08);
 const UNLIT: Color = Color::srgb(0.55, 0.57, 0.58);
 const TAIL_UNLIT: Color = Color::srgb(0.38, 0.16, 0.15);
+
+/// Half width and half length of the body at a height.
+pub(super) fn cab_at(height: f32) -> (f32, f32) {
+    let level = shell::level_at(height);
+    (level.width, level.length)
+}
 
 pub fn build(livery: Livery) -> VehicleModel {
     static BOGIE: LazyLock<Model> = LazyLock::new(|| ModelBuilder::make(build_bogie));
