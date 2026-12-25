@@ -1,5 +1,6 @@
 //! Moves trains by what the signals, boards and track ahead of them allow.
 
+use super::dispatcher::stops;
 use super::power_supply::Gap;
 use super::train::SwitchLimit;
 use super::{Fleet, Train, TrainStep, Trip};
@@ -27,7 +28,8 @@ const KMH_PER_MS: f32 = 3.6;
 const SHUNTING_WITHIN: f32 = 200.0;
 const SHUNTING_SPEED: i32 = 40;
 const WALK_WITHIN: f32 = 12.0;
-const WALK_SPEED: i32 = 8;
+// SŽ D1, article 237.
+const WALK_SPEED: i32 = 5;
 
 // Rolling resistance slows a train that coasts through a neutral section.
 const COASTING: f32 = 0.02;
@@ -147,8 +149,12 @@ impl Fleet {
         let path = &trip.path;
         let mut limits = Vec::new();
         let mut line = train.line_speed;
-        let is_shunting = trip.destination.couple_to.is_some();
-        let mut horizon = braking_distance(train.speed) + 50.0 + if is_shunting { SHUNTING_WITHIN } else { 0.0 };
+        let shunting = self.shunting_part(trip);
+        if trip.is_shunting {
+            limits.push((0.0, train.shunting_speed()));
+        }
+        let is_to_couple = trip.destination.couple_to.is_some();
+        let mut horizon = braking_distance(train.speed) + 50.0 + if is_to_couple { SHUNTING_WITHIN } else { 0.0 };
         // It has to know what is beyond a neutral section before it comes there.
         if let Some(gap) = neutral.first() {
             horizon = horizon.max(braking_distance(train.speed) + RUN_UP + gap.to + 50.0);
@@ -168,7 +174,7 @@ impl Fleet {
                 }
                 if !is_last || at - STOP_BEFORE < trip.stop {
                     // On sight a train goes as far as there is room.
-                    let is_last = train.is_on_sight && other.trip.is_none();
+                    let is_last = (train.is_on_sight || trip.is_shunting) && other.trip.is_none() && !is_to_couple;
                     return Outlook { free: start + at - STOP_BEFORE, is_last, limits };
                 }
             }
@@ -182,7 +188,7 @@ impl Fleet {
 
             let next = path[i + 1];
             let signal = network.signal_at_end(path[i]);
-            let main = signal.filter(|s| s.is_main());
+            let main = signal.filter(|s| stops(s, i + 1, shunting));
             let is_blocked = main.is_some_and(|s| !self.is_clear(trip, s, i + 1))
                 || !control.is_connected(path[i], next)
                 || (control.occupied().contains(&next.segment_id) && !train.is_on(next.segment_id));
@@ -199,6 +205,9 @@ impl Fleet {
             }
             if limit > 0 {
                 limits.push((ahead, limit));
+            }
+            if shunting == Some(i + 1) {
+                limits.push((ahead, train.shunting_speed()));
             }
             if ahead > horizon {
                 return Outlook { free: f32::INFINITY, is_last: false, limits };
@@ -217,6 +226,7 @@ impl Fleet {
         train.switches.retain(|s| s.end > -length);
         while trip.path.len() > 1 && train.front > self.length_of(trip.path[0]) {
             train.front -= self.length_of(trip.path[0]);
+            trip.is_shunting = matches!(self.shunting_part(trip), Some(0 | 1));
             let signal = self.network().signal_at_end(trip.path[0]);
             trip.path.remove(0);
             match signal {
@@ -242,6 +252,9 @@ impl Fleet {
         train.section_speed = 0;
         train.may_section_rise = false;
         train.is_on_sight = control.is_calling_on(signal);
+        if trip.is_shunting {
+            return;
+        }
         let speed = control.speed_at(signal);
         if train.is_on_sight {
             // Up to the next main signal.
@@ -316,7 +329,8 @@ impl Fleet {
             let Some(signal) = self.network().signal_at_end(*travel).filter(|s| s.is_main()) else {
                 continue;
             };
-            if self.is_clear(trip, signal, i + 1) {
+            let is_white = self.control().route_from(signal.id).is_some_and(|route| route.is_shunting);
+            if !is_white && self.is_clear(trip, signal, i + 1) {
                 train.section_speed = faster(train.section_speed, self.control().speed_at(signal));
             }
             return;

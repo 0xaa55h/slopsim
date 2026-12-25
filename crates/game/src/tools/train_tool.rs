@@ -8,7 +8,7 @@ use super::scene::{Ghost, Preview, Scene, TRAIN_PICK};
 use super::signal_tool::find_end;
 use sim::math::direction;
 use sim::tracks::{TrackCurve, TrackNetwork, TrackPosition, TrackTravel};
-use sim::trains::{Destination, Fleet, Train, TripPlan};
+use sim::trains::{Destination, Fleet, Train, TripKind, TripPlan};
 
 #[derive(Debug, Default)]
 pub struct TrainTool {
@@ -64,7 +64,7 @@ impl TrainTool {
 /// True if the train is on its way.
 pub fn send(fleet: &mut Fleet, id: i32, mode: TrackMode, scene: &Scene) -> bool {
     match plan_to(fleet, fleet.train(id), mode, scene) {
-        Some(plan) if plan.is_valid() => fleet.send(id, &plan.destination).is_valid(),
+        Some(plan) if plan.is_valid() => fleet.send_as(id, &plan.destination, plan.kind).is_valid(),
         _ => false,
     }
 }
@@ -111,7 +111,13 @@ pub fn preview_destination(fleet: &Fleet, id: i32, mode: TrackMode, scene: &Scen
         let station = station.map_or_else(String::new, |station| format!("{}, ", station.name));
         format!(", {station}nástupiště {number}")
     });
-    format!("{length}{place}{turn}. Klepnutím vlak vypravíš")
+    let other = |hint| if scene.is_shift { "" } else { hint };
+    match plan.kind {
+        TripKind::Train => format!("{length}{place}{turn}. Klepnutím vlak vypravíš{}", other(", se Shiftem na posun")),
+        TripKind::Shunting => {
+            format!("Posun, {length}{place}{turn}. Klepnutím vyrazí{}", other(", se Shiftem pojede jako vlak"))
+        }
+    }
 }
 
 /// A trip to the vehicles under the mouse, to a signal, track end or platform near it, or else to the
@@ -138,7 +144,10 @@ fn plan_to(fleet: &Fleet, train: &Train, mode: TrackMode, scene: &Scene) -> Opti
 
     let mut first: Option<TripPlan> = None;
     for destination in destinations.iter().flatten() {
-        let plan = fleet.plan_trip(train.id(), destination);
+        let mut plan = fleet.plan_trip(train.id(), destination);
+        if scene.is_shift && !plan.path.is_empty() {
+            plan = fleet.plan_trip_as(train.id(), destination, plan.kind.other());
+        }
         // A signal may be for the other direction only, then the train can still stop there.
         if !plan.path.is_empty() {
             return Some(plan);

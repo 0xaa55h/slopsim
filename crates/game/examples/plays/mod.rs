@@ -2,14 +2,14 @@
 
 pub mod checks;
 
-use crate::common::player::Step::{self, Click, Hover, Point, Tap, Wait};
+use crate::common::player::Step::{self, Click, Hold, Hover, LetGo, Point, PointAt, Tap, Wait};
 use crate::common::player::{act, press, shoot, then};
 use crate::common::scenes::{self, build, lay, place};
 use bevy::prelude::*;
 use game::camera_rig::CameraRig;
 use game::film::Film;
 use game::railway::Railway;
-use game::tools::Tools;
+use game::tools::{Hint, Tools};
 use game::tracks::Overheads;
 use game::ui::Interface;
 use sim::math::right_of;
@@ -399,6 +399,68 @@ pub fn yard() -> Play {
         at(20.0, 15.0, 90.0),
         shoot("yard_coupled"),
         act(move |world| assert_eq!(fleet(world).train(shunter).cars().len(), 5, "the wagons are coupled")),
+    ];
+    (railway, steps)
+}
+
+/// Shunting to a signal with the hints for it, and the sign it must not pass.
+pub fn shunting() -> Play {
+    let mut railway = build(|network| {
+        let plain = TrackEquipment::default();
+        lay(network, (-600.0, 0.0), (600.0, 0.0), plain);
+        lay(network, (-100.0, 0.0), (0.0, 10.0), plain);
+        signal(network, -300.0, 0.0, SignalType::Entry, 1.0);
+        signal(network, -20.0, 0.0, SignalType::Shunting, 1.0);
+        signal(network, 150.0, 0.0, SignalType::Exit, 1.0);
+    });
+    let train = place(&mut railway, (-180.0, 0.0), true, &[&trains::KOCOUR]);
+    let told = |text: &'static str| {
+        act(move |world| {
+            let hint = &world.resource::<Hint>().text;
+            assert!(hint.contains(text), "{text:?} is not in {hint:?}");
+        })
+    };
+    let steps = vec![
+        zoom(-5),
+        look_at(-100.0, 0.0),
+        Wait(0.5),
+        click_on(train),
+        press("SendTrain"),
+        Point(Vec2::new(-20.0, 0.0)),
+        Wait(0.3),
+        told("Posun, "),
+        told("se Shiftem pojede jako vlak"),
+        shoot("shunting_hint"),
+        Hold(KeyCode::ShiftLeft),
+        Wait(0.3),
+        told("Klepnutím vlak vypravíš"),
+        LetGo(KeyCode::ShiftLeft),
+        Point(Vec2::new(150.0, 0.0)),
+        Wait(0.3),
+        told("se Shiftem na posun"),
+        Hold(KeyCode::ShiftLeft),
+        Wait(0.3),
+        told("Posun, "),
+        Click(Vec2::new(150.0, 0.0)),
+        LetGo(KeyCode::ShiftLeft),
+        pass(60.0, move |fleet| fleet.train(train).speed() > 11.0),
+        act(move |world| assert!(fleet(world).train(train).trip().is_some_and(|trip| trip.is_shunting))),
+        shoot("shunting_under_way"),
+        pass(200.0, move |fleet| fleet.train(train).trip().is_none()),
+        press("SendTrain"),
+        look_at(-250.0, 0.0),
+        Wait(0.5),
+        Hold(KeyCode::ShiftLeft),
+        Point(Vec2::new(-275.0, 0.0)),
+        Wait(0.3),
+        told("Posun smí jen k označníku"),
+        LetGo(KeyCode::ShiftLeft),
+        Tap(KeyCode::Escape),
+        with_rig(|rig| rig.jump_to(Vec2::new(-250.0, 0.0), Some(12.0))),
+        PointAt(Vec3::new(-250.0, 0.8, -2.5)),
+        Wait(0.5),
+        told("Označník"),
+        shoot("shunting_limit_sign"),
     ];
     (railway, steps)
 }

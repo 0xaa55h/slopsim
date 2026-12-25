@@ -23,6 +23,7 @@ fn main() -> ExitCode {
         Some("station") => plays::station(),
         Some("land") => plays::land(),
         Some("yard") => plays::yard(),
+        Some("shunting") => plays::shunting(),
         Some("electric") => plays::electric(),
         Some("power") => plays::power(),
         Some("cabs") => plays::cabs(),

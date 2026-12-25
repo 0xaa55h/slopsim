@@ -85,6 +85,8 @@ pub enum RouteUse {
     Train,
     /// It may end on taken track.
     Shunting,
+    /// Shunting that goes on beyond the end of the route.
+    ShuntingThrough,
     /// Main signals call trains on where the track is taken.
     CallOn,
 }
@@ -362,7 +364,7 @@ impl Interlocking {
         own: &HashSet<i32>,
         usage: RouteUse,
     ) -> RoutePlan {
-        let is_shunting = usage == RouteUse::Shunting;
+        let is_shunting = matches!(usage, RouteUse::Shunting | RouteUse::ShuntingThrough);
         let mut routes = Vec::new();
         let mut from = start.copied();
         let mut leg = Vec::new();
@@ -379,7 +381,7 @@ impl Interlocking {
                     Some(signal) if !is_shunting && signal.is_automatic() => self.line_from(signal),
                     _ => Vec::new(),
                 };
-                let free = if is_shunting && is_last { leg.len() - 1 } else { leg.len() };
+                let free = if usage == RouteUse::Shunting && is_last { leg.len() - 1 } else { leg.len() };
                 let mut problem = self.find_conflict(&leg, &line, free, own);
                 let is_call_on =
                     problem.is_some() && usage == RouteUse::CallOn && from.is_some_and(|s| s.is_controlled());

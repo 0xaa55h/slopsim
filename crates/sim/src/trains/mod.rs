@@ -10,5 +10,5 @@ mod vehicle_type;
 
 pub use destination::{Destination, StopPoint};
 pub use fleet::{Fleet, NextSignal, SavedCar, SavedFleet, SavedLimit, SavedTrain, SavedTrip, find_uncoupling_problem};
-pub use train::{Car, Train, TrainStep, Trip, TripPlan};
+pub use train::{Car, Train, TrainStep, Trip, TripKind, TripPlan};
 pub use vehicle_type::*;

@@ -26,7 +26,7 @@ use crate::landscape::Plants;
 use crate::mouse::Mouse;
 use crate::railway::Railway;
 use crate::saves::{FileWish, Saves};
-use crate::signals::ElectricSigns;
+use crate::signals::{ElectricSigns, LimitSigns};
 use crate::tracks::{Overheads, TracksSystems};
 use crate::ui::Interface;
 use bevy::input::ButtonState;
@@ -39,7 +39,7 @@ use scene::{Preview, Scene, TRAIN_PICK};
 use signal_tool::{IN_NEUTRAL, SignalTool, find_signal};
 use sim::map::generate_tunnels;
 use sim::math::min_by_key;
-use sim::signals::{SignalType, TrackSignal};
+use sim::signals::{LimitSign, SignalType, TrackSignal};
 use sim::tracks::electrification;
 use sim::trains::{Fleet, find_uncoupling_problem};
 use station_tool::{StationTool, find_building, find_platform};
@@ -429,8 +429,11 @@ fn describe(fleet: &Fleet, scene: &Scene) -> String {
     {
         return format!("Nástupiště {}, stanice {home}. Klepnutím vybereš", platform.number);
     }
-    let sign = scene.signs.find_under(&scene.sight, scene.mouse);
-    sign.map_or_else(String::new, |sign| sign.describe().into())
+    if let Some(sign) = scene.signs.find_under(&scene.sight, scene.mouse) {
+        return sign.describe().into();
+    }
+    let limit = scene.limits.find_under(&scene.sight, scene.mouse);
+    limit.map_or_else(String::new, |_| LimitSign::describe().into())
 }
 
 /// Everything the player does with the mouse and the keyboard comes in here.
@@ -457,6 +460,7 @@ impl Hands<'_, '_> {
             overheads: &land.overheads,
             plants: &land.plants,
             signs: &land.signs,
+            limits: &land.limits,
             sight: rig.sight(screen),
             mouse,
             is_ctrl: self.is_ctrl(),
@@ -471,6 +475,7 @@ struct Land<'w> {
     overheads: Res<'w, Overheads>,
     plants: Res<'w, Plants>,
     signs: Res<'w, ElectricSigns>,
+    limits: Res<'w, LimitSigns>,
 }
 
 fn act(

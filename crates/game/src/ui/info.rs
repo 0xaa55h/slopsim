@@ -13,7 +13,7 @@ use sim::math::sum;
 use sim::signals::{SPEED_ON_SIGHT, SignalType, TrackSignal};
 use sim::stations::{NamedStation, Platform};
 use sim::tracks::Catenary;
-use sim::trains::{Fleet, Train, Vehicle, find_uncoupling_problem};
+use sim::trains::{Fleet, Train, TripKind, Vehicle, find_uncoupling_problem};
 use std::iter;
 
 const WIDTH: f32 = 300.0;
@@ -250,6 +250,7 @@ pub fn describe(train: &Train, left: f32) -> String {
             Some(problem) => format!("Čeká: {}", begun_small(problem)),
             None => "Rozjíždí se".into(),
         },
+        Some(trip) if trip.is_shunting => format!("Posunuje, {speed} km/h, do cíle {}", distance(left)),
         Some(_) => format!("{speed} km/h, do cíle {}", distance(left)),
     }
 }
@@ -294,6 +295,12 @@ fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
         } else {
             end.map_or("Konec koleje", |end| name_of_signal(end.kind)).into()
         };
+        let kind = match (trip.is_shunting, trip.kind) {
+            (true, _) => "Posun",
+            (false, TripKind::Shunting) => "Vlak, ve stanici cíle posun",
+            (false, TripKind::Train) => "Vlak",
+        };
+        facts.push(("Jízda", kind.into()));
         facts.push(("Cíl", place));
         if train.speed() > 1.0 {
             facts.push(("Dojezd", format!("asi za {}", time(left / train.speed()))));

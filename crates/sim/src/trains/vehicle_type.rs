@@ -64,6 +64,8 @@ pub struct VehicleType {
     /// Whether the next car of a fixed unit belongs at its front or rear end. Such cars are never uncoupled.
     pub is_joined_ahead: bool,
     pub is_joined_behind: bool,
+    /// It has a cab without being powered.
+    pub is_control_car: bool,
     /// The cars behind this one, if it is the first of a unit. They are put in a train together.
     pub trailing: &'static [Vehicle],
 }
@@ -75,6 +77,12 @@ impl VehicleType {
 
     pub fn is_powered(&self) -> bool {
         self.power > 0.0
+    }
+
+    /// Whether a train can be driven from there with this end leading.
+    pub fn has_cab_at(&self, front: bool) -> bool {
+        let is_joined = if front { self.is_joined_ahead } else { self.is_joined_behind };
+        (self.is_powered() || self.is_control_car) && !is_joined
     }
 
     /// Whether it is a locomotive that goes without a wire.
@@ -153,6 +161,7 @@ const PLAIN: VehicleType = VehicleType {
     purpose: "",
     is_joined_ahead: false,
     is_joined_behind: false,
+    is_control_car: false,
     trailing: &[],
 };
 
@@ -356,6 +365,7 @@ static CONTROL_914: VehicleType = VehicleType {
     icon: "914_cd",
     mass: 18.0,
     is_joined_ahead: true,
+    is_control_car: true,
     purpose: "Řídicí vůz jednotky 814/914 s nízkou podlahou",
     ..REGIONOVA
 };

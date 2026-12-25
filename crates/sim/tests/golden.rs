@@ -5,8 +5,9 @@ use serde::de::DeserializeOwned;
 use sim::map::{Clearing, GRASS_SQUARE, Plant, PlantKind, Vegetation, WOOD_SQUARE};
 use sim::math::{Vec2, vec2};
 use sim::saves::SavedGame;
-use sim::tracks::{TrackTravel, overhead, path_finder};
-use sim::trains::{Destination, Fleet};
+use sim::signals::SignalType;
+use sim::tracks::{TrackPosition, TrackTravel, overhead, path_finder};
+use sim::trains::{BPEE, BREJLOVEC_CESKE_DRAHY, Destination, Fleet, TripKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SEED: i32 = 1;
@@ -358,4 +359,79 @@ fn a_loaded_game_goes_on_the_same() {
         assert_eq!(known, shown.keys().collect(), "row {row}");
         assert_eq!(follower.shown, shown, "signals in row {row}");
     }
+}
+
+/// A locomotive sent for a wagon gets there from everywhere, past all kinds of signals.
+#[test]
+fn wagons_are_fetched_all_over_a_station() {
+    let base = load("jihlava_start");
+    let tracks: Vec<i32> = base.network().segments().values().filter(|s| s.curve.length > 60.0).map(|s| s.id).collect();
+    let (mut fetched, mut shunted) = (0, 0);
+    for case in 0..150 {
+        let mut fleet = load("jihlava_start");
+        for id in fleet.trains().keys().copied().collect::<Vec<_>>() {
+            fleet.remove(id);
+        }
+        let middle_of = |fleet: &Fleet, i: usize| {
+            let segment = &fleet.network().segments()[&tracks[i % tracks.len()]];
+            TrackPosition { segment_id: segment.id, distance: segment.curve.length / 2.0 }
+        };
+        let (from, to) = (middle_of(&fleet, case * 7), middle_of(&fleet, case * 31 + 5));
+        let engine = fleet.place(from, case % 2 == 0, &[&BREJLOVEC_CESKE_DRAHY]);
+        let (Ok(engine), Ok(wagon)) = (engine, fleet.place(to, true, &[&BPEE])) else { continue };
+        let plan = fleet.plan_coupling(engine, wagon);
+        if !plan.is_valid() {
+            // It would have to change direction on the way.
+            continue;
+        }
+        fleet.send(engine, &plan.destination);
+        let mut is_shunting = false;
+        for _ in 0..12000 {
+            fleet.advance(0.1);
+            if fleet.trains().len() == 1 {
+                break;
+            }
+            is_shunting |= fleet.train(engine).trip().is_some_and(|trip| trip.is_shunting);
+        }
+        let problem = fleet.trains()[&engine].trip().and_then(|trip| trip.problem.as_deref());
+        assert_eq!(fleet.trains().len(), 1, "from {from:?} to {to:?}: {problem:?}");
+        assert!(fleet.control().routes().is_empty(), "no route is left");
+        fetched += 1;
+        shunted += is_shunting as i32;
+    }
+    assert!(fetched > 20 && shunted > 10, "{fetched} fetched, {shunted} of them by shunting");
+}
+
+#[test]
+fn every_shunting_signal_can_be_shunted_to() {
+    let mut fleet = load("jihlava_start");
+    for id in fleet.trains().keys().copied().collect::<Vec<_>>() {
+        fleet.remove(id);
+    }
+    let network = fleet.network();
+    let is_shunting = |t: &TrackTravel| network.signal_at_end(*t).is_some_and(|s| s.kind == SignalType::Shunting);
+    let ways = network.segments().keys().flat_map(|id| [true, false].map(|forward| TrackTravel::new(*id, forward)));
+    let before: Vec<TrackTravel> = ways.filter(is_shunting).collect();
+    let mut arrived = 0;
+    for last in before {
+        // Back from the signal to where an engine has room.
+        let mut from = last;
+        for _ in 0..12 {
+            let back = fleet.network().continuations(from.reversed());
+            from = back.first().map_or(from, |t| t.reversed());
+        }
+        let place = TrackPosition { segment_id: from.segment_id, distance: fleet.network().length_of(from) / 2.0 };
+        let Ok(engine) = fleet.place(place, from.forward, &[&BREJLOVEC_CESKE_DRAHY]) else { continue };
+        let node = fleet.network().node_at_end(last).id;
+        let plan = fleet.send(engine, &Destination::joint(node));
+        if plan.is_valid() && plan.kind == TripKind::Shunting {
+            for _ in 0..6000 {
+                fleet.advance(0.1);
+            }
+            assert!(fleet.train(engine).trip().is_none(), "{:?}", fleet.train(engine).trip());
+            arrived += 1;
+        }
+        fleet.remove(engine);
+    }
+    assert!(arrived > 12, "{arrived} arrived");
 }

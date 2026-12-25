@@ -6,6 +6,7 @@ mod electrification;
 mod laying;
 mod power;
 mod saves;
+mod shunting;
 mod signals;
 mod station;
 mod stations;

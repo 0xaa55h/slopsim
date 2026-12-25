@@ -3,7 +3,7 @@
 use super::glow::Glow;
 use crate::camera_rig::Sight;
 use crate::landscape::Plants;
-use crate::signals::{ElectricSigns, SignalLook};
+use crate::signals::{ElectricSigns, LimitSigns, SignalLook};
 use crate::tracks::Overheads;
 use bevy::ecs::resource::Resource;
 use glam::{Affine3A, Vec2};
@@ -24,6 +24,7 @@ pub struct Scene<'a> {
     pub overheads: &'a Overheads,
     pub plants: &'a Plants,
     pub signs: &'a ElectricSigns,
+    pub limits: &'a LimitSigns,
     pub sight: Sight,
     /// In pixels of the interface.
     pub mouse: Vec2,

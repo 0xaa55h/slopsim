@@ -1,7 +1,7 @@
 //! Keeps the models of signals up to date, and marks set routes and occupied track.
 
-use super::electric_signs;
 use super::signal_model::{HANGER_DEPTH, MAST_DEPTH, SignalLook, SignalModel};
+use super::{electric_signs, limit_signs};
 use crate::camera_rig::Sight;
 use crate::lights::Flashing;
 use crate::model::{Part, Seen};
@@ -14,7 +14,9 @@ use crate::tracks::{Ends, Overheads, TracksSystems, place, sweep};
 use bevy::prelude::*;
 use glam::Affine3A;
 use sim::math::{min_by_key, right_of};
-use sim::signals::{ElectricSign, Lamp, SignalAspect, TrackSignal, electric_signs as signs_for};
+use sim::signals::{
+    ElectricSign, Lamp, LimitSign, SignalAspect, TrackSignal, electric_signs as signs_for, limit_signs as limits_for,
+};
 use sim::stations::{ground_height_at, room_at};
 use sim::tracks::overhead::{POLE_OFFSET, SignalMount};
 use sim::tracks::{TrackCurve, TrackNetwork};
@@ -33,8 +35,10 @@ pub struct SignalsPlugin;
 
 impl Plugin for SignalsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ElectricSigns>()
-            .add_systems(Update, (show_signals, show_ribbons, show_electric_signs).after(TracksSystems));
+        app.init_resource::<ElectricSigns>().init_resource::<LimitSigns>().add_systems(
+            Update,
+            (show_signals, show_ribbons, show_electric_signs, show_limit_signs).after(TracksSystems),
+        );
     }
 }
 
@@ -214,5 +218,48 @@ fn show_electric_signs(
         scenery.remove(model);
     }
     *model = Some(scenery.add("ElectricSigns", electric_signs::build(&signs)));
+    shown.0 = signs;
+}
+
+/// All posts that end the stations for shunting now.
+#[derive(Resource, Default)]
+pub struct LimitSigns(Vec<LimitSign>);
+
+impl LimitSigns {
+    pub fn all(&self) -> &[LimitSign] {
+        &self.0
+    }
+
+    /// The post seen at a place on the screen, if any.
+    pub fn find_under(&self, sight: &Sight, mouse: Vec2) -> Option<&LimitSign> {
+        let away = |sign: &LimitSign| {
+            let middle = Vec3::from(limit_signs::place_of(sign).translation) + Vec3::Y * limit_signs::HEIGHT / 2.0;
+            sight.pixel_of(middle).distance(mouse)
+        };
+        let reach = (limit_signs::HEIGHT / 2.0 / sight.metres_per_pixel()).max(SIGN_PICK);
+        min_by_key(self.0.iter().filter(|sign| away(sign) <= reach), |sign| away(sign))
+    }
+}
+
+fn show_limit_signs(
+    railway: Res<Railway>,
+    mut scenery: Scenery,
+    mut model: Local<Option<Entity>>,
+    mut shown: ResMut<LimitSigns>,
+    mut built: Local<Option<Version>>,
+) {
+    let version = railway.network_version();
+    if *built == Some(version) {
+        return;
+    }
+    *built = Some(version);
+    let signs = limits_for::plan(railway.network());
+    if shown.0 == signs {
+        return;
+    }
+    if let Some(model) = model.take() {
+        scenery.remove(model);
+    }
+    *model = Some(scenery.add("LimitSigns", limit_signs::build(&signs)));
     shown.0 = signs;
 }

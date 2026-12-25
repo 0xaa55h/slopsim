@@ -2,8 +2,9 @@
 
 use super::driver::{STOP_BEFORE, braking_distance};
 use super::power_supply::Supply;
-use super::{Destination, Fleet, Train, Trip, TripPlan};
+use super::{Destination, Fleet, Train, Trip, TripKind, TripPlan};
 use crate::math::sum;
+use crate::signals::limit_signs::{borders, is_on_line};
 use crate::signals::{Interlocking, Route, RouteId, RouteUse, SignalType, TrackSignal};
 use crate::tracks::path_finder::{self, TrackPath};
 use crate::tracks::{TrackNetwork, TrackTravel};
@@ -28,7 +29,8 @@ struct Departure {
 }
 
 impl Fleet {
-    pub(super) fn plan_for(&self, train: &Train, destination: &Destination) -> TripPlan {
+    /// Without a kind it is the usual one for the destination.
+    pub(super) fn plan_for(&self, train: &Train, destination: &Destination, kind: Option<TripKind>) -> TripPlan {
         let refuse = |problem: String| TripPlan::refused(destination.clone(), problem);
         if !train.is_powered() {
             return refuse("Vlak nemá lokomotivu".into());
@@ -66,6 +68,14 @@ impl Fleet {
         let last = path[path.len() - 1];
         let stop = self.goal(last, destination);
         let length = length_of(&path, departure);
+        let border = self.find_border_problem(&path, stop);
+        let kind = if destination.couple_to.is_some() {
+            TripKind::Shunting
+        } else {
+            let is_to_shunt = destination.node_id.is_some()
+                && self.network().signal_at_end(last).is_some_and(|s| s.kind == SignalType::Shunting);
+            kind.unwrap_or(if is_to_shunt && border.is_none() { TripKind::Shunting } else { TripKind::Train })
+        };
         let problem = if destination.couple_to.is_some() {
             None
         } else if train.speed == 0.0 && path.len() == 1 && length < 0.5 {
@@ -74,11 +84,14 @@ impl Fleet {
             Some("Tam už vlak nestihne zabrzdit")
         } else if destination.node_id.is_none() && self.is_fouling(last, stop) {
             Some("Moc blízko výhybky, překážel by")
+        } else if kind == TripKind::Shunting {
+            border
         } else {
             None
         };
         TripPlan {
             destination: destination.clone(),
+            kind,
             stop,
             reverses: departure.reverses,
             length: if destination.couple_to.is_some() { length.max(0.0) } else { length },
@@ -86,6 +99,51 @@ impl Fleet {
             lacks_power: false,
             path,
         }
+    }
+
+    /// Why shunting must not go all along a way.
+    fn find_border_problem(&self, path: &[TrackTravel], stop: f32) -> Option<&'static str> {
+        let network = self.network();
+        let last = path.len() - 1;
+        if is_on_line(network, path[last]) {
+            return Some("Na trať se neposunuje");
+        }
+        // Before that it may leave a station, as a train.
+        let from = self.shunting_from(TripKind::Shunting, true, path).unwrap_or(path.len());
+        let is_passed = borders(network).any(|border| {
+            let at = path.iter().skip(from).position(|t| *t == border.travel).map(|i| from + i);
+            at.is_some_and(|at| at < last || stop > border.along)
+        });
+        is_passed.then_some("Posun smí jen k označníku")
+    }
+
+    /// The index in a way of the first segment on which a trip is shunting, or none if it is not up to
+    /// the end. `is_shunting` tells whether it is already.
+    fn shunting_from(&self, kind: TripKind, is_shunting: bool, path: &[TrackTravel]) -> Option<usize> {
+        if kind == TripKind::Train {
+            return None;
+        }
+        let network = self.network();
+        let mut from = is_shunting.then_some(0);
+        let mut is_inside = true;
+        for (i, pair) in path.windows(2).enumerate() {
+            let facing = network.signal_at_end(pair[0]);
+            let passed = network.signal_at_end(pair[1].reversed());
+            let is_line = |s: &TrackSignal| s.is_automatic();
+            if passed.is_some_and(|s| s.kind == SignalType::Entry || is_line(s)) || facing.is_some_and(is_line) {
+                (from, is_inside) = (None, false);
+            } else if facing.is_some_and(|s| s.kind == SignalType::Entry) {
+                (from, is_inside) = (None, true);
+            } else if is_inside && facing.is_some_and(TrackSignal::is_main) {
+                from = from.or(Some(i + 1));
+            }
+        }
+        from
+    }
+
+    /// The same for what is left of a trip.
+    pub(super) fn shunting_part(&self, trip: &Trip) -> Option<usize> {
+        self.shunting_from(trip.kind, trip.is_shunting, &trip.path)
     }
 
     /// Why there is no way to a destination.
@@ -156,8 +214,10 @@ impl Fleet {
         let mut distance = self.length_of(trip.path[0]) - train.front;
         let mut i = 0;
         while i + 1 < trip.path.len() && distance <= reach {
+            // It changes with the path.
+            let shunting = self.shunting_part(trip);
             let signal = self.network().signal_at_end(trip.path[i]).copied();
-            if let Some(signal) = signal.filter(TrackSignal::is_main)
+            if let Some(signal) = signal.filter(|s| stops(s, i + 1, shunting))
                 && !self.clear_signal(train, trip, &signal, i)
             {
                 return;
@@ -170,12 +230,15 @@ impl Fleet {
     /// Whether a signal lets a train go on along its path, from this index on.
     pub(super) fn is_clear(&self, trip: &Trip, signal: &TrackSignal, next: usize) -> bool {
         let control = self.control();
-        let leg = leg_from(self.network(), &trip.path, next);
+        let shunting = self.shunting_part(trip);
+        let leg = leg_from(self.network(), &trip.path, next, shunting);
         if signal.is_automatic() {
             return control.may_pass(signal) || self.may_draw_up(trip, leg);
         }
         (control.may_pass(signal) || control.is_calling_on(signal))
-            && control.route_from(signal.id).is_some_and(|route| leads(route, leg, is_to_couple(trip, leg)))
+            && control
+                .route_from(signal.id)
+                .is_some_and(|route| leads(route, leg, may_shunt(trip, leg, next, shunting)))
     }
 
     /// Whether a train may pass an automatic signal at stop because only the train to couple to is beyond it.
@@ -238,17 +301,19 @@ impl Fleet {
     /// Locks the way from where the train stands to the first main signal.
     fn set_off(&mut self, train: &Train, trip: &mut Trip) -> bool {
         let own: HashSet<i32> = train.segments().collect();
+        trip.is_shunting =
+            self.shunting_from(trip.kind, true, &trip.path) == Some(0) && !is_on_line(self.network(), trip.path[0]);
         let leg = self.leg_from(trip, 0);
         let needs_direction =
             trip.path.len() > 1 && self.network().signal_at_end(leg[0]).is_some_and(TrackSignal::is_automatic);
         // On its own piece of track there is nothing to lock, unless it needs the direction of a line.
         if leg.len() > 1 || needs_direction {
             let replaced = self.shunting_routes_along(&leg);
-            let usage = use_of(trip, &leg);
+            let usage = self.use_of(trip, &trip.path, 0, false);
             let mut plan = self.control_mut().replace_with_train_route(&replaced, &leg, &own, usage);
             if !plan.is_valid() && leg.len() > 1 && self.detour(train, trip, 0, None, &own) {
                 let leg = self.leg_from(trip, 0);
-                let usage = use_of(trip, &leg);
+                let usage = self.use_of(trip, &trip.path, 0, false);
                 plan = self.control_mut().set_train_route(None, &leg, &own, usage);
             }
             if !plan.is_valid() {
@@ -276,7 +341,7 @@ impl Fleet {
         routes
     }
 
-    /// Gets a main signal at the end of a path's segment to clear, if possible.
+    /// Gets a signal at the end of a path's segment to clear, if possible.
     fn clear_signal(&mut self, train: &Train, trip: &mut Trip, signal: &TrackSignal, at: usize) -> bool {
         let leg = self.leg_from(trip, at + 1);
         if signal.is_automatic() {
@@ -288,8 +353,9 @@ impl Fleet {
             return false;
         }
 
+        let shunting = self.shunting_part(trip);
         let mut route = self.control().route_from(signal.id).cloned();
-        if let Some(other) = route.take_if(|r| !leads(r, &leg, is_to_couple(trip, &leg))) {
+        if let Some(other) = route.take_if(|r| !leads(r, &leg, may_shunt(trip, &leg, at + 1, shunting))) {
             if let Some(own) = trip.routes.iter().position(|id| *id == other.id) {
                 trip.routes.remove(own);
                 self.control_mut().cancel(other.id);
@@ -309,14 +375,14 @@ impl Fleet {
         }
 
         let none = HashSet::new();
-        let usage = use_of(trip, &leg);
+        let usage = self.use_of(trip, &trip.path, at + 1, true);
         let mut plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
         if !plan.is_valid() && self.detour(train, trip, at, Some(signal), &train.segments().collect()) {
             let leg = self.leg_from(trip, at + 1);
-            let usage = use_of(trip, &leg);
+            let usage = self.use_of(trip, &trip.path, at + 1, true);
             plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
         }
-        if !plan.is_valid() && trip.destination.couple_to.is_none() {
+        if !plan.is_valid() && usage == RouteUse::Train && trip.destination.couple_to.is_none() {
             // Never on its own: that is for the player to allow.
             let leg = self.leg_from(trip, at + 1);
             if trip.called_on_at == Some(signal.id) {
@@ -388,12 +454,9 @@ impl Fleet {
                 return false;
             };
             let path = [kept, &found.travels].concat();
-            leg = leg_from(self.network(), &found.travels, 0).to_vec();
-            let usage = if trip.destination.couple_to.is_some() && leg.last() == found.travels.last() {
-                RouteUse::Shunting
-            } else {
-                RouteUse::Train
-            };
+            let shunting = self.shunting_from(trip.kind, trip.is_shunting, &path);
+            leg = leg_from(self.network(), &path, at + 1, shunting).to_vec();
+            let usage = self.use_of(trip, &path, if signal.is_some() { at + 1 } else { 0 }, signal.is_some());
             let plan = match signal {
                 Some(_) => self.control().plan_train_route(signal, &leg, &HashSet::new(), usage),
                 None => self.control().plan_train_route(None, &path[..=at + leg.len()], own, usage),
@@ -513,6 +576,8 @@ impl Fleet {
         let last = path[path.len() - 1];
         trip.stop = self.stop_on(last, &trip.destination).unwrap_or_else(|| self.length_of(last) - STOP_BEFORE);
         trip.path = path;
+        // It may lead out of the station now.
+        trip.is_shunting = trip.is_shunting && self.shunting_part(trip) == Some(0);
     }
 
     /// Whether a train standing here would be in the way of trains on a track that joins this one ahead.
@@ -529,7 +594,22 @@ impl Fleet {
     }
 
     fn leg_from(&self, trip: &Trip, start: usize) -> Vec<TrackTravel> {
-        leg_from(self.network(), &trip.path, start).to_vec()
+        leg_from(self.network(), &trip.path, start, self.shunting_part(trip)).to_vec()
+    }
+
+    /// How the leg of a way that starts there is to be set, behind a signal or from under the train.
+    fn use_of(&self, trip: &Trip, path: &[TrackTravel], start: usize, has_signal: bool) -> RouteUse {
+        let shunting = self.shunting_from(trip.kind, trip.is_shunting, path);
+        let is_last = start + leg_from(self.network(), path, start, shunting).len() == path.len();
+        if shunting.is_some_and(|from| start >= from) {
+            return if is_last { RouteUse::Shunting } else { RouteUse::ShuntingThrough };
+        }
+        match (is_last && trip.destination.couple_to.is_some(), has_signal) {
+            // The player has asked for just that.
+            (true, true) => RouteUse::CallOn,
+            (true, false) => RouteUse::Shunting,
+            (false, _) => RouteUse::Train,
+        }
     }
 }
 
@@ -547,22 +627,32 @@ fn cancel_routes(control: &mut Interlocking, trip: &mut Trip) {
     }
 }
 
-/// Whether this leg ends at the train to couple to. It is set as a shunting route, as those may end on taken track.
 fn is_to_couple(trip: &Trip, leg: &[TrackTravel]) -> bool {
     trip.destination.couple_to.is_some() && leg.last() == trip.path.last()
 }
 
-fn use_of(trip: &Trip, leg: &[TrackTravel]) -> RouteUse {
-    if is_to_couple(trip, leg) { RouteUse::Shunting } else { RouteUse::Train }
+/// Whether a shunting route will do for the leg that starts at this index.
+fn may_shunt(trip: &Trip, leg: &[TrackTravel], start: usize, shunting: Option<usize>) -> bool {
+    shunting.is_some_and(|from| start >= from) || is_to_couple(trip, leg)
 }
 
 fn leads(route: &Route, leg: &[TrackTravel], may_shunt: bool) -> bool {
     (may_shunt || !route.is_shunting) && route.path.starts_with(leg)
 }
 
-/// The part of a path up to the next main signal.
-fn leg_from<'a>(network: &TrackNetwork, path: &'a [TrackTravel], start: usize) -> &'a [TrackTravel] {
-    let rest = &path[start..];
-    let ends = |t: &TrackTravel| network.signal_at_end(*t).is_some_and(TrackSignal::is_main);
-    &rest[..rest.iter().position(ends).map_or(rest.len(), |last| last + 1)]
+/// Whether a signal can stop a train that goes on to this index of its way, and is shunting from another one on.
+pub(super) fn stops(signal: &TrackSignal, next: usize, shunting: Option<usize>) -> bool {
+    signal.is_main() || (signal.kind == SignalType::Shunting && shunting.is_some_and(|from| next >= from))
+}
+
+/// The part of a path up to the next signal that can stop the train.
+fn leg_from<'a>(
+    network: &TrackNetwork,
+    path: &'a [TrackTravel],
+    start: usize,
+    shunting: Option<usize>,
+) -> &'a [TrackTravel] {
+    let ends = |i: &usize| network.signal_at_end(path[*i]).is_some_and(|s| stops(s, i + 1, shunting));
+    let last = (start..path.len()).find(ends).unwrap_or(path.len() - 1);
+    &path[start..=last]
 }

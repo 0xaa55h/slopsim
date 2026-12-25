@@ -1,7 +1,7 @@
-use super::dispatcher::end_trip;
+use super::dispatcher::{end_trip, stops};
 use super::driver::{Progress, STOP_BEFORE, braking_distance};
 use super::train::SwitchLimit;
-use super::{Car, Destination, Stance, StopPoint, Train, TrainStep, Trip, TripPlan, Vehicle, vehicle_named};
+use super::{Car, Destination, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named};
 use crate::math::{Vec2, normalized, sum};
 use crate::signals::{Interlocking, TrackSignal};
 use crate::stations::BUFFER_STOP_REACH;
@@ -60,6 +60,11 @@ pub struct SavedLimit {
 #[serde(rename_all = "PascalCase")]
 pub struct SavedTrip {
     pub destination: Destination,
+    /// Left out if it is the usual one for the destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<TripKind>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_shunting: bool,
     pub path: Vec<TrackTravel>,
     pub stop: f32,
     pub problem: Option<String>,
@@ -72,7 +77,7 @@ pub struct SavedTrip {
     pub until_dispatch: f32,
 }
 
-/// The main signal a train comes to next.
+/// The signal that can stop a train next.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NextSignal {
     pub signal: TrackSignal,
@@ -169,6 +174,8 @@ impl Fleet {
         let index_of = |id| self.control.routes().iter().position(|r| r.id == id);
         let saved_trip = |trip: &Trip| SavedTrip {
             destination: trip.destination.clone(),
+            kind: Some(trip.kind).filter(|kind| *kind != known_kind(&trip.destination)),
+            is_shunting: trip.is_shunting,
             path: trip.path.clone(),
             stop: trip.stop,
             problem: trip.problem.clone(),
@@ -217,6 +224,7 @@ impl Fleet {
                 is_turned: c.is_turned,
             };
             let trip = known.trip.map(|trip| Trip {
+                is_shunting: trip.is_shunting,
                 problem: trip.problem,
                 is_started: trip.is_started,
                 is_cancelled: trip.is_cancelled,
@@ -224,7 +232,12 @@ impl Fleet {
                 called_on_at: trip.called_on_at,
                 routes: trip.routes.iter().map(|i| self.control.routes()[*i].id).collect(),
                 until_dispatch: trip.until_dispatch,
-                ..Trip::new(trip.destination, trip.path, trip.stop)
+                ..Trip::new(
+                    trip.destination.clone(),
+                    trip.kind.unwrap_or(known_kind(&trip.destination)),
+                    trip.path,
+                    trip.stop,
+                )
             });
             let mut train = Train::new(known.id, known.cars.into_iter().map(car).collect());
             train.steps = known.steps;
@@ -381,7 +394,7 @@ impl Fleet {
         } else if train.cars.len() + other.cars.len() > Self::MOST_VEHICLES {
             format!("Vlak smí mít nejvýš {} vozů", Self::MOST_VEHICLES)
         } else {
-            return self.plan_for(train, &destination);
+            return self.plan_for(train, &destination, None);
         };
         TripPlan::refused(destination, problem)
     }
@@ -476,11 +489,25 @@ impl Fleet {
 
     /// The way a train would take, without sending it there.
     pub fn plan_trip(&self, id: i32, destination: &Destination) -> TripPlan {
-        self.plan_for(&self.trains[&id], destination)
+        self.plan_for(&self.trains[&id], destination, None)
+    }
+
+    /// The same for a trip of a kind the player has chosen.
+    pub fn plan_trip_as(&self, id: i32, destination: &Destination, kind: TripKind) -> TripPlan {
+        self.plan_for(&self.trains[&id], destination, Some(kind))
     }
 
     pub fn send(&mut self, id: i32, destination: &Destination) -> TripPlan {
         let plan = self.plan_trip(id, destination);
+        self.follow_plan(id, plan)
+    }
+
+    pub fn send_as(&mut self, id: i32, destination: &Destination, kind: TripKind) -> TripPlan {
+        let plan = self.plan_trip_as(id, destination, kind);
+        self.follow_plan(id, plan)
+    }
+
+    fn follow_plan(&mut self, id: i32, plan: TripPlan) -> TripPlan {
         if !plan.is_valid() {
             return plan;
         }
@@ -490,7 +517,7 @@ impl Fleet {
         if plan.reverses {
             self.reverse(&mut train);
         }
-        train.trip = Some(Trip::new(plan.destination.clone(), plan.path.clone(), plan.stop));
+        train.trip = Some(Trip::new(plan.destination.clone(), plan.kind, plan.path.clone(), plan.stop));
         self.trains.insert(id, train);
         plan
     }
@@ -563,16 +590,17 @@ impl Fleet {
         (sum(before.iter().map(|t| self.length_of(*t))) + trip.stop - train.front).max(0.0)
     }
 
-    /// The main signal the train comes to next, or none if there is none.
+    /// The signal that can stop the train next, or none if there is none.
     pub fn next_signal(&self, train: &Train) -> Option<NextSignal> {
         let path = self.path_of(train);
+        let shunting = train.trip.as_ref().and_then(|trip| self.shunting_part(trip));
         let mut travel = path[0];
         let mut seen = HashSet::new();
         let mut distance = -train.front;
         let mut i = 1;
         while seen.insert(travel) {
             distance += self.length_of(travel);
-            if let Some(signal) = self.network().signal_at_end(travel).filter(|s| s.is_main()) {
+            if let Some(signal) = self.network().signal_at_end(travel).filter(|s| stops(s, i, shunting)) {
                 return Some(NextSignal { signal: *signal, distance });
             }
             travel = path.get(i).copied().or_else(|| self.control.next_on(travel))?;
@@ -816,6 +844,11 @@ impl Fleet {
     fn train_mut(&mut self, id: i32) -> &mut Train {
         self.trains.get_mut(&id).expect("there is such a train")
     }
+}
+
+/// The kind of a trip in a saved game that does not tell it.
+fn known_kind(destination: &Destination) -> TripKind {
+    if destination.couple_to.is_some() { TripKind::Shunting } else { TripKind::Train }
 }
 
 /// Why a train cannot be divided now, or none if it can.

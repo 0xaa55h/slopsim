@@ -4,6 +4,10 @@ use crate::signals::{RouteId, slower};
 use crate::tracks::TrackTravel;
 use serde::{Deserialize, Serialize};
 
+// In km/h.
+const SHUNTING_SPEED: i32 = 40;
+const PUSHING_SPEED: i32 = 30;
+
 /// Track under a train, and the speed in km/h allowed there when it came; 0 means no restriction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -20,10 +24,29 @@ pub(super) struct SwitchLimit {
     pub end: f32,
 }
 
+/// How a train goes to its destination (SŽ D1, article 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TripKind {
+    #[default]
+    Train,
+    /// Within the station of its destination. Up to there it is a train (article 238).
+    Shunting,
+}
+
+impl TripKind {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Train => Self::Shunting,
+            Self::Shunting => Self::Train,
+        }
+    }
+}
+
 /// A way for a train to a destination, or why it cannot go there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TripPlan {
     pub destination: Destination,
+    pub kind: TripKind,
     /// Starts with the segment under the leading end. Empty if there is no way.
     pub path: Vec<TrackTravel>,
     /// Metres along the last segment to where the leading end stops.
@@ -45,6 +68,7 @@ impl TripPlan {
     pub(super) fn refused(destination: Destination, problem: String) -> Self {
         Self {
             destination,
+            kind: TripKind::Train,
             path: Vec::new(),
             stop: 0.0,
             reverses: false,
@@ -78,6 +102,9 @@ impl Car {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trip {
     pub destination: Destination,
+    pub kind: TripKind,
+    /// It has come to the part of its way where it is shunting.
+    pub is_shunting: bool,
     /// What is left of it, from the segment under the leading end.
     pub path: Vec<TrackTravel>,
     /// Metres along the last segment of the path to where the leading end stops.
@@ -97,9 +124,11 @@ pub struct Trip {
 }
 
 impl Trip {
-    pub(super) fn new(destination: Destination, path: Vec<TrackTravel>, stop: f32) -> Self {
+    pub(super) fn new(destination: Destination, kind: TripKind, path: Vec<TrackTravel>, stop: f32) -> Self {
         Self {
             destination,
+            kind,
+            is_shunting: false,
             path,
             stop,
             problem: None,
@@ -242,7 +271,16 @@ impl Train {
     pub fn allowed_speed(&self) -> i32 {
         let steps = self.steps.iter().map(|s| s.limit);
         let switches = self.switches.iter().map(|s| s.speed);
-        steps.chain(switches).fold(slower(self.section_speed, self.top_speed), slower)
+        let speed = steps.chain(switches).fold(slower(self.section_speed, self.top_speed), slower);
+        let is_shunting = self.trip.as_ref().is_some_and(|trip| trip.is_shunting);
+        if is_shunting { slower(speed, self.shunting_speed()) } else { speed }
+    }
+
+    /// The most in km/h while shunting (SŽ D1, article 237): less if nobody drives from the leading vehicle.
+    pub fn shunting_speed(&self) -> i32 {
+        let leading = if self.is_reversed { self.cars.last() } else { self.cars.first() };
+        let has_cab = leading.is_some_and(|car| car.vehicle.has_cab_at(car.is_turned == self.is_reversed));
+        if has_cab { SHUNTING_SPEED } else { PUSHING_SPEED }
     }
 
     /// What became of the last trip.

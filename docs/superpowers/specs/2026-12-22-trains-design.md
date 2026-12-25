@@ -52,7 +52,7 @@ Timetables, reversing on the way, saving.
 ## Builder's calls
 
 - Turning a signal is refused where another already stands for that direction.
-- Trips use train routes even if they end at a shunting signal.
+- Trips to a shunting signal are shunting, see `2026-12-25-shunting-design.md`.
 - A train that sets off takes over a route the player has set from a shunting signal ahead, if it leads its way.
 
 ## Coupling and the driver's view

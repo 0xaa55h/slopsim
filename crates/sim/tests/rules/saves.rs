@@ -6,7 +6,7 @@ use sim::math::vec2;
 use sim::saves::{LONGEST_NAME, SaveError, SaveFolder, SavedGame, SavedView, clean_name};
 use sim::stations::{BuildingKind, PlatformWish, StationStyle, plan_building, plan_crosswalk, plan_platform};
 use sim::tracks::{Catenary, TrackEquipment, TrackNetwork};
-use sim::trains::{BPEE, Destination, ESO_ORIGINAL, Fleet, Vehicle, every_vehicle};
+use sim::trains::{BPEE, Destination, ESO_ORIGINAL, Fleet, TripKind, Vehicle, every_vehicle};
 use std::fmt::Write;
 
 const VIEW: SavedView = SavedView { focus: vec2(12.5, -3.0), size: 88.0 };
@@ -203,4 +203,15 @@ fn folder() {
     let names: Vec<String> = folder.list().into_iter().map(|f| f.name).collect();
     assert_eq!(names, ["jinam"], "and deleted");
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn shunting_goes_on_after_loading() {
+    let mut s = wired_station();
+    s.signal(-100.0, 0.0, 0.0, sim::signals::SignalType::Route);
+    s.signal(50.0, 0.0, 0.0, sim::signals::SignalType::Shunting);
+    let train = s.put(-900.0, true, &[&BPEE, &ESO_ORIGINAL]);
+    let there = Destination::joint(s.exit_main.node_id);
+    assert!(s.send_as(train, &there, TripKind::Shunting).is_valid());
+    compare(s, 3.0);
 }
