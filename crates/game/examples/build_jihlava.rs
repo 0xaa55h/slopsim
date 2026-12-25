@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sim::map::{Vegetation, WOOD_SQUARE, cell_of, square_at};
 use sim::math::{Rect, Vec2, max_by_key, right_of};
 use sim::saves::SavedGame;
-use sim::signals::{NamedTrack, SignalType, TrackSignal};
+use sim::signals::{NamedPlace, SignalType, TrackSignal};
 use sim::stations::{BuildingKind, PlatformWish, StationStyle, plan_building, plan_platform};
 use sim::tracks::{Catenary, Sleepers, TrackCurve, TrackEquipment, TrackNetwork, TrackNode, TrackSegment};
 use sim::trains::{self, Destination, Vehicle};
@@ -124,7 +124,7 @@ fn lay_track(network: &mut TrackNetwork, station: &Station, seed: i32) -> HashMa
     saved.nodes.extend(nodes);
     saved.segments.extend(segments);
     saved.signals.extend(signals);
-    let named_track = |(name, x, z): &(String, f32, f32)| NamedTrack { name: name.clone(), place: Vec2::new(*x, *z) };
+    let named_track = |(name, x, z): &(String, f32, f32)| NamedPlace { name: name.clone(), place: Vec2::new(*x, *z) };
     saved.track_names = station.tracks.iter().map(named_track).collect();
     network.load(saved);
     named

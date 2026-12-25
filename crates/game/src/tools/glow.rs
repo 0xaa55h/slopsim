@@ -18,16 +18,26 @@ pub enum Glow {
     Picked,
     /// Points at what is selected.
     Pointer,
+    /// The ground of the selected station, and the line around it.
+    Area,
+    AreaBorder,
+    /// The same of the others.
+    OtherArea,
+    OtherBorder,
 }
 
 impl Glow {
-    const ALL: [(Self, Color, bool); 6] = [
+    const ALL: [(Self, Color, bool); 10] = [
         (Self::Good, Color::srgba(0.3, 1.0, 0.45, 0.65), true),
         (Self::Bad, Color::srgba(1.0, 0.25, 0.2, 0.65), true),
         (Self::Guide, Color::srgba(0.35, 0.75, 1.0, 0.9), false),
         (Self::Standing, Color::srgba(0.35, 0.75, 1.0, 0.7), true),
         (Self::Picked, Color::srgba(1.0, 0.85, 0.2, 0.8), false),
         (Self::Pointer, Color::srgba(0.35, 0.8, 1.0, 0.95), false),
+        (Self::Area, Color::srgba(0.35, 0.75, 1.0, 0.2), false),
+        (Self::AreaBorder, Color::srgba(0.35, 0.8, 1.0, 0.95), false),
+        (Self::OtherArea, Color::srgba(0.95, 0.9, 0.75, 0.1), false),
+        (Self::OtherBorder, Color::srgba(0.95, 0.9, 0.75, 0.6), false),
     ];
 
     pub fn of(is_good: bool) -> Self {

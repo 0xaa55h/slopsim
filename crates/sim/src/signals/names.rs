@@ -1,17 +1,18 @@
 //! Names signals and tracks the way SŽ D1 does (articles 50, 87, 89, 91, 94, 101 and 215). The beginning of every line is its
 //! western end. What the player or the map has named keeps that name.
 
+use super::lines::{Chain, IN_LINE, Lines};
 use super::{SignalType, TrackSignal};
-use crate::math::{Vec2, max_by_key, right_of};
+use crate::math::{Vec2, right_of};
 use crate::tracks::{TrackNetwork, TrackTravel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f32::consts::PI;
 
-/// A name that somebody gave to the track at a place, whatever becomes of it.
+/// A name that somebody gave to a track or a station by a place on it, whatever becomes of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub struct NamedTrack {
+pub struct NamedPlace {
     pub name: String,
     pub place: Vec2,
 }
@@ -21,10 +22,6 @@ pub const LONGEST_SIGNAL_NAME: usize = 8;
 
 /// Metres from a named place within which its track is.
 const NAMED_WITHIN: f32 = 3.0;
-/// Track between switches is a numbered track from this length, or if a signal ends it.
-const LONG_TRACK: f32 = 100.0;
-/// Pieces of track that lie in one line, within so many metres, share a number.
-const IN_LINE: f32 = 2.5;
 /// Signals nearer to each other than this along the track stand side by side.
 const SIDE_BY_SIDE: f32 = 5.0;
 
@@ -51,26 +48,6 @@ impl Names {
     }
 }
 
-/// How a segment lies in its line.
-#[derive(Clone, Copy)]
-struct Course {
-    /// Towards the end of the line.
-    onward: TrackTravel,
-    /// Metres from the beginning of the line to the beginning of the segment.
-    from: f32,
-}
-
-/// Track without switches, in the direction of the line.
-struct Chain {
-    ways: Vec<TrackTravel>,
-    from: f32,
-    to: f32,
-    middle: Vec2,
-    has_signal: bool,
-    /// An entry signal, or another end of the station, is at one of its ends.
-    is_outermost: bool,
-}
-
 /// A signal, how trains come to it and where it stands in its line.
 struct Post<'a> {
     signal: &'a TrackSignal,
@@ -83,8 +60,7 @@ struct Post<'a> {
 
 struct Namer<'a> {
     network: &'a TrackNetwork,
-    courses: HashMap<i32, Course>,
-    regions: HashMap<i32, usize>,
+    lines: Lines<'a>,
     /// Segments under the places of given names.
     given: Vec<(i32, &'a str)>,
     names: Names,
@@ -92,21 +68,17 @@ struct Namer<'a> {
 
 impl<'a> Namer<'a> {
     fn new(network: &'a TrackNetwork) -> Self {
-        let segment_at = |named: &'a NamedTrack| {
+        let segment_at = |named: &'a NamedPlace| {
             network.find(named.place, NAMED_WITHIN).map(|place| (place.segment_id, named.name.as_str()))
         };
         let given = network.track_names().iter().filter_map(segment_at).collect();
-        let (courses, regions) = (HashMap::new(), HashMap::new());
-        let mut namer = Self { network, courses, regions, given, names: Names::default() };
-        namer.find_courses();
-        namer.find_regions();
-        namer
+        Self { network, lines: Lines::of(network), given, names: Names::default() }
     }
 
     fn name_all(mut self) -> Names {
         let mut regions: BTreeMap<usize, Vec<i32>> = BTreeMap::new();
         for segment in self.network.segments().keys() {
-            regions.entry(self.regions[segment]).or_default().push(*segment);
+            regions.entry(self.lines.regions[segment]).or_default().push(*segment);
         }
         for segments in regions.values() {
             self.name_tracks(segments);
@@ -115,78 +87,8 @@ impl<'a> Namer<'a> {
         self.names
     }
 
-    /// Follows every line from anywhere on it, and turns it so that it goes to the east.
-    fn find_courses(&mut self) {
-        let network = self.network;
-        for first in network.segments().keys() {
-            if self.courses.contains_key(first) {
-                continue;
-            }
-            let mut line: Vec<Course> = Vec::new();
-            let mut seen = HashSet::from([*first]);
-            let mut open = vec![Course { onward: TrackTravel::new(*first, true), from: 0.0 }];
-            while let Some(course) = open.pop() {
-                let to = course.from + network.length_of(course.onward);
-                let after =
-                    network.continuations(course.onward).into_iter().map(|next| Course { onward: next, from: to });
-                let before = network
-                    .continuations(course.onward.reversed())
-                    .into_iter()
-                    .map(|back| Course { onward: back.reversed(), from: course.from - network.length_of(back) });
-                open.extend(after.chain(before).filter(|next| seen.insert(next.onward.segment_id)));
-                line.push(course);
-            }
-            let across = line.iter().fold(Vec2::ZERO, |sum, course| sum + self.span(course.onward));
-            // One that goes north or south begins in the north.
-            let is_turned = across.x + across.y * 0.01 < 0.0;
-            if is_turned {
-                for course in &mut line {
-                    *course = Course {
-                        onward: course.onward.reversed(),
-                        from: -course.from - network.length_of(course.onward),
-                    };
-                }
-            }
-            let start = line.iter().map(|course| course.from).fold(f32::INFINITY, f32::min);
-            let courses = line.into_iter().map(|course| Course { from: course.from - start, ..course });
-            self.courses.extend(courses.map(|course| (course.onward.segment_id, course)));
-        }
-    }
-
-    /// Stations, and the lines between them, which entry and block signals part.
-    fn find_regions(&mut self) {
-        let network = self.network;
-        for first in network.segments().keys() {
-            if self.regions.contains_key(first) {
-                continue;
-            }
-            let region = self.regions.len();
-            self.regions.insert(*first, region);
-            let mut open = vec![*first];
-            while let Some(segment) = open.pop() {
-                for travel in [TrackTravel::new(segment, true), TrackTravel::new(segment, false)] {
-                    if self.is_border(travel) {
-                        continue;
-                    }
-                    for next in network.continuations(travel) {
-                        self.regions.entry(next.segment_id).or_insert_with(|| {
-                            open.push(next.segment_id);
-                            region
-                        });
-                    }
-                }
-            }
-        }
-    }
-
-    /// Whether a station or a block ends at the end of a segment.
-    fn is_border(&self, travel: TrackTravel) -> bool {
-        let signals = self.network.signals_at(self.network.node_at_end(travel).id);
-        signals.iter().any(|signal| signal.kind == SignalType::Entry || signal.is_automatic())
-    }
-
     fn name_tracks(&mut self, segments: &[i32]) {
-        let chains = self.chains_of(segments);
+        let chains = self.lines.chains_of(segments);
         if self.keep_given_names(&chains) {
             return;
         }
@@ -194,16 +96,13 @@ impl<'a> Namer<'a> {
         if !chains.iter().any(|chain| chain.has_signal) && chains.len() < 2 {
             return;
         }
-        let is_long = |chain: &&Chain| chain.has_signal || chain.to - chain.from >= LONG_TRACK;
-        let mut tracks: Vec<&Chain> = chains.iter().filter(|c| !c.is_outermost).filter(is_long).collect();
-        if tracks.is_empty() {
-            tracks = chains.iter().filter(|chain| chain.has_signal).collect();
-        }
+        let tracks = Lines::tracks_among(&chains);
         if tracks.is_empty() {
             return;
         }
-        let main = self.main_track(segments, &tracks);
-        let mut placed: Vec<(f32, &Chain)> = tracks.iter().map(|track| (self.beside(main, track), *track)).collect();
+        let main = self.lines.main_track(segments, &tracks);
+        let mut placed: Vec<(f32, &Chain)> =
+            tracks.iter().map(|track| (self.lines.beside(main, track), *track)).collect();
         placed.sort_by(|a, b| a.0.total_cmp(&b.0));
 
         // Those in one line, one after another.
@@ -255,105 +154,6 @@ impl<'a> Namer<'a> {
         is_any
     }
 
-    fn chains_of(&self, segments: &[i32]) -> Vec<Chain> {
-        let network = self.network;
-        // The next segment on the same track, unless there is a switch or the station ends.
-        let next = |way: TrackTravel| {
-            let next = network.only_continuation(way).filter(|_| !self.is_border(way))?;
-            network.only_continuation(next.reversed()).map(|_| next)
-        };
-        let mut chains = Vec::new();
-        let mut seen = HashSet::new();
-        for segment in segments {
-            if !seen.insert(*segment) {
-                continue;
-            }
-            let onward = self.courses[segment].onward;
-            let mut ways = vec![onward.reversed()];
-            while let Some(back) = next(ways[ways.len() - 1]).filter(|back| seen.insert(back.segment_id)) {
-                ways.push(back);
-            }
-            ways.reverse();
-            ways.iter_mut().for_each(|way| *way = way.reversed());
-            while let Some(on) = next(ways[ways.len() - 1]).filter(|on| seen.insert(on.segment_id)) {
-                ways.push(on);
-            }
-            let length: f32 = ways.iter().map(|way| network.length_of(*way)).sum();
-            let from = self.courses[&ways[0].segment_id].from;
-            let ends_track = |way: TrackTravel| {
-                let signal = network.signal_at_end(way).map(|signal| signal.kind);
-                matches!(signal, Some(SignalType::Exit | SignalType::Route | SignalType::EtcsStop))
-            };
-            chains.push(Chain {
-                from,
-                to: from + length,
-                middle: self.middle_of(&ways, length),
-                has_signal: ways.iter().any(|way| ends_track(*way) || ends_track(way.reversed())),
-                is_outermost: self.is_border(ways[0].reversed()) || self.is_border(ways[ways.len() - 1]),
-                ways,
-            });
-        }
-        chains
-    }
-
-    fn middle_of(&self, ways: &[TrackTravel], length: f32) -> Vec2 {
-        let mut left = length / 2.0;
-        for way in ways {
-            let curve = self.network.curve(way.segment_id);
-            if left <= curve.length {
-                return curve.point_at(way.along(curve.length, left));
-            }
-            left -= curve.length;
-        }
-        self.end_of(ways[ways.len() - 1])
-    }
-
-    /// The track that most trains take which go straight on from the entry signals. The left one of two.
-    fn main_track<'c>(&self, segments: &[i32], tracks: &[&'c Chain]) -> &'c Chain {
-        let network = self.network;
-        let mut passed: HashMap<i32, usize> = HashMap::new();
-        for segment in segments {
-            for first in [TrackTravel::new(*segment, true), TrackTravel::new(*segment, false)] {
-                let behind = network.signals_at(network.node_at_end(first.reversed()).id);
-                let facing = network.signal_at_end(first.reversed()).map(|signal| signal.id);
-                if !behind.iter().any(|s| s.kind == SignalType::Entry && Some(s.id) != facing) {
-                    continue;
-                }
-                let (mut seen, mut next) = (HashSet::new(), Some(first));
-                while let Some(way) = next.filter(|way| seen.insert(way.segment_id)) {
-                    *passed.entry(way.segment_id).or_default() += 1;
-                    let goes_on = !network.signal_at_end(way).is_some_and(TrackSignal::is_main);
-                    next = if goes_on { self.straight_on(way) } else { None };
-                }
-            }
-        }
-        let trains = |track: &Chain| track.ways.iter().filter_map(|way| passed.get(&way.segment_id)).max().copied();
-        let most = tracks.iter().map(|track| trains(track)).max().flatten();
-        let mains: Vec<&'c Chain> = tracks.iter().copied().filter(|track| trains(track) == most).collect();
-        if most.is_none() {
-            let longest = mains.into_iter().max_by(|a, b| (a.to - a.from).total_cmp(&(b.to - b.from)));
-            return longest.expect("there are tracks");
-        }
-        let left = |track: &&&Chain| self.beside(mains[0], track);
-        mains.iter().min_by(|a, b| left(a).total_cmp(&left(b))).copied().expect("there are tracks")
-    }
-
-    /// Metres that the middle of a track is to the right of another one, however that bends.
-    fn beside(&self, main: &Chain, track: &Chain) -> f32 {
-        let nearest = main.ways.iter().map(|way| {
-            let curve = self.network.curve(way.segment_id);
-            let at = curve.closest_distance(track.middle);
-            let heading = curve.heading_at(at) + if way.forward { 0.0 } else { PI };
-            let away = track.middle - curve.point_at(at);
-            (away.length(), away.dot(right_of(heading)))
-        });
-        nearest.min_by(|a, b| a.0.total_cmp(&b.0)).expect("a track has segments").1
-    }
-
-    fn straight_on(&self, way: TrackTravel) -> Option<TrackTravel> {
-        max_by_key(self.network.continuations(way), |next| self.network.curve(next.segment_id).radius())
-    }
-
     fn name_signals(&mut self) {
         let network = self.network;
         let given = network.signal_names();
@@ -394,7 +194,7 @@ impl<'a> Namer<'a> {
     fn posts(&self) -> Vec<Post<'a>> {
         let network = self.network;
         let mut posts = BTreeMap::new();
-        for course in self.courses.values() {
+        for course in self.lines.courses.values() {
             for (arrival, is_onward) in [(course.onward, true), (course.onward.reversed(), false)] {
                 let Some(signal) = network.signal_at_end(arrival).filter(|signal| !signal.kind.is_speed_board()) else {
                     continue;
@@ -402,8 +202,8 @@ impl<'a> Namer<'a> {
                 let at = course.from + if is_onward { network.length_of(arrival) } else { 0.0 };
                 let enters = signal.kind == SignalType::Entry;
                 let inside = if enters { network.departures(signal).first().copied() } else { None };
-                let region = self.regions[&inside.unwrap_or(arrival).segment_id];
-                let place = self.end_of(arrival);
+                let region = self.lines.regions[&inside.unwrap_or(arrival).segment_id];
+                let place = self.lines.end_of(arrival);
                 let post = Post { signal, arrival, is_onward, at, place, region };
                 // Two tracks may lead to one signal. It must not depend on chance which of them counts.
                 let known = posts.entry(signal.id).or_insert(post);
@@ -445,11 +245,11 @@ impl<'a> Namer<'a> {
         let mut open = vec![post.arrival];
         let ahead = network.heading_of(post.signal);
         while let Some(way) = open.pop() {
-            if !seen.insert(way) || self.regions[&way.segment_id] != post.region {
+            if !seen.insert(way) || self.lines.regions[&way.segment_id] != post.region {
                 continue;
             }
             if let Some(name) = self.names.track(way.segment_id) {
-                found.push(((self.end_of(way.reversed()) - post.place).dot(right_of(ahead)), name));
+                found.push(((self.lines.end_of(way.reversed()) - post.place).dot(right_of(ahead)), name));
                 continue;
             }
             for back in network.continuations(way.reversed()) {
@@ -507,8 +307,8 @@ impl<'a> Namer<'a> {
         let mut seen = HashSet::new();
         let mut way = post.arrival.reversed();
         while seen.insert(way.segment_id) {
-            if self.regions[&way.segment_id] != self.regions[&post.arrival.segment_id]
-                && let Some(station) = self.station_in(self.regions[&way.segment_id])
+            if self.lines.regions[&way.segment_id] != self.lines.regions[&post.arrival.segment_id]
+                && let Some(station) = self.station_in(self.lines.regions[&way.segment_id])
             {
                 return station.chars().next();
             }
@@ -522,7 +322,7 @@ impl<'a> Namer<'a> {
         let platform = network.platforms().values().find(|platform| {
             let curve = platform.path()[platform.path().len() / 2];
             let track = network.find(curve.point_at(curve.length / 2.0), 1.0);
-            track.is_some_and(|track| self.regions[&track.segment_id] == region)
+            track.is_some_and(|track| self.lines.regions[&track.segment_id] == region)
         })?;
         Some(&network.stations().get(&platform.station_id)?.name)
     }
@@ -550,7 +350,7 @@ impl<'a> Namer<'a> {
                     }
                     break;
                 }
-                way = self.straight_on(on);
+                way = self.lines.straight_on(on);
             }
         }
         for (main, mut group) in repeaters {
@@ -564,15 +364,6 @@ impl<'a> Namer<'a> {
                 self.names.signals.insert(id, format!("{order}OPř{name}"));
             }
         }
-    }
-
-    fn end_of(&self, way: TrackTravel) -> Vec2 {
-        self.network.node_at_end(way).position
-    }
-
-    /// From its beginning to its end.
-    fn span(&self, way: TrackTravel) -> Vec2 {
-        self.end_of(way) - self.end_of(way.reversed())
     }
 }
 

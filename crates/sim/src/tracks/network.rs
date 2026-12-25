@@ -1,7 +1,7 @@
 use super::{TrackCurve, TrackEquipment, TrackGuide};
 use crate::map::{Cell, Plant, cell_of};
 use crate::math::{Rect, Vec2, min_by_key};
-use crate::signals::{NamedTrack, SignalType, TrackSignal};
+use crate::signals::{NamedPlace, SignalType, TrackSignal};
 use crate::stations::{Crosswalk, NamedStation, Platform, StationBuilding, next_station_name};
 use imbl::{OrdMap, OrdSet};
 use serde::{Deserialize, Serialize};
@@ -151,7 +151,10 @@ pub struct SavedNetwork {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signal_names: Vec<(i32, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub track_names: Vec<NamedTrack>,
+    pub track_names: Vec<NamedPlace>,
+    /// Of stations without a platform or a building.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub station_names: Vec<NamedPlace>,
 }
 
 /// What happened to a network, for those who keep something about it.
@@ -178,7 +181,8 @@ struct State {
     planted: OrdSet<Plant>,
     felled: OrdSet<Cell>,
     signal_names: OrdMap<i32, String>,
-    track_names: Vec<NamedTrack>,
+    track_names: Vec<NamedPlace>,
+    station_names: Vec<NamedPlace>,
 }
 
 impl State {
@@ -306,8 +310,13 @@ impl TrackNetwork {
     }
 
     /// Names that tracks were given.
-    pub fn track_names(&self) -> &[NamedTrack] {
+    pub fn track_names(&self) -> &[NamedPlace] {
         &self.state.track_names
+    }
+
+    /// Names of stations that have no platform or building, by a place on their track.
+    pub fn station_names(&self) -> &[NamedPlace] {
+        &self.state.station_names
     }
 
     pub fn segment(&self, id: i32) -> &TrackSegment {
@@ -364,6 +373,7 @@ impl TrackNetwork {
             felled: Some(state.felled.iter().map(|cell| Vec2::new(cell.0 as f32, cell.1 as f32)).collect()),
             signal_names: names.map(|(id, name)| (*id, name.clone())).collect(),
             track_names: state.track_names.clone(),
+            station_names: state.station_names.clone(),
         }
     }
 
@@ -385,6 +395,7 @@ impl TrackNetwork {
             felled: saved.felled.unwrap_or_default().into_iter().map(|cell| (cell.x as i32, cell.y as i32)).collect(),
             signal_names: saved.signal_names.into_iter().collect(),
             track_names: saved.track_names,
+            station_names: saved.station_names,
         };
         self.last_id = saved.next_id - 1;
         self.announce();
@@ -775,6 +786,12 @@ impl TrackNetwork {
             self.change(|state| {
                 state.stations.insert(id, NamedStation { id, name: name.to_owned() });
             });
+        }
+    }
+
+    pub fn set_station_names(&mut self, names: Vec<NamedPlace>) {
+        if self.state.station_names != names {
+            self.change(|state| state.station_names = names);
         }
     }
 

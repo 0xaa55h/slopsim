@@ -1,6 +1,7 @@
 //! What the player does to the map with the mouse and the keyboard: building, removing, setting
 //! routes, sending trains, and selecting things while no tool is chosen.
 
+mod area_view;
 mod demolition;
 mod glow;
 pub mod mode;
@@ -26,7 +27,7 @@ use crate::landscape::Plants;
 use crate::mouse::Mouse;
 use crate::railway::Railway;
 use crate::saves::{FileWish, Saves};
-use crate::signals::{ElectricSigns, LimitSigns};
+use crate::signals::{ElectricSigns, LimitSigns, foot_of};
 use crate::tracks::{Overheads, TracksSystems};
 use crate::ui::Interface;
 use bevy::input::ButtonState;
@@ -77,6 +78,7 @@ pub enum Wish {
     ShowNextTunnel,
     Undo,
     ToggleRoster,
+    ToggleStations,
     SetTime(u32),
     Deselect,
     RemoveSelected,
@@ -102,6 +104,14 @@ pub enum Wish {
     File(FileWish),
     /// Selects a vehicle, given by the numbers of its train and its own, and looks at it.
     ShowCar(i32, i32),
+    /// Selects a station and looks at it.
+    ShowStation(i32),
+    ShowSignal(i32),
+    /// Looks at the middle of a segment.
+    ShowTrack(i32),
+    /// Opens the large diagram of a station, or closes it.
+    ToggleDiagram(i32),
+    LookAtSelected,
 }
 
 /// What is still to be done.
@@ -118,6 +128,8 @@ pub enum Selection {
     Train(i32, Option<i32>),
     Platform(i32),
     Building(i32),
+    /// A station or a stop as a whole.
+    Station(i32),
 }
 
 impl Selection {
@@ -130,8 +142,31 @@ impl Selection {
             Self::Train(id, _) => fleet.trains().contains_key(&id),
             Self::Platform(id) => network.platforms().contains_key(&id),
             Self::Building(id) => network.buildings().contains_key(&id),
+            Self::Station(id) => fleet.control().station(id).is_some(),
         };
         if is_there { self } else { Self::Nothing }
+    }
+
+    /// Where it is, if it is there.
+    fn place(self, fleet: &Fleet) -> Option<Vec2> {
+        let network = fleet.network();
+        match self.still_in(fleet) {
+            Self::Nothing => None,
+            Self::Signal(id) => Some(foot_of(network, &network.signals()[&id])),
+            Self::Train(id, car) => {
+                let train = fleet.train(id);
+                let stances = fleet.stances_of(train);
+                let index = train.cars().iter().position(|c| Some(c.id) == car).unwrap_or(stances.len() / 2);
+                Some(stances[index].middle())
+            }
+            Self::Platform(id) => {
+                let platform = &network.platforms()[&id];
+                let middle = platform.length() / 2.0;
+                Some(platform.point_at(middle, platform.width_at(middle) / 2.0))
+            }
+            Self::Building(id) => Some(network.buildings()[&id].place),
+            Self::Station(id) => fleet.control().station(id).map(|station| station.middle(network)),
+        }
     }
 }
 
@@ -388,7 +423,8 @@ impl Tools {
     /// Returns why it cannot be done, if there is a reason.
     fn remove_selected(&mut self, fleet: &mut Fleet) -> Option<String> {
         match self.selection.still_in(fleet) {
-            Selection::Nothing => {}
+            // A station goes with its platforms, buildings and signals.
+            Selection::Nothing | Selection::Station(_) => return None,
             Selection::Signal(id) => {
                 if let Some(problem) = fleet.find_stopping_problem(id) {
                     return Some(problem);
@@ -531,6 +567,8 @@ fn act(
         match wish {
             Wish::SetTime(speed) => clock.set_speed(speed),
             Wish::ToggleRoster => interface.toggle_roster(),
+            Wish::ToggleStations => interface.toggle_stations(),
+            Wish::ToggleDiagram(id) => interface.toggle_diagram(id),
             Wish::ShowNextTunnel => {
                 let tunnels = generate_tunnels(game.seed);
                 rig.jump_to(tunnels[hand.next_tunnel % tunnels.len()].portal, None);
@@ -630,6 +668,7 @@ fn wish_of_key(letter: char, is_ctrl: bool, is_repeated: bool, tools: &Tools, fl
     let has_engine = matches!(tools.selection.still_in(fleet), Selection::Train(id, _) if fleet.train(id).is_powered());
     match letter {
         'F' => Some(Wish::ToggleRoster),
+        'Z' => Some(Wish::ToggleStations),
         'H' => Some(Wish::ShowNextTunnel),
         'K' => Some(Wish::Film),
         _ => {
@@ -658,8 +697,29 @@ fn perform(wish: Wish, tools: &mut Tools, game: &mut Railway, interface: &mut In
         (Wish::Toggle(mode), _) => tools.toggle(mode),
         (Wish::Undo, _) => tools.undo(fleet),
         (Wish::Deselect, _) => tools.deselect(),
-        (Wish::RenameStation(id, name), _) if fleet.network().stations().contains_key(&id) => {
-            fleet.edit(|network| network.rename_station(id, &name));
+        (Wish::RenameStation(id, name), _) => fleet.name_station(id, &name),
+        (Wish::ShowStation(id), _) => {
+            if let Some(station) = fleet.control().station(id) {
+                // A large one does not fit on the screen, so it shows its middle.
+                let size = (station.length * 0.5).clamp(90.0, 450.0);
+                rig.jump_to(station.middle(fleet.network()), Some(size));
+                tools.set_mode(TrackMode::Off);
+                tools.selection = Selection::Station(id);
+            }
+        }
+        (Wish::ShowSignal(id), _) if fleet.network().signals().contains_key(&id) => {
+            tools.set_mode(TrackMode::Off);
+            tools.selection = Selection::Signal(id);
+            rig.jump_to(foot_of(fleet.network(), &fleet.network().signals()[&id]), None);
+        }
+        (Wish::ShowTrack(id), _) if fleet.network().has_segment(id) => {
+            let curve = fleet.network().curve(id);
+            rig.jump_to(curve.point_at(curve.length / 2.0), None);
+        }
+        (Wish::LookAtSelected, _) => {
+            if let Some(place) = tools.selection.place(fleet) {
+                rig.jump_to(place, None);
+            }
         }
         (Wish::NameSignal(id, name), _) => fleet.edit(|network| network.name_signal(id, &name)),
         (Wish::ShowCar(id, car), _) if fleet.trains().contains_key(&id) => {

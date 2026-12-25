@@ -5,6 +5,7 @@
 mod bar;
 mod catalogue;
 mod consist;
+mod diagram;
 mod film;
 mod info;
 mod offers;
@@ -12,6 +13,7 @@ mod pictures;
 mod roster;
 mod saves;
 mod signal_settings;
+mod stations;
 mod theme;
 mod widgets;
 mod window;
@@ -73,6 +75,9 @@ fn limit_window(window: Option<Single<&mut Window, With<PrimaryWindow>>>) {
 #[derive(Resource, Debug, Default)]
 pub struct Interface {
     is_roster_open: bool,
+    is_list_of_stations_open: bool,
+    /// The station whose large diagram is shown.
+    diagram: Option<i32>,
     filter: usize,
     pub saves: Option<SavesWindow>,
     catalogue: Catalogue,
@@ -96,6 +101,18 @@ pub struct Interface {
 impl Interface {
     pub fn toggle_roster(&mut self) {
         self.is_roster_open = !self.is_roster_open;
+    }
+
+    pub fn toggle_stations(&mut self) {
+        self.is_list_of_stations_open = !self.is_list_of_stations_open;
+    }
+
+    pub fn is_list_of_stations_open(&self) -> bool {
+        self.is_list_of_stations_open
+    }
+
+    pub fn toggle_diagram(&mut self, station: i32) {
+        self.diagram = if self.diagram == Some(station) { None } else { Some(station) };
     }
 
     pub fn is_saving(&self) -> bool {
@@ -195,6 +212,20 @@ fn draw(
         if roster::show_roster(ctx, &pictures, fleet, tools.selected_car(), filter, &mut wanted) {
             interface.is_roster_open = false;
         }
+    }
+    if interface.is_list_of_stations_open {
+        let marked = if let Selection::Station(id) = tools.selection() { Some(id) } else { None };
+        if stations::show_stations(ctx, &pictures, fleet, marked, &mut wanted) {
+            interface.is_list_of_stations_open = false;
+        }
+    }
+    if let Some(id) = interface.diagram {
+        let station = fleet.control().station(id);
+        if station.is_none_or(|station| stations::show_large_diagram(ctx, &pictures, fleet, station, &mut wanted)) {
+            interface.diagram = None;
+        }
+    } else {
+        ctx.data_mut(|data| data.remove::<i32>(Id::new("DiagramOf")));
     }
     Info { pictures: &pictures, tools, fleet, wishes: &mut wanted }.show(ctx, interface);
     if tools.selection() == Selection::Nothing {

@@ -757,6 +757,40 @@ fn naming() -> Vec<Step> {
         check("the new name holds once the map is clicked", move |w| {
             name(w).as_deref() == Some("Vsetín") && matches!(selection(w), Selection::Platform(_))
         }),
+        note("x", |w| rig(w).target_focus().x),
+        note("z", |w| rig(w).target_focus().y),
+        note("size", |w| rig(w).target_size()),
+        with_rig(|rig| rig.jump_to(Vec2::new(200.0, 60.0), None)),
+        press("LookAtSelected"),
+        check("the magnifier shows what is selected", |w| rig(w).target_focus().distance(Vec2::new(-10.0, 3.0)) < 15.0),
+        press("OpenStation"),
+        check("the window of a platform leads to that of its station", |w| {
+            matches!(selection(w), Selection::Station(_)) && is_seen(w, "ShowDiagram") && !is_seen(w, "RemovePlace")
+        }),
+        with_rig(|rig| rig.jump_to(Vec2::new(200.0, 60.0), None)),
+        press("SmallDiagram"),
+        check("a click on a track in its diagram shows that", |w| rig(w).target_focus().distance(Vec2::ZERO) < 100.0),
+        press("ShowDiagram"),
+        check("its diagram has a window of its own", |w| is_seen(w, "CloseDiagram")),
+        press("CloseDiagram"),
+        Tap(KeyCode::Escape),
+        Tap(KeyCode::KeyZ),
+        check("Z lists all stations", |w| selection(w) == Selection::Nothing && is_seen(w, "CloseStations")),
+        then(|w| {
+            let id = *network(w).stations().keys().next().expect("there is one");
+            vec![
+                press(&format!("Station{id}")),
+                check("a click on one selects it", move |w| selection(w) == Selection::Station(id)),
+            ]
+        }),
+        Tap(KeyCode::KeyZ),
+        check("Z closes the list again", |w| !is_seen(w, "CloseStations")),
+        Tap(KeyCode::Escape),
+        then(|w| {
+            let [x, z, size] = ["x", "z", "size"].map(|name| noted(w, name));
+            vec![with_rig(move |rig| rig.jump_to(Vec2::new(x, z), Some(size)))]
+        }),
+        click(-10.0, 3.0),
         press("RemovePlace"),
         check("the window removes what is selected", |w| {
             network(w).platforms().is_empty() && !is_seen(w, "RemovePlace")

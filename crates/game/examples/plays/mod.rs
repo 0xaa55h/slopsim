@@ -511,6 +511,52 @@ pub fn shunting() -> Play {
     (railway, steps)
 }
 
+/// Stations: their list, the window of one, its diagram and its ground.
+pub fn areas() -> Play {
+    let railway = build_jihlava::build(include_str!("../../../../tests/data/jihlava.json"));
+    let id = *railway.network().stations().keys().next().expect("Jihlava is there");
+    let steps = vec![
+        with_rig(|rig| rig.jump_to(Vec2::new(-150.0, 0.0), Some(900.0))),
+        Tap(KeyCode::KeyZ),
+        Wait(1.0),
+        shoot("areas_list"),
+        press(&format!("Station{id}")),
+        Wait(1.0),
+        shoot("areas_window"),
+        press("ShowDiagram"),
+        Wait(0.5),
+        shoot("areas_diagram"),
+        press("CloseDiagram"),
+        Tap(KeyCode::KeyZ),
+        with_rig(|rig| rig.jump_to(Vec2::new(-302.0, -1191.0), Some(40.0))),
+        Wait(1.0),
+        shoot("areas_border"),
+        with_rig(|rig| rig.rotate_quarter(2)),
+        Wait(1.0),
+        shoot("areas_border_back"),
+        press("LookAtSelected"),
+        Wait(1.0),
+        act(|world| {
+            let focus = world.query::<&CameraRig>().single(world).expect("there is a camera").target_focus();
+            assert!(focus.distance(Vec2::ZERO) < 300.0, "{focus}");
+        }),
+        press("StationTrain1"),
+        with_rig(|rig| rig.jump_to(Vec2::new(500.0, 500.0), Some(60.0))),
+        press("LookAtSelected"),
+        act(|world| {
+            let place = {
+                let fleet = fleet(world);
+                fleet.stances_of(fleet.train(1))[0].middle()
+            };
+            let focus = world.query::<&CameraRig>().single(world).expect("there is a camera").target_focus();
+            assert!(focus.distance(place) < 1.0, "{focus} instead of {place}");
+        }),
+        Wait(0.5),
+        shoot("areas_train"),
+    ];
+    (railway, steps)
+}
+
 /// The names of signals on their plates, in windows and hints, and one that the player changes.
 pub fn names() -> Play {
     let railway = build_jihlava::build(include_str!("../../../../tests/data/jihlava.json"));

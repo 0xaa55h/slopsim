@@ -3,7 +3,7 @@ use super::driver::Progress;
 use super::train::SwitchLimit;
 use super::{Car, Destination, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named};
 use crate::math::{Vec2, normalized, sum};
-use crate::signals::{Interlocking, TrackSignal};
+use crate::signals::{Interlocking, NamedPlace, TrackSignal};
 use crate::stations::BUFFER_STOP_REACH;
 use crate::tracks::{TrackNetwork, TrackPosition, TrackTravel};
 use serde::{Deserialize, Serialize};
@@ -171,6 +171,25 @@ impl Fleet {
             self.follow_edit();
         }
         result
+    }
+
+    /// Names a station or a stop, also one that has no platform or building.
+    pub fn name_station(&mut self, id: i32, name: &str) {
+        if self.network().stations().contains_key(&id) {
+            return self.edit(|network| network.rename_station(id, name));
+        }
+        let Some(station) = self.control.station(id) else { return };
+        let Some(first) = station.segments.first() else { return };
+        let (network, name) = (self.network(), name.trim());
+        let is_elsewhere = |named: &&NamedPlace| {
+            network.find(named.place, 3.0).is_none_or(|track| !station.segments.contains(&track.segment_id))
+        };
+        let mut names: Vec<NamedPlace> = network.station_names().iter().filter(is_elsewhere).cloned().collect();
+        if !name.is_empty() {
+            let curve = network.curve(*first);
+            names.push(NamedPlace { name: name.to_owned(), place: curve.point_at(curve.length / 2.0) });
+        }
+        self.edit(|network| network.set_station_names(names));
     }
 
     pub fn save(&self) -> SavedFleet {

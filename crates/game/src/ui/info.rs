@@ -4,6 +4,7 @@ use super::Interface;
 use super::consist::{Clicked, Consist};
 use super::pictures::Pictures;
 use super::signal_settings::{name_of_signal, signal_settings};
+use super::stations;
 use super::theme::{GOING, IVORY, MUTED, STANDING, WAITING, small_font, text_font};
 use super::widgets::{Button, ROW_HEIGHT, Written, column, cut_text, entry, explain, note, paragraph, row};
 use super::window::Window;
@@ -61,6 +62,28 @@ impl Info<'_> {
                 let Some(building) = network.buildings().get(&id) else { return };
                 let Some(station) = station_of(building.station_id) else { return };
                 self.show_station(ctx, station, building.kind.name(), "", interface)
+            }
+            Selection::Station(id) => {
+                let Some(station) = fleet.control().station(id) else { return };
+                let title = station.shown_name().to_owned();
+                self.window(ctx, &title, |info, ui| {
+                    info.show_station_name(
+                        ui,
+                        id,
+                        station.name.as_deref().unwrap_or_default(),
+                        stations::WIDTH,
+                        interface,
+                    );
+                    stations::show_facts(ui, fleet, station, info.wishes);
+                    let is_open = interface.diagram == Some(id);
+                    info.buttons(
+                        ui,
+                        [
+                            info.magnifier("Ukázat stanici na mapě"),
+                            (stations::diagram_button(is_open), Wish::ToggleDiagram(id)),
+                        ],
+                    );
+                })
             }
         };
         interface.shown = Some(selection);
@@ -214,6 +237,7 @@ impl Info<'_> {
         self.buttons(
             ui,
             [
+                self.magnifier(if car.is_some() { "Ukázat vůz na mapě" } else { "Ukázat vlak na mapě" }),
                 (Button::text("FilmTrain", "Filmový pohled").tooltip("Sleduj vlak kamerou (K)"), Wish::Film),
                 (Button::text("RemoveTrain", "Odstranit"), Wish::RemoveSelected),
             ],
@@ -233,25 +257,42 @@ impl Info<'_> {
         let platforms = network.platforms().values().filter(|platform| platform.station_id == station.id).count();
         let buildings = network.buildings().values().filter(|building| building.station_id == station.id).count();
         let facts = format!("{facts}Ve stanici nástupišť: {platforms}, budov: {buildings}");
-        // While the player writes, the old name must not come back.
-        let is_writing = ctx.memory(|memory| memory.has_focus(Id::new("StationName")));
-        if !is_writing || interface.station.as_ref().is_none_or(|(id, _)| *id != station.id) {
-            interface.station = Some((station.id, station.name.clone()));
-        }
         self.window(ctx, &format!("Stanice {}", station.name), |info, ui| {
             paragraph(ui, thing, text_font(), IVORY, WIDTH);
-            let Some((id, name)) = &mut interface.station else { return };
-            let written = entry(ui, "StationName", name, "Název stanice", NamedStation::LONGEST_NAME, WIDTH);
-            let rect = ui.min_rect();
-            let line = bevy_egui::egui::Rect::from_min_max(rect.left_bottom() - vec2(0.0, ROW_HEIGHT), rect.max);
-            let over = ui.interact(line, Id::new("StationNameHelp"), Sense::HOVER);
-            explain(&over, "Přepiš a potvrď Enterem. Název se ukáže na cedulích nástupišť i na budově");
-            if !matches!(written, Written::Not) {
-                info.wishes.push(Wish::RenameStation(*id, name.trim().to_owned()));
-            }
+            info.show_station_name(ui, station.id, &station.name, WIDTH, interface);
             note(ui, &facts);
-            info.buttons(ui, [(Button::text("RemovePlace", "Odstranit"), Wish::RemoveSelected)]);
+            let open = Button::text("OpenStation", "Otevřít stanici").tooltip("Kolejiště, koleje a vlaky ve stanici");
+            info.buttons(
+                ui,
+                [
+                    info.magnifier("Ukázat na mapě"),
+                    (open, Wish::ShowStation(station.id)),
+                    (Button::text("RemovePlace", "Odstranit"), Wish::RemoveSelected),
+                ],
+            );
         })
+    }
+
+    fn show_station_name(&mut self, ui: &mut Ui, id: i32, name: &str, width: f32, interface: &mut Interface) {
+        // While the player writes, the old name must not come back.
+        let is_writing = ui.memory(|memory| memory.has_focus(Id::new("StationName")));
+        if !is_writing || interface.station.as_ref().is_none_or(|(of, _)| *of != id) {
+            interface.station = Some((id, name.to_owned()));
+        }
+        let Some((id, name)) = &mut interface.station else { return };
+        let written = entry(ui, "StationName", name, "Název stanice", NamedStation::LONGEST_NAME, width);
+        let rect = ui.min_rect();
+        let line = bevy_egui::egui::Rect::from_min_max(rect.left_bottom() - vec2(0.0, ROW_HEIGHT), rect.max);
+        let over = ui.interact(line, Id::new("StationNameHelp"), Sense::HOVER);
+        explain(&over, "Přepiš a potvrď Enterem. Název se ukáže na cedulích nástupišť i na budově");
+        if !matches!(written, Written::Not) {
+            self.wishes.push(Wish::RenameStation(*id, name.trim().to_owned()));
+        }
+    }
+
+    /// Moves the camera to what is selected.
+    fn magnifier<'b>(&self, tooltip: &'b str) -> (Button<'b>, Wish) {
+        (Button::icon("LookAtSelected", self.pictures.icon("look"), ROW_HEIGHT, tooltip), Wish::LookAtSelected)
     }
 }
 

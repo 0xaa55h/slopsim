@@ -85,6 +85,13 @@ impl Bar<'_> {
                 interface.is_roster_open,
                 Wish::ToggleRoster,
             ),
+            (
+                "ShowStations",
+                "stations",
+                "Správce stanic (Z)\nVšechny stanice a zastávky na mapě",
+                interface.is_list_of_stations_open,
+                Wish::ToggleStations,
+            ),
         ] {
             let button = Button::icon(name, self.pictures.icon(icon), BUTTON, tooltip).pressed(is_pressed);
             let place = Rect::from_min_size(bevy_egui::egui::pos2(right - full.x, rect.min.y), full);

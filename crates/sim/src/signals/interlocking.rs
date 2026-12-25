@@ -1,5 +1,6 @@
 use super::{Lamp, Names, SignalAspect, SignalType, TrackSignal};
 use crate::math::sum;
+use crate::stations::{StationLayout, layout};
 use crate::tracks::{Catenary, NetworkChange, TrackNetwork, TrackTravel, electrification, path_finder};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
@@ -156,6 +157,7 @@ pub struct Interlocking {
     line_speeds: Mutex<HashMap<TrackTravel, i32>>,
     // Made anew when the network has changed and somebody asks.
     names: OnceLock<Names>,
+    stations: OnceLock<Vec<StationLayout>>,
     revision: u64,
 }
 
@@ -180,6 +182,15 @@ impl Interlocking {
     /// What signals and tracks are called.
     pub fn names(&self) -> &Names {
         self.names.get_or_init(|| Names::of(&self.network))
+    }
+
+    /// All stations and stops, by their names.
+    pub fn stations(&self) -> &[StationLayout] {
+        self.stations.get_or_init(|| layout::all(&self.network, self.names()))
+    }
+
+    pub fn station(&self, id: i32) -> Option<&StationLayout> {
+        self.stations().iter().find(|station| station.id == id)
     }
 
     /// Goes up whenever a signal may show something else.
@@ -934,6 +945,7 @@ impl Interlocking {
 
     fn follow_edit(&mut self) {
         self.names.take();
+        self.stations.take();
         self.line_speeds.get_mut().expect("never poisoned").clear();
         let occupied = std::mem::take(&mut self.occupied);
         self.occupied = occupied.into_iter().flat_map(|id| self.kept_or_successors(id)).collect();

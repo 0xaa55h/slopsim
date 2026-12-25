@@ -3,7 +3,7 @@
 use crate::station::*;
 use sim::math::vec2;
 use sim::saves::SavedGame;
-use sim::signals::{NamedTrack, SignalType, TrackSignal};
+use sim::signals::{NamedPlace, SignalType, TrackSignal};
 use sim::trains::Fleet;
 
 fn name(fleet: &Fleet, signal: TrackSignal) -> &str {
@@ -109,7 +109,7 @@ fn given_track_names() {
     let mut s = Station::new();
     s.edit(|n| {
         let mut saved = n.save();
-        saved.track_names = vec![NamedTrack { name: "7".into(), place: vec2(10.0, 0.0) }];
+        saved.track_names = vec![NamedPlace { name: "7".into(), place: vec2(10.0, 0.0) }];
         n.load(saved);
     });
     assert_eq!(track(&s, -100.0, 0.0), Some("7"));

@@ -1,5 +1,6 @@
 //! Shows what a click would do, points at what is selected and draws the way of its train.
 
+use super::area_view::AreaPlugin;
 use super::glow::{Glow, GlowPlugin, Glows};
 use super::scene::{Ghost, Mark, Preview};
 use super::train_tool::cut;
@@ -11,7 +12,6 @@ use crate::landscape::ghosts_of;
 use crate::model::Part;
 use crate::railway::{Railway, Version};
 use crate::scenery::Scenery;
-use crate::signals::foot_of;
 use crate::stations::build_building;
 use crate::tracks::overhead_model::POLE_HEIGHT;
 use crate::tracks::{Ends, TracksSystems, sweep, to_world};
@@ -33,7 +33,7 @@ pub struct ViewPlugin;
 
 impl Plugin for ViewPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(GlowPlugin)
+        app.add_plugins((GlowPlugin, AreaPlugin))
             .init_resource::<Hint>()
             .init_resource::<Preview>()
             .add_systems(Startup, add_pointer)
@@ -237,24 +237,14 @@ fn point_at_selected(
     if !tools.is_changed() && !railway.is_changed() && !film.is_changed() {
         return;
     }
-    let (fleet, network) = (&railway.fleet, railway.network());
-    let place = match tools.selection.still_in(fleet) {
-        _ if film.is_on() => None,
-        Selection::Nothing => None,
-        Selection::Signal(id) => Some(to_world(foot_of(network, &network.signals()[&id]), 9.0)),
-        Selection::Train(id, car) => {
-            let train = fleet.train(id);
-            let stances = fleet.stances_of(train);
-            let index = train.cars().iter().position(|c| Some(c.id) == car).unwrap_or(stances.len() / 2);
-            Some(to_world(stances[index].middle(), 7.0))
-        }
-        Selection::Platform(id) => {
-            let platform = &network.platforms()[&id];
-            let middle = platform.length() / 2.0;
-            Some(to_world(platform.point_at(middle, platform.width_at(middle) / 2.0), 8.0))
-        }
-        Selection::Building(id) => Some(to_world(network.buildings()[&id].place, 17.0)),
+    let fleet = &railway.fleet;
+    let height = match tools.selection {
+        Selection::Signal(_) => 9.0,
+        Selection::Platform(_) => 8.0,
+        Selection::Building(_) | Selection::Station(_) => 17.0,
+        Selection::Nothing | Selection::Train(..) => 7.0,
     };
+    let place = if film.is_on() { None } else { tools.selection.place(fleet).map(|place| to_world(place, height)) };
     let (mut transform, mut visibility) = pointer.into_inner();
     visibility.set_if_neq(if place.is_some() { Visibility::Inherited } else { Visibility::Hidden });
     if let Some(place) = place {
