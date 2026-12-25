@@ -1,0 +1,38 @@
+[package]
+name = "game"
+description = "Everything of Slopsim that is seen, heard and clicked"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "game"
+
+[[bin]]
+name = "slopsim"
+path = "src/main.rs"
+
+[dependencies]
+sim = { path = "../sim" }
+glam.workspace = true
+imbl = "7.1"
+
+[dependencies.bevy]
+version = "0.20.1"
+default-features = false
+features = [
+    "std",
+    "async_executor",
+    "multi_threaded",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_winit",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "keyboard",
+    "mouse",
+    "png",
+    "wayland",
+    "x11",
+]
