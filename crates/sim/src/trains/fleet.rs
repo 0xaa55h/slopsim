@@ -1,5 +1,5 @@
 use super::dispatcher::{end_trip, stops};
-use super::driver::{Progress, STOP_BEFORE, braking_distance};
+use super::driver::Progress;
 use super::train::SwitchLimit;
 use super::{Car, Destination, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named};
 use crate::math::{Vec2, normalized, sum};
@@ -37,6 +37,9 @@ pub struct SavedTrain {
     pub front: f32,
     pub is_reversed: bool,
     pub speed: f32,
+    /// How much the brakes slow it down, in m/s².
+    #[serde(default)]
+    pub brakes: f32,
     pub driven: f32,
     pub driving_time: f32,
     pub notice: Option<String>,
@@ -194,6 +197,7 @@ impl Fleet {
             front: t.front,
             is_reversed: t.is_reversed,
             speed: t.speed,
+            brakes: t.brakes,
             driven: t.driven,
             driving_time: t.driving_time,
             notice: t.notice.clone(),
@@ -246,6 +250,7 @@ impl Fleet {
             train.speed = known.speed;
             train.driven = known.driven;
             train.driving_time = known.driving_time;
+            train.brakes = known.brakes;
             train.notice = known.notice;
             train.line_speed = known.line_speed;
             train.section_speed = known.section_speed;
@@ -557,7 +562,7 @@ impl Fleet {
             for travel in &path[..path.len() - 1] {
                 distance += self.length_of(*travel);
                 if self.network().signal_at_end(*travel).is_some_and(|s| s.id == signal_id)
-                    && distance - STOP_BEFORE < braking_distance(train.speed)
+                    && distance - self.stop_before(*travel, train.length()) < train.braking_distance()
                 {
                     return Some(format!("{} už by před ním nestihl zastavit", train.name()));
                 }

@@ -1,5 +1,7 @@
 //! What the simulated player does.
 
+#[path = "../build_jihlava.rs"]
+mod build_jihlava;
 pub mod checks;
 
 use crate::common::player::Step::{self, Click, Hold, Hover, LetGo, Point, PointAt, Tap, Wait};
@@ -7,9 +9,10 @@ use crate::common::player::{act, press, shoot, then};
 use crate::common::scenes::{self, build, lay, place};
 use bevy::prelude::*;
 use game::camera_rig::CameraRig;
+use game::clock::Clock;
 use game::film::Film;
 use game::railway::Railway;
-use game::tools::{Hint, Tools};
+use game::tools::{Hint, Selection, Tools};
 use game::tracks::Overheads;
 use game::ui::Interface;
 use sim::math::right_of;
@@ -232,6 +235,49 @@ pub fn trip() -> Play {
         shoot("trip_remove_mast"),
     ]);
     (railway, steps)
+}
+
+/// Of each view in the play below.
+const STOP_PICTURES: usize = 24;
+
+/// Trains that stop at a signal, seen from near enough to see them swing.
+pub fn stop() -> Play {
+    let mut railway = build(|network| {
+        lay(network, (-900.0, 0.0), (300.0, 0.0), TrackEquipment::wired(Catenary::Dc3kV));
+        signal(network, 0.0, 0.0, SignalType::Exit, 1.0);
+    });
+    let train = place(&mut railway, (-300.0, 0.0), true, &[ESO, COACH, COACH, COACH]);
+    let mut steps = vec![film(move |_| train), Wait(3.0)];
+    for (key, name) in [(4, "Side"), (2, "Cab")] {
+        steps.extend([
+            act(move |world| {
+                let mut fleet = fleet(world);
+                let x = if key == 4 { 0.0 } else { 300.0 };
+                let node = fleet.network().nodes().values().min_by(|a, b| {
+                    a.position.distance(Vec2::new(x, 0.0)).total_cmp(&b.position.distance(Vec2::new(x, 0.0)))
+                });
+                let there = Destination::joint(node.expect("there are joints").id);
+                assert!(fleet.send(train, &there).is_valid());
+            }),
+            Tap(digit(key)),
+            pass(5.0, |_| false),
+            pass(90.0, move |fleet| {
+                let train = fleet.train(train);
+                train.trip().is_some() && train.speed() < 2.5
+            }),
+            // It takes about 3.5 s to stand.
+            Wait(2.6),
+        ]);
+        // Pictures take a while, so the time stands still for them.
+        for i in 0..STOP_PICTURES {
+            steps.extend([with_clock(0), shoot(&format!("stop_{name}_{i:02}")), with_clock(1), Wait(0.1)]);
+        }
+    }
+    (railway, steps)
+}
+
+fn with_clock(speed: u32) -> Step {
+    act(move |world| world.resource_mut::<Clock>().set_speed(speed))
 }
 
 fn digit(number: usize) -> KeyCode {
@@ -462,6 +508,54 @@ pub fn shunting() -> Play {
         told("Označník"),
         shoot("shunting_limit_sign"),
     ];
+    (railway, steps)
+}
+
+/// The names of signals on their plates, in windows and hints, and one that the player changes.
+pub fn names() -> Play {
+    let railway = build_jihlava::build(include_str!("../../../../tests/data/jihlava.json"));
+    let mut steps = Vec::new();
+    // Whatever way they face, one of the four views shows it.
+    for (name, x, z) in [("Se10", 25.0, 114.0), ("S10", 28.0, 6.0), ("S", -302.0, -1191.0)] {
+        steps.push(with_rig(move |rig| rig.jump_to(Vec2::new(x, z), Some(9.0))));
+        for turn in 0..4 {
+            steps.extend([Wait(0.8), shoot(&format!("names_{name}_{turn}")), with_rig(|rig| rig.rotate_quarter(1))]);
+        }
+    }
+    let name_of = |world: &mut World| {
+        let Selection::Signal(id) = world.resource::<Tools>().selection() else { panic!("a signal is selected") };
+        fleet(world).control().names().signal(id).map(str::to_owned)
+    };
+    steps.extend([
+        with_rig(|rig| rig.jump_to(Vec2::new(25.0, 114.0), Some(30.0))),
+        Wait(0.5),
+        then(|world| {
+            let fleet = fleet(world);
+            let network = fleet.network();
+            let (id, _) = network.signal_names().iter().find(|(_, name)| *name == "Se10").expect("it is there");
+            let signal = network.signals()[id];
+            vec![Click(network.nodes()[&signal.node_id].position)]
+        }),
+        shoot("names_window"),
+        act(move |world| assert_eq!(name_of(world).as_deref(), Some("Se10"))),
+        press("SignalName"),
+        Step::TapWith(KeyCode::ControlLeft, KeyCode::KeyA),
+        Step::Write("Se99".into()),
+        Tap(KeyCode::Enter),
+        Wait(0.3),
+        act(move |world| assert_eq!(name_of(world).as_deref(), Some("Se99"))),
+        shoot("names_changed"),
+        press("SignalName"),
+        Step::TapWith(KeyCode::ControlLeft, KeyCode::KeyA),
+        Tap(KeyCode::Backspace),
+        Tap(KeyCode::Enter),
+        Wait(0.3),
+        act(move |world| {
+            let name = name_of(world).expect("it has the one by its place");
+            assert!(name.starts_with("Se") && name != "Se99", "{name}");
+        }),
+        shoot("names_by_place"),
+    ]);
     (railway, steps)
 }
 

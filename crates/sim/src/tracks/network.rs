@@ -1,7 +1,7 @@
 use super::{TrackCurve, TrackEquipment, TrackGuide};
 use crate::map::{Cell, Plant, cell_of};
 use crate::math::{Rect, Vec2, min_by_key};
-use crate::signals::{SignalType, TrackSignal};
+use crate::signals::{NamedTrack, SignalType, TrackSignal};
 use crate::stations::{Crosswalk, NamedStation, Platform, StationBuilding, next_station_name};
 use imbl::{OrdMap, OrdSet};
 use serde::{Deserialize, Serialize};
@@ -147,6 +147,11 @@ pub struct SavedNetwork {
     pub next_id: i32,
     pub planted: Option<Vec<Plant>>,
     pub felled: Option<Vec<Vec2>>,
+    /// Those that are not called what the game would call them, by their numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub signal_names: Vec<(i32, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub track_names: Vec<NamedTrack>,
 }
 
 /// What happened to a network, for those who keep something about it.
@@ -172,6 +177,8 @@ struct State {
     bare_spots: Vec<Vec2>,
     planted: OrdSet<Plant>,
     felled: OrdSet<Cell>,
+    signal_names: OrdMap<i32, String>,
+    track_names: Vec<NamedTrack>,
 }
 
 impl State {
@@ -293,6 +300,16 @@ impl TrackNetwork {
         std::mem::take(&mut self.changes)
     }
 
+    /// What signals were named, by their numbers. All others are called by their place.
+    pub fn signal_names(&self) -> &OrdMap<i32, String> {
+        &self.state.signal_names
+    }
+
+    /// Names that tracks were given.
+    pub fn track_names(&self) -> &[NamedTrack] {
+        &self.state.track_names
+    }
+
     pub fn segment(&self, id: i32) -> &TrackSegment {
         &self.state.segments[&id]
     }
@@ -332,6 +349,7 @@ impl TrackNetwork {
 
     pub fn save(&self) -> SavedNetwork {
         let state = &self.state;
+        let names = state.signal_names.iter().filter(|(id, _)| state.signals.contains_key(*id));
         SavedNetwork {
             nodes: state.nodes.values().copied().collect(),
             segments: state.segments.values().copied().collect(),
@@ -344,6 +362,8 @@ impl TrackNetwork {
             next_id: self.last_id + 1,
             planted: Some(state.planted.iter().copied().collect()),
             felled: Some(state.felled.iter().map(|cell| Vec2::new(cell.0 as f32, cell.1 as f32)).collect()),
+            signal_names: names.map(|(id, name)| (*id, name.clone())).collect(),
+            track_names: state.track_names.clone(),
         }
     }
 
@@ -363,6 +383,8 @@ impl TrackNetwork {
             bare_spots: saved.bare_spots,
             planted: saved.planted.unwrap_or_default().into_iter().collect(),
             felled: saved.felled.unwrap_or_default().into_iter().map(|cell| (cell.x as i32, cell.y as i32)).collect(),
+            signal_names: saved.signal_names.into_iter().collect(),
+            track_names: saved.track_names,
         };
         self.last_id = saved.next_id - 1;
         self.announce();
@@ -605,6 +627,22 @@ impl TrackNetwork {
     pub fn remove_signal(&mut self, signal_id: i32) {
         self.change(|state| {
             state.signals.remove(&signal_id);
+        });
+    }
+
+    /// An empty name gives it back the one it has by its place.
+    pub fn name_signal(&mut self, id: i32, name: &str) {
+        let name = name.trim();
+        let is_same = self.state.signal_names.get(&id).map_or("", String::as_str) == name;
+        if is_same || !self.state.signals.contains_key(&id) {
+            return;
+        }
+        self.change(|state| {
+            if name.is_empty() {
+                state.signal_names.remove(&id);
+            } else {
+                state.signal_names.insert(id, name.to_owned());
+            }
         });
     }
 

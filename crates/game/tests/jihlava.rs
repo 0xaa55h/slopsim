@@ -1,4 +1,5 @@
-//! Compares the station of Jihlava that is built from tests/data with the one that the C# game built.
+//! Compares the station of Jihlava that is built from tests/data with the one that the C# game built. That one had no names, and
+//! trains stopped 5 m before main signals.
 
 #[path = "../examples/build_jihlava.rs"]
 mod build_jihlava;
@@ -15,6 +16,14 @@ fn the_same_station_is_built() {
     let mut built = SavedGame::of(railway.seed, None, &railway.fleet);
     let mut expected =
         SavedGame::read(include_str!("../../../tests/golden/jihlava_start.json")).expect("the saved game is whole");
+    let names = railway.fleet.control().names();
+    let named = built.network.signal_names.iter().filter(|(id, name)| names.signal(*id) == Some(name)).count();
+    assert_eq!((named, built.network.track_names.len()), (71, 29), "the real names");
+    built.network.signal_names.clear();
+    built.network.track_names.clear();
+    let trips = expected.fleet.trains.iter_mut().filter_map(|train| train.trip.as_mut());
+    trips.for_each(|trip| trip.stop -= 5.0);
+
     // Sets come out in another order.
     for game in [&mut built, &mut expected] {
         game.control.occupied.sort();

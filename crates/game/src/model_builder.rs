@@ -202,6 +202,13 @@ impl ModelBuilder {
         }
     }
 
+    /// Writes a text as large as it fits, up to a height.
+    pub fn write_within(&mut self, place: Affine3A, text: &str, width: f32, height: f32, color: Color, style: Style) {
+        let corners = atlas().text(text, 1.0, style).into_iter().flat_map(|piece| piece.corners);
+        let half = corners.map(|corner| corner.x.abs()).fold(0.01, f32::max);
+        self.write(place, text, height.min(width / (2.0 * half)), color, style);
+    }
+
     /// Puts up a picture. White parts of it get the colour.
     pub fn picture(&mut self, place: Affine3A, picture: Picture, width: f32, color: Color) {
         add_piece(&mut self.lettering, place, atlas().picture(picture, width), color);

@@ -15,7 +15,8 @@ use bevy::prelude::*;
 use glam::Affine3A;
 use sim::math::{min_by_key, right_of};
 use sim::signals::{
-    ElectricSign, Lamp, LimitSign, SignalAspect, TrackSignal, electric_signs as signs_for, limit_signs as limits_for,
+    ElectricSign, Interlocking, Lamp, LimitSign, SignalAspect, TrackSignal, electric_signs as signs_for,
+    limit_signs as limits_for,
 };
 use sim::stations::{ground_height_at, room_at};
 use sim::tracks::overhead::{POLE_OFFSET, SignalMount};
@@ -67,6 +68,9 @@ struct Shown {
     model: Entity,
     aspect: SignalAspect,
     lights: Option<Entity>,
+    /// Its name, and where that is written.
+    name: String,
+    lettering: Option<Entity>,
 }
 
 /// The network and the routes that something was built for.
@@ -87,7 +91,7 @@ fn show_signals(
     }
     // Trains change routes all the time, but not what signals stand on.
     if built.is_none_or(|built| built.0 != now.0) || overheads.is_changed() {
-        show_models(network, &overheads, &mut scenery, &mut shown);
+        show_models(control, &overheads, &mut scenery, &mut shown);
     }
     *built = Some(now);
 
@@ -109,7 +113,8 @@ fn show_signals(
     *flashing = Flashing { slow: count(Lamp::Slow), fast: count(Lamp::Fast) };
 }
 
-fn show_models(network: &TrackNetwork, overheads: &Overheads, scenery: &mut Scenery, shown: &mut BTreeMap<i32, Shown>) {
+fn show_models(control: &Interlocking, overheads: &Overheads, scenery: &mut Scenery, shown: &mut BTreeMap<i32, Shown>) {
+    let network = control.network();
     let mut before = std::mem::take(shown);
     for signal in network.signals().values() {
         let (on_track, heading) = (network.nodes()[&signal.node_id].position, network.heading_of(signal));
@@ -120,16 +125,32 @@ fn show_models(network: &TrackNetwork, overheads: &Overheads, scenery: &mut Scen
         let mount = overheads.mount_of(network, signal);
         let look = SignalLook::new(signal.kind, signal.speed, mount, room, is_faced);
         let place = place_for(look.model(), room, on_track, heading, ground_height_at(network, foot));
-        let now = match before.remove(&signal.id) {
+        let mut now = match before.remove(&signal.id) {
             Some(same) if (same.look, same.place) == (look, place) => same,
             other => {
                 if let Some(other) = other {
                     scenery.remove(other.model);
                 }
                 let model = scenery.add_movable("Signal", &look.model().solid, Transform::from_matrix(place.into()));
-                Shown { look, place, model, aspect: SignalAspect::DARK, lights: None }
+                Shown {
+                    look,
+                    place,
+                    model,
+                    aspect: SignalAspect::DARK,
+                    lights: None,
+                    name: String::new(),
+                    lettering: None,
+                }
             }
         };
+        let name = control.names().signal(signal.id).unwrap_or_default();
+        if now.name != name {
+            if let Some(lettering) = now.lettering.take() {
+                scenery.remove(lettering);
+            }
+            now.lettering = look.lettering(name).map(|lettering| scenery.dress(now.model, lettering));
+            now.name = name.to_owned();
+        }
         shown.insert(signal.id, now);
     }
     for gone in before.into_values() {

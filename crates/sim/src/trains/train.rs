@@ -1,4 +1,4 @@
-use super::{Destination, Vehicle};
+use super::{Destination, Vehicle, VehicleKind};
 use crate::math::{Vec2, sum};
 use crate::signals::{RouteId, slower};
 use crate::tracks::TrackTravel;
@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 // In km/h.
 const SHUNTING_SPEED: i32 = 40;
 const PUSHING_SPEED: i32 = 30;
+/// With it, trains with freight wagons can stop within the 1000 m that signals count on.
+const FREIGHT_SPEED: i32 = 100;
 
 /// Track under a train, and the speed in km/h allowed there when it came; 0 means no restriction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,8 +161,12 @@ pub struct Train {
     mass: f32,
     power: f32,
     pull: f32,
+    braking: f32,
+    brake_delay: f32,
 
     pub(super) speed: f32,
+    /// How much its brakes slow it down now, in m/s².
+    pub(super) brakes: f32,
     pub(super) trip: Option<Trip>,
     pub(super) driven: f32,
     pub(super) driving_time: f32,
@@ -195,7 +201,12 @@ impl Train {
         self.mass = total(|v| v.mass);
         self.power = total(|v| v.power);
         self.pull = total(|v| v.pull);
+        self.braking = total(|v| v.mass * v.braking()) / self.mass;
+        self.brake_delay = total(|v| v.mass * v.brake_delay()) / self.mass;
         self.top_speed = cars.iter().map(|c| c.vehicle.top_speed).min().expect("a train has vehicles");
+        if cars.iter().any(|c| c.vehicle.kind == VehicleKind::Freight) {
+            self.top_speed = self.top_speed.min(FREIGHT_SPEED);
+        }
         self.cars = cars;
     }
 
@@ -236,6 +247,27 @@ impl Train {
 
     pub fn pull(&self) -> f32 {
         self.pull
+    }
+
+    /// How well its brakes slow it down, in m/s².
+    pub fn braking(&self) -> f32 {
+        self.braking
+    }
+
+    /// Seconds until its brakes bite fully.
+    pub(super) fn brake_delay(&self) -> f32 {
+        self.brake_delay
+    }
+
+    /// Seconds at its present speed that go by, as good as unbraked, before its brakes bite fully.
+    pub(super) fn brake_lag(&self) -> f32 {
+        let missing = 1.0 - (self.brakes / self.braking).min(1.0);
+        self.brake_delay / 2.0 * missing * missing
+    }
+
+    /// Metres it takes to stop.
+    pub(super) fn braking_distance(&self) -> f32 {
+        self.speed * (self.speed / (2.0 * self.braking) + self.brake_lag())
     }
 
     /// Without a locomotive it only stands where it was left.

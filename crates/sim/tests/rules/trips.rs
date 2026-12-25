@@ -25,7 +25,7 @@ fn to_a_signal() {
     let (entry, there) = (s.entry, to_signal(s.exit_main));
     let plan = s.send(train, &there);
     assert!(
-        plan.is_valid() && !plan.reverses && (plan.length - (1150.0 - 8.4 - 5.0)).abs() < 1.0,
+        plan.is_valid() && !plan.reverses && (plan.length - (1150.0 - 8.4 - 10.0)).abs() < 1.0,
         "a trip to a signal is planned"
     );
     let mut fastest = 0.0_f32;
@@ -36,7 +36,7 @@ fn to_a_signal() {
         passed |= x(fleet, train) > -590.0 && fleet.control().aspect_of(&entry).describe() != "Stůj";
     }));
     assert_eq!(s.train(train).notice(), ARRIVED);
-    assert!((x(&s, train) - 245.0).abs() < 0.1, "it stops 5 m before the signal ({})", x(&s, train));
+    assert!((x(&s, train) - 240.0).abs() < 0.1, "it stops 10 m before the signal ({})", x(&s, train));
     assert!(fastest > 90.0 && fastest <= 140.01, "at up to {fastest} km/h");
     assert!(saw_route && !passed && s.control().routes().is_empty(), "its route is set, closed behind it and released");
     assert!(!s.plan_trip(train, &there).is_valid(), "it is there already");
@@ -250,7 +250,9 @@ fn reversing() {
     for (a, b) in before.iter().zip(&after) {
         assert!(a.front.distance(b.front) < 0.01 && a.rear.distance(b.rear) < 0.01, "changing direction moves nothing");
     }
-    assert!(arrive(&mut s, train, 200.0) && (x(&s, train) + 445.0).abs() < 0.1, "and stops at that signal");
+    // Any farther from it, and its end would stand on the switch at -400.
+    let place = -400.0 - s.train(train).length();
+    assert!(arrive(&mut s, train, 200.0) && (x(&s, train) - place).abs() < 0.1, "and stops at that signal");
     let stances = s.stances_of(s.train(train));
     assert!(stances[0].middle().x > stances[1].middle().x, "with the vehicles in the same order");
 }
@@ -498,8 +500,8 @@ fn anywhere() {
     assert!(s.control().route_from(s.entry.id).is_some());
     assert!(arrive(&mut s, train, 200.0) && s.control().routes().is_empty(), "it stops at the same place");
     assert_at(&s, train, -500.0);
-    assert!(goes(&mut s, train, 249.0), "never nearer than 5 m to a signal");
-    assert_at(&s, train, 245.0);
+    assert!(goes(&mut s, train, 249.0), "never nearer than 10 m to a main signal");
+    assert_at(&s, train, 240.0);
     assert!(goes(&mut s, train, 850.0), "past signals into the middle of a block");
     assert_at(&s, train, 850.0);
     assert!(goes(&mut s, train, 300.0) && s.train(train).is_reversed(), "and back again");
@@ -576,12 +578,12 @@ fn at_platforms() {
     s.signal(90.0, 0.0, EAST, SignalType::Route);
     let last = s.put(-900.0, true, &[&ESO]);
     s.remove(train);
-    stops_at(&mut s, last, 95.0, -3.0, 85.0, "but before a signal that stands there");
+    stops_at(&mut s, last, 95.0, -3.0, 80.0, "but before a signal that stands there");
     s.remove(last);
     let mut vehicles: Vec<Vehicle> = vec![&WAGON; 10];
     vehicles[0] = &ESO;
     let express = s.put(-850.0, true, &vehicles);
-    stops_at(&mut s, express, -90.0, -3.0, 85.0, "a train longer than the platform stops with its front at the end");
+    stops_at(&mut s, express, -90.0, -3.0, 80.0, "a train longer than the platform stops with its front at the end");
 }
 
 #[test]

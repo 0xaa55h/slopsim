@@ -4,11 +4,11 @@
 
 use crate::lettering::Style;
 use crate::model::{Model, Shape};
-use crate::model_builder::{ModelBuilder, facing, rounded, rounded_rect};
+use crate::model_builder::{ModelBuilder, facing, moved, rounded, rounded_rect};
 use crate::paint::Paint;
 use crate::tones::linear;
 use bevy::color::Color;
-use glam::{Vec2, Vec3, Vec4};
+use glam::{Affine3A, Vec2, Vec3, Vec4};
 use sim::math::lerp;
 use sim::signals::{Lamp, SignalAspect, SignalType};
 use sim::tracks::overhead::SignalMount;
@@ -70,6 +70,15 @@ const WHITE: Light = (WHITE_LIGHT, |a| a.white);
 const LOWER_YELLOW: Light = (YELLOW_LIGHT, |a| a.lower_yellow);
 const BLUE: Light = (BLUE_LIGHT, |a| a.blue);
 
+/// Room for a name.
+#[derive(Clone, Copy)]
+struct Plate {
+    /// Its middle, facing whoever reads it.
+    place: Affine3A,
+    size: Vec2,
+    color: Color,
+}
+
 /// A signal without its lights being lit.
 pub struct SignalModel {
     pub mount: SignalMount,
@@ -80,6 +89,8 @@ pub struct SignalModel {
     highest: f32,
     /// Height, colour and what it shows for every lamp.
     lamps: Vec<(f32, Light)>,
+    /// Where its name is written.
+    plates: Vec<Plate>,
     /// Where a main head begins and ends, which has speeds below its lamps.
     main_head: Option<(f32, f32)>,
 }
@@ -100,6 +111,24 @@ impl SignalLook {
     pub fn model(self) -> &'static SignalModel {
         static MODELS: LazyLock<Mutex<HashMap<SignalLook, &'static SignalModel>>> = LazyLock::new(Mutex::default);
         MODELS.lock().unwrap().entry(self).or_insert_with(|| Box::leak(Box::new(Builder::build(self))))
+    }
+
+    /// Its name on all of its plates, or none if it has no plates.
+    pub fn lettering(self, name: &str) -> Option<&'static Model> {
+        type Known = HashMap<(SignalLook, String), &'static Model>;
+        static MODELS: LazyLock<Mutex<Known>> = LazyLock::new(Mutex::default);
+        let plates = &self.model().plates;
+        if plates.is_empty() || name.is_empty() {
+            return None;
+        }
+        let mut models = MODELS.lock().unwrap();
+        Some(models.entry((self, name.to_owned())).or_insert_with(|| {
+            let mut b = ModelBuilder::new();
+            for Plate { place, size, color } in plates {
+                b.write_within(*place, name, size.x * 0.88, size.y * 1.05, *color, Style::USUAL);
+            }
+            Box::leak(Box::new(b.build()))
+        }))
     }
 
     /// The lights that are lit, or none if it is dark.
@@ -248,6 +277,7 @@ struct Builder {
     bottom: f32,
     top: f32,
     lamps: Vec<(f32, Light)>,
+    plates: Vec<Plate>,
     main_head: Option<(f32, f32)>,
 }
 
@@ -260,6 +290,7 @@ impl Builder {
             bottom: f32::INFINITY,
             top: 0.0,
             lamps: Vec::new(),
+            plates: Vec::new(),
             main_head: None,
         };
         let head = if is_low { DWARF_HEAD } else { 3.4 };
@@ -348,6 +379,7 @@ impl Builder {
             solid: b.solid.build(),
             highest: b.top + if b.main_head.is_some() { 0.65 } else { 0.1 },
             lamps: b.lamps,
+            plates: b.plates,
             main_head: b.main_head,
         }
     }
@@ -455,8 +487,10 @@ impl Builder {
         self.solid.block(Vec3::new(0.0, DWARF_HEAD / 2.0, -0.03), Vec3::new(0.95, DWARF_HEAD, 0.62), CONCRETE);
         let front = rounded_rect(0.04, Vec2::new(0.0, DWARF_HEAD / 2.0), Vec2::new(0.62, 0.22));
         self.solid.slab(&front, 0.27, 0.31, color);
+        self.name_here(Vec3::new(0.0, DWARF_HEAD / 2.0, 0.31), 0.0, Vec2::new(0.62, 0.22), color);
         let housing = -HEAD_DEPTH / 2.0 - 0.1;
         self.solid.block(Vec3::new(0.0, DWARF_HEAD + 0.5, housing - 0.015), Vec3::new(0.5, 0.3, 0.05), color);
+        self.name_here(Vec3::new(0.0, DWARF_HEAD + 0.5, housing - 0.04), PI, Vec2::new(0.5, 0.3), color);
     }
 
     /// The board that tells what a signal at stop means, beside the mast, or beside the head of one
@@ -492,14 +526,22 @@ impl Builder {
         self.add_slab(&rounded(0.02, &tip), FRONT + 0.05, arrow);
         if let Some(color) = plate {
             self.add_board(Vec2::new(0.0, MIDDLE + 1.0), Vec2::new(1.5, 0.46), FRONT, color);
+            self.name_here(Vec3::new(0.0, MIDDLE + 1.0, FRONT + 0.04), 0.0, Vec2::new(1.4, 0.4), color);
             self.add_head(MIDDLE + 1.28, 0.0, lamps);
         }
+    }
+
+    /// The name goes on a plate of this colour, whose front is there.
+    fn name_here(&mut self, place: Vec3, turn: f32, size: Vec2, plate: Color) {
+        let color = if plate == MAST_WHITE { BLACK } else { MAST_WHITE };
+        self.plates.push(Plate { place: moved(facing(place, turn), 0.0, 0.0, 0.01), size, color });
     }
 
     /// Hangs from the head.
     fn add_name_plate(&mut self, head_bottom: f32, color: Color) {
         let plate = rounded_rect(0.05, Vec2::new(0.0, head_bottom - 0.14), Vec2::new(0.62, 0.34));
         self.solid.slab(&plate, -0.03, 0.03, color);
+        self.name_here(Vec3::new(0.0, head_bottom - 0.18, 0.03), 0.0, Vec2::new(0.62, 0.26), color);
     }
 
     /// White with a black cross: the plate of a distant signal.
@@ -600,6 +642,27 @@ mod tests {
         for (paint, shape) in look.lights(&fast.with_speed(100)).unwrap() {
             check_faces(&format!("{paint:?}"), shape);
         }
+    }
+
+    #[test]
+    fn names_fit_on_their_plates() {
+        let dwarf = SignalLook::new(SignalType::Shunting, 0, SignalMount::Ground, None, false);
+        assert_eq!(dwarf.model().plates.len(), 2, "one on the front and one on the back");
+        for kind in SignalType::ALL {
+            let look = SignalLook::new(kind, 0, SignalMount::Ground, None, false);
+            let Some(lettering) = look.lettering("IILc10-18") else {
+                continue;
+            };
+            let points = lettering.iter().flat_map(|(_, shape)| &shape.vertices);
+            for point in points {
+                let is_on = |plate: &Plate| {
+                    let at = plate.place.inverse().transform_point3(*point);
+                    at.x.abs() < plate.size.x / 2.0 && at.y.abs() < plate.size.y / 2.0 && at.z.abs() < 0.02
+                };
+                assert!(look.model().plates.iter().any(is_on), "{kind:?}: {point}");
+            }
+        }
+        assert!(SignalLook::new(SignalType::SpeedBoard, 80, SignalMount::Ground, None, false).lettering("L").is_none());
     }
 
     #[test]

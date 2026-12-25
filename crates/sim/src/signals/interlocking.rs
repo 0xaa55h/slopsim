@@ -1,10 +1,10 @@
-use super::{Lamp, SignalAspect, SignalType, TrackSignal};
+use super::{Lamp, Names, SignalAspect, SignalType, TrackSignal};
 use crate::math::sum;
 use crate::tracks::{Catenary, NetworkChange, TrackNetwork, TrackTravel, electrification, path_finder};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Tells a set route from all others there have been. Kept by trips.
 pub type RouteId = u64;
@@ -154,6 +154,8 @@ pub struct Interlocking {
     wholes: HashMap<i32, i32>,
     // Finding these means following the line back a long way.
     line_speeds: Mutex<HashMap<TrackTravel, i32>>,
+    // Made anew when the network has changed and somebody asks.
+    names: OnceLock<Names>,
     revision: u64,
 }
 
@@ -173,6 +175,11 @@ impl Interlocking {
         let result = edit(&mut self.network);
         self.follow_changes();
         result
+    }
+
+    /// What signals and tracks are called.
+    pub fn names(&self) -> &Names {
+        self.names.get_or_init(|| Names::of(&self.network))
     }
 
     /// Goes up whenever a signal may show something else.
@@ -926,6 +933,7 @@ impl Interlocking {
     }
 
     fn follow_edit(&mut self) {
+        self.names.take();
         self.line_speeds.get_mut().expect("never poisoned").clear();
         let occupied = std::mem::take(&mut self.occupied);
         self.occupied = occupied.into_iter().flat_map(|id| self.kept_or_successors(id)).collect();

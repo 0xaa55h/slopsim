@@ -16,9 +16,8 @@ mod theme;
 mod widgets;
 mod window;
 
-pub use info::begun_small;
+pub use info::{begun_small, full_name_of};
 pub use saves::SavesWindow;
-pub use signal_settings::name_of_signal;
 pub use widgets::PICTURE_HEIGHT;
 
 use crate::clock::Clock;
@@ -90,6 +89,8 @@ pub struct Interface {
     signal: Option<(i32, SignalWish)>,
     /// The number of a station and its name as it is being written.
     station: Option<(i32, String)>,
+    /// The same for a signal.
+    signal_name: Option<(i32, String)>,
 }
 
 impl Interface {

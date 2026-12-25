@@ -18,7 +18,7 @@ Requested 2026-12-24: a script for Overpass Turbo, and a demo scene with the mai
 
 ## Left out
 
-- Heights, bridges, the turntable, level crossings, derailers, names on signals.
+- Heights, bridges, the turntable, level crossings, derailers.
 - The buildings around: only the trees in their place are felled. They were plain bodies in a demo of the C# version, never a
   part of the game. The data still has their outlines.
 

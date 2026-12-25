@@ -1,22 +1,28 @@
-//! Compares the simulation with what the C# game computed for the station of Jihlava, see tests/golden/README.md.
+//! Compares the simulation with what it computed before for the station of Jihlava, see tests/golden/README.md.
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sim::map::{Clearing, GRASS_SQUARE, Plant, PlantKind, Vegetation, WOOD_SQUARE};
 use sim::math::{Vec2, vec2};
 use sim::saves::SavedGame;
 use sim::signals::SignalType;
 use sim::tracks::{TrackPosition, TrackTravel, overhead, path_finder};
-use sim::trains::{BPEE, BREJLOVEC_CESKE_DRAHY, Destination, Fleet, TripKind};
+use sim::trains::{BPEE, BREJLOVEC_CESKE_DRAHY, Destination, Fleet, Train, TripKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SEED: i32 = 1;
 const TICK: f32 = 0.1;
 const TICKS_PER_ROW: usize = 10;
 const SAVED_ROW: usize = 60;
+/// Metres closer to main signals that trains stopped in the C# version, which planned the trips.
+const CLOSER: f32 = 5.0;
+
+fn file(name: &str) -> String {
+    format!("{}/../../tests/golden/{name}.json", env!("CARGO_MANIFEST_DIR"))
+}
 
 fn text(name: &str) -> String {
-    let file = format!("{}/../../tests/golden/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let file = file(name);
     std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
@@ -116,8 +122,11 @@ fn trips_are_planned_the_same() {
         assert_eq!(plan.problem, expected.problem, "{what}");
         assert_eq!((plan.lacks_power, plan.reverses), (expected.lacks_power, expected.reverses), "{what}");
         assert_eq!(listed(&plan.path), expected.path, "{what}");
-        assert_near(plan.stop, expected.stop, 0.01, &what);
-        assert_near(plan.length, expected.length, 0.01, &what);
+        let end = plan.path.last().and_then(|last| fleet.network().signal_at_end(*last));
+        let is_main = end.is_some_and(|signal| signal.is_main());
+        let closer = expected.stop - plan.stop;
+        assert!(closer.abs() < 0.01 || is_main && closer > 0.0 && closer < CLOSER + 0.01, "{what}: {closer} m closer");
+        assert_near(plan.length, expected.length - closer, 0.01, &what);
     }
 }
 
@@ -224,14 +233,14 @@ enum Entry {
     Row(Row),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Send {
     send: i32,
     node: i32,
     problem: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Row {
     row: usize,
     routes: usize,
@@ -249,7 +258,7 @@ fn drive() -> impl Iterator<Item = Entry> {
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Driven {
     id: i32,
     on: Travel,
@@ -264,6 +273,25 @@ struct Driven {
     middle: [f32; 2],
 }
 
+impl Driven {
+    fn of(fleet: &Fleet, train: &Train) -> Self {
+        let head = train.way().last().expect("it stands somewhere").travel;
+        Self {
+            id: train.id(),
+            on: (head.segment_id, head.forward),
+            front: train.front(),
+            speed: train.speed(),
+            allowed: train.allowed_speed(),
+            reversed: train.is_reversed(),
+            driven: train.driven(),
+            going: train.trip().is_some(),
+            waits: train.trip().and_then(|t| t.problem.clone()),
+            notice: train.notice().map(str::to_owned),
+            middle: fleet.stances_of(train)[0].middle().into(),
+        }
+    }
+}
+
 struct Follower {
     fleet: Fleet,
     shown: BTreeMap<i32, String>,
@@ -272,6 +300,12 @@ struct Follower {
 impl Follower {
     fn new(fleet: Fleet) -> Self {
         Self { fleet, shown: BTreeMap::new() }
+    }
+
+    /// Returns why it cannot go there. One that is under way is left alone.
+    fn send(&mut self, train: i32, node: i32) -> Option<String> {
+        let is_going = self.fleet.train(train).trip().is_some();
+        if is_going { None } else { self.fleet.send(train, &Destination::joint(node)).problem }
     }
 
     fn advance_row(&mut self) {
@@ -288,18 +322,15 @@ impl Follower {
         for (train, expected) in powered.into_iter().zip(trains) {
             let what = format!("train {} in row {row}", expected.id);
             assert_eq!(train.id(), expected.id, "{what}");
-            let head = train.way().last().expect("it stands somewhere").travel;
-            assert_eq!((head.segment_id, head.forward), expected.on, "{what}");
-            assert_near(train.front(), expected.front, 0.02, &what);
-            assert_near(train.speed(), expected.speed, 0.005, &what);
-            assert_near(train.driven(), expected.driven, 0.05, &what);
-            assert_eq!(train.allowed_speed(), expected.allowed, "{what}");
-            assert_eq!(train.is_reversed(), expected.reversed, "{what}");
-            assert_eq!(train.trip().is_some(), expected.going, "{what}");
-            assert_eq!(train.trip().and_then(|t| t.problem.as_ref()), expected.waits.as_ref(), "{what}");
-            assert_eq!(train.notice(), expected.notice.as_deref(), "{what}");
-            let middle = fleet.stances_of(train)[0].middle();
-            assert!(middle.distance(Vec2::from(expected.middle)) < 0.05, "{what}: {middle} {:?}", expected.middle);
+            let actual = Driven::of(fleet, train);
+            assert_eq!(actual.on, expected.on, "{what}");
+            assert_near(actual.front, expected.front, 0.02, &what);
+            assert_near(actual.speed, expected.speed, 0.005, &what);
+            assert_near(actual.driven, expected.driven, 0.05, &what);
+            let state = |train: &Driven| (train.allowed, train.reversed, train.going);
+            assert_eq!(state(&actual), state(expected), "{what}");
+            assert_eq!((&actual.waits, &actual.notice), (&expected.waits, &expected.notice), "{what}");
+            assert!(Vec2::from(actual.middle).distance(Vec2::from(expected.middle)) < 0.05, "{what}");
         }
     }
 
@@ -322,10 +353,7 @@ fn trains_drive_the_same() {
     for entry in drive() {
         match entry {
             Entry::Send(Send { send, node, problem }) => {
-                let is_going = follower.fleet.train(send).trip().is_some();
-                let destination = Destination::joint(node);
-                let refused = if is_going { None } else { follower.fleet.send(send, &destination).problem };
-                assert_eq!(refused, problem, "sending {send}");
+                assert_eq!(follower.send(send, node), problem, "sending {send}");
             }
             Entry::Row(Row { row, routes, signals, trains }) => {
                 if row > 0 {
@@ -336,6 +364,37 @@ fn trains_drive_the_same() {
             }
         }
     }
+}
+
+/// Writes the drive anew, after a change on purpose: `cargo test --test golden record -- --ignored`.
+#[test]
+#[ignore = "it replaces what other tests compare with"]
+fn record_the_drive() {
+    let mut follower = Follower::new(load("jihlava_start"));
+    let mut lines = Vec::new();
+    for entry in drive() {
+        let line = match entry {
+            Entry::Send(mut send) => {
+                send.problem = follower.send(send.send, send.node);
+                serde_json::to_string(&send)
+            }
+            Entry::Row(Row { row, .. }) => {
+                if row > 0 {
+                    follower.advance_row();
+                }
+                if row == SAVED_ROW {
+                    let game = SavedGame::of(SEED, None, &follower.fleet).write();
+                    std::fs::write(file("jihlava_running"), game).expect("it can be written");
+                }
+                let powered = follower.fleet.trains().values().filter(|t| t.is_powered());
+                let trains = powered.map(|train| Driven::of(&follower.fleet, train)).collect();
+                let routes = follower.fleet.control().routes().len();
+                serde_json::to_string(&Row { row, routes, signals: follower.look_at_signals(), trains })
+            }
+        };
+        lines.push(line.expect("it can be written as JSON"));
+    }
+    std::fs::write(file("jihlava_drive"), format!("[\n{}\n]\n", lines.join(",\n"))).expect("it can be written");
 }
 
 #[test]

@@ -93,6 +93,8 @@ pub enum Wish {
     CallOn,
     StopTrain,
     RenameStation(i32, String),
+    /// An empty name gives it back the one by its place.
+    NameSignal(i32, String),
     /// Watches the selected train.
     Film,
     Shoot(Shot),
@@ -409,11 +411,11 @@ fn describe(fleet: &Fleet, scene: &Scene) -> String {
         return format!("{}. Klepnutím vybereš", train.name());
     }
     if let Some(signal) = find_signal(network, ground, scene.pick_range()) {
-        let name = crate::ui::name_of_signal(signal.kind);
+        let name = crate::ui::full_name_of(fleet, signal);
         return if signal.kind.is_speed_board() {
             format!("{name}, {} km/h", signal.speed)
         } else if signal.kind == SignalType::EtcsLocation {
-            name.into()
+            name
         } else {
             format!("{name}: {}", fleet.control().aspect_of(signal).describe())
         };
@@ -659,6 +661,7 @@ fn perform(wish: Wish, tools: &mut Tools, game: &mut Railway, interface: &mut In
         (Wish::RenameStation(id, name), _) if fleet.network().stations().contains_key(&id) => {
             fleet.edit(|network| network.rename_station(id, &name));
         }
+        (Wish::NameSignal(id, name), _) => fleet.edit(|network| network.name_signal(id, &name)),
         (Wish::ShowCar(id, car), _) if fleet.trains().contains_key(&id) => {
             tools.set_mode(TrackMode::Off);
             tools.selection = Selection::Train(id, Some(car));

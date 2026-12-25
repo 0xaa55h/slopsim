@@ -18,11 +18,13 @@ mod open_wagon;
 mod railcar_shell;
 mod regionova;
 mod shunter_parts;
+mod sway;
 mod vectron;
 mod view;
 mod warning;
 
 pub use cabs::{Cab, cab_of};
+pub use sway::{Sway, SwaySystems};
 pub use view::{Shown, VehiclesPlugin, stand};
 
 use crate::lettering::Picture;

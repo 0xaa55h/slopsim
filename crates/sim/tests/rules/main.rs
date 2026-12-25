@@ -1,9 +1,11 @@
 //! What the game's track, signals, stations and trains have to do.
 
+mod braking;
 mod call_on;
 mod coupling;
 mod electrification;
 mod laying;
+mod naming;
 mod power;
 mod saves;
 mod shunting;

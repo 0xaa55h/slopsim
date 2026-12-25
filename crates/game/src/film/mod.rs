@@ -10,12 +10,12 @@ use crate::redraw::{FRAMES_AFTER, IsPreparing};
 use crate::scenery::Scenery;
 use crate::tools::ToolsSystems;
 use crate::tracks::to_world;
-use crate::vehicles::{Cab, cab_of, stand};
+use crate::vehicles::{Cab, Sway, cab_of, stand};
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
 use sim::math::right_of;
 use sim::stations::ground_height_at;
-use sim::trains::{Fleet, Stance, Train};
+use sim::trains::{Car, Fleet, Stance, Train};
 use std::f32::consts::PI;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -184,7 +184,7 @@ pub struct FilmSystems;
 type Aim = (Transform, f32);
 
 fn roll(
-    railway: Res<Railway>,
+    (railway, sway): (Res<Railway>, Res<Sway>),
     (time, is_preparing): (Res<Time<Real>>, Res<IsPreparing>),
     mut film: ResMut<Film>,
     camera: Single<(Entity, &mut Projection), With<CameraRig>>,
@@ -214,7 +214,7 @@ fn roll(
     let train = fleet.train(reel.train);
     let shot = reel.current_shot();
 
-    let cab = if shot == Shot::Cab { cab_ahead(fleet, train) } else { None };
+    let cab = if shot == Shot::Cab { cab_ahead(fleet, train, &sway) } else { None };
     // The inside of the cab is there only while the camera is.
     if cab_shown.is_some_and(|(shown, _)| !cab.is_some_and(|(cab, _)| std::ptr::eq(shown, cab)))
         && let Some((_, model)) = cab_shown.take()
@@ -231,6 +231,8 @@ fn roll(
         aim(reel, fleet, train, shot)
     };
 
+    let place = if shot == Shot::Cab { place * sway.of_head(leading_car(train)) } else { place };
+
     let (camera, mut projection) = camera.into_inner();
     if let Ok(mut transform) = transforms.get_mut(camera) {
         *transform = place;
@@ -241,14 +243,19 @@ fn roll(
     reel.seat = Some(Seat { place: place.translation, right: *place.right(), closeness });
 }
 
+fn leading_car(train: &Train) -> &Car {
+    let cars = train.cars();
+    if train.is_reversed() { &cars[cars.len() - 1] } else { &cars[0] }
+}
+
 /// The cab at the leading end of a train and where it is, if the vehicle there has one.
-fn cab_ahead(fleet: &Fleet, train: &Train) -> Option<(&'static Cab, Transform)> {
+fn cab_ahead(fleet: &Fleet, train: &Train, sway: &Sway) -> Option<(&'static Cab, Transform)> {
     let index = if train.is_reversed() { train.cars().len() - 1 } else { 0 };
     let (car, stance) = (&train.cars()[index], fleet.stances_of(train)[index]);
     let is_rear_first = car.is_turned != train.is_reversed();
     let [body, ..] = stand(&if car.is_turned { stance.turned() } else { stance });
     let turn = Quat::from_rotation_y(if is_rear_first { PI } else { 0.0 });
-    Some((cab_of(car.vehicle, is_rear_first)?, body * Transform::from_rotation(turn)))
+    Some((cab_of(car.vehicle, is_rear_first)?, body * sway.of(train, car) * Transform::from_rotation(turn)))
 }
 
 fn aim(reel: &mut Reel, fleet: &Fleet, train: &Train, shot: Shot) -> Aim {
@@ -262,7 +269,7 @@ fn aim(reel: &mut Reel, fleet: &Fleet, train: &Train, shot: Shot) -> Aim {
     match shot {
         // A coach has no windscreen, so in front of it.
         Shot::Cab => {
-            let car = &train.cars()[if train.is_reversed() { train.cars().len() - 1 } else { 0 }];
+            let car = leading_car(train);
             let eye = head + ahead * (car.vehicle.length / 2.0 + 0.2);
             look((eye, 3.4), (eye + ahead * 60.0, 1.6), 62.0)
         }

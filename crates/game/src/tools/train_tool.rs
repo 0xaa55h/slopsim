@@ -111,12 +111,26 @@ pub fn preview_destination(fleet: &Fleet, id: i32, mode: TrackMode, scene: &Scen
         let station = station.map_or_else(String::new, |station| format!("{}, ", station.name));
         format!(", {station}nástupiště {number}")
     });
+    let place = if place.is_empty() { name_of_end(fleet, &plan) } else { place };
     let other = |hint| if scene.is_shift { "" } else { hint };
     match plan.kind {
         TripKind::Train => format!("{length}{place}{turn}. Klepnutím vlak vypravíš{}", other(", se Shiftem na posun")),
         TripKind::Shunting => {
             format!("Posun, {length}{place}{turn}. Klepnutím vyrazí{}", other(", se Shiftem pojede jako vlak"))
         }
+    }
+}
+
+/// The signal or the track where a trip ends, for use inside a sentence.
+fn name_of_end(fleet: &Fleet, plan: &TripPlan) -> String {
+    let (names, last) = (fleet.control().names(), plan.path.last());
+    let signal = last.filter(|_| plan.destination.node_id.is_some());
+    let signal = signal.and_then(|last| fleet.network().signal_at_end(*last)).and_then(|end| names.signal(end.id));
+    let track = last.and_then(|last| names.track(last.segment_id));
+    match (signal, track) {
+        (Some(signal), _) => format!(" k {signal}"),
+        (None, Some(track)) => format!(" na kolej {track}"),
+        (None, None) => String::new(),
     }
 }
 

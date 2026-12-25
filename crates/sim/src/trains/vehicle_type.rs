@@ -85,6 +85,26 @@ impl VehicleType {
         (self.is_powered() || self.is_control_car) && !is_joined
     }
 
+    /// How well its brakes slow it down, in m/s².
+    pub fn braking(&self) -> f32 {
+        match self.kind {
+            VehicleKind::Railcar => 0.8,
+            VehicleKind::Passenger => 0.7,
+            VehicleKind::Electric | VehicleKind::Diesel => 0.6,
+            VehicleKind::Freight => 0.45,
+        }
+    }
+
+    /// Seconds until its brakes bite fully.
+    pub fn brake_delay(&self) -> f32 {
+        match self.kind {
+            VehicleKind::Railcar => 1.0,
+            VehicleKind::Passenger => 2.0,
+            VehicleKind::Electric | VehicleKind::Diesel => 1.5,
+            VehicleKind::Freight => 4.0,
+        }
+    }
+
     /// Whether it is a locomotive that goes without a wire.
     pub fn needs_no_wire(&self) -> bool {
         self.is_powered() && self.supplies.is_empty()

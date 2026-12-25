@@ -10,7 +10,7 @@ use super::window::Window;
 use crate::tools::{Selection, SignalWish, Tools, TrackMode, Wish, distance, metres};
 use bevy_egui::egui::{Color32, Context, Id, Sense, Ui, vec2};
 use sim::math::sum;
-use sim::signals::{SPEED_ON_SIGHT, SignalType, TrackSignal};
+use sim::signals::{LONGEST_SIGNAL_NAME, SPEED_ON_SIGHT, SignalType, TrackSignal};
 use sim::stations::{NamedStation, Platform};
 use sim::tracks::Catenary;
 use sim::trains::{Fleet, Train, TripKind, Vehicle, find_uncoupling_problem};
@@ -21,6 +21,8 @@ const WIDTH: f32 = 300.0;
 const PICTURE_SCALE: f32 = 3.4;
 /// A value in the table of a train.
 const VALUE_WIDTH: f32 = 180.0;
+/// Trains wait for a signal that is at most so many metres ahead.
+const WAITS_WITHIN: f32 = 30.0;
 
 pub struct Info<'a> {
     pub pictures: &'a Pictures,
@@ -39,8 +41,8 @@ impl Info<'_> {
             Selection::Nothing => return,
             Selection::Signal(id) => {
                 let Some(signal) = network.signals().get(&id) else { return };
-                let title = name_of_signal(signal.kind);
-                self.window(ctx, title, |info, ui| info.show_signal(ui, signal, interface))
+                let title = full_name_of(fleet, signal);
+                self.window(ctx, &title, |info, ui| info.show_signal(ui, signal, interface))
             }
             Selection::Train(id, car) => {
                 let Some(train) = fleet.trains().get(&id) else { return };
@@ -89,6 +91,7 @@ impl Info<'_> {
             let aspect = format!("Návěst: {}", control.aspect_of(signal).describe());
             paragraph(ui, &aspect, text_font(), IVORY, WIDTH);
         }
+        self.show_signal_name(ui, signal, interface);
         // Remembers the speed of lights while the player looks at boards.
         let is_same = interface.signal.is_some_and(|(id, wish)| {
             id == signal.id && (wish.kind, wish.speed(), wish.is_hung) == (signal.kind, signal.speed, signal.is_hung)
@@ -128,9 +131,32 @@ impl Info<'_> {
         );
     }
 
+    fn show_signal_name(&mut self, ui: &mut Ui, signal: &TrackSignal, interface: &mut Interface) {
+        if signal.kind.is_speed_board() {
+            return;
+        }
+        let name = self.fleet.control().names().signal(signal.id).unwrap_or_default();
+        // While the player writes, the old name must not come back.
+        let is_writing = ui.memory(|memory| memory.has_focus(Id::new("SignalName")));
+        if !is_writing || interface.signal_name.as_ref().is_none_or(|(id, _)| *id != signal.id) {
+            interface.signal_name = Some((signal.id, name.to_owned()));
+        }
+        let Some((id, name)) = &mut interface.signal_name else { return };
+        let written = entry(ui, "SignalName", name, "Název podle místa", LONGEST_SIGNAL_NAME, WIDTH);
+        let rect = ui.min_rect();
+        let line = bevy_egui::egui::Rect::from_min_max(rect.left_bottom() - vec2(0.0, ROW_HEIGHT), rect.max);
+        let over = ui.interact(line, Id::new("SignalNameHelp"), Sense::HOVER);
+        explain(&over, "Název návěstidla. Přepiš a potvrď Enterem, prázdný vrátí název podle místa");
+        // Without a change it still goes by its place.
+        let is_new = self.fleet.control().names().signal(*id).unwrap_or_default() != name.trim();
+        if !matches!(written, Written::Not) && is_new {
+            self.wishes.push(Wish::NameSignal(*id, name.trim().to_owned()));
+        }
+    }
+
     fn show_train(&mut self, ui: &mut Ui, train: &Train, car: Option<usize>, is_new: bool) {
         let fleet = self.fleet;
-        let (state, color) = state_of(train, fleet.distance_left(train));
+        let (state, color) = state_of(fleet, train, fleet.distance_left(train));
         paragraph(ui, &state, text_font(), color, WIDTH);
         let consist = Consist {
             name: "Selected",
@@ -230,7 +256,7 @@ impl Info<'_> {
 }
 
 /// What a train is doing, in a few words, and in the colour a signal would show it.
-pub fn state_of(train: &Train, left: f32) -> (String, Color32) {
+pub fn state_of(fleet: &Fleet, train: &Train, left: f32) -> (String, Color32) {
     let color = if train.speed() > 0.0 {
         GOING
     } else if train.trip().is_some() {
@@ -238,21 +264,34 @@ pub fn state_of(train: &Train, left: f32) -> (String, Color32) {
     } else {
         STANDING
     };
-    (describe(train, left), color)
+    (describe(fleet, train, left), color)
 }
 
-pub fn describe(train: &Train, left: f32) -> String {
+pub fn describe(fleet: &Fleet, train: &Train, left: f32) -> String {
     let speed = (train.speed() * 3.6).round();
     match train.trip() {
         None => train.notice().unwrap_or("Stojí").into(),
         Some(trip) if trip.is_cancelled => format!("Zastavuje, {speed} km/h"),
         Some(trip) if train.speed() == 0.0 => match &trip.problem {
-            Some(problem) => format!("Čeká: {}", begun_small(problem)),
+            Some(problem) => format!("Čeká{}: {}", place_of_waiting(fleet, train), begun_small(problem)),
             None => "Rozjíždí se".into(),
         },
         Some(trip) if trip.is_shunting => format!("Posunuje, {speed} km/h, do cíle {}", distance(left)),
         Some(_) => format!("{speed} km/h, do cíle {}", distance(left)),
     }
+}
+
+/// The signal that a train stands at, if it stands at one.
+fn place_of_waiting(fleet: &Fleet, train: &Train) -> String {
+    let near = fleet.next_signal(train).filter(|next| next.distance < WAITS_WITHIN);
+    let name = near.and_then(|next| fleet.control().names().signal(next.signal.id));
+    name.map_or_else(String::new, |name| format!(" u {name}"))
+}
+
+/// What kind of signal it is and what it is called.
+pub fn full_name_of(fleet: &Fleet, signal: &TrackSignal) -> String {
+    let kind = name_of_signal(signal.kind);
+    fleet.control().names().signal(signal.id).map_or_else(|| kind.into(), |name| format!("{kind} {name}"))
 }
 
 /// For use inside a sentence.
@@ -276,7 +315,8 @@ fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
     let mut facts = vec![("Povolená rychlost", format!("{} km/h", train.allowed_speed()))];
     let next = fleet.next_signal(train).map_or("Žádná".into(), |next| {
         let aspect = fleet.control().aspect_of(&next.signal).describe();
-        format!("{aspect}, {}", distance(next.distance.max(0.0)))
+        let name = fleet.control().names().signal(next.signal.id).map_or_else(String::new, |name| format!("{name}: "));
+        format!("{name}{aspect}, {}", distance(next.distance.max(0.0)))
     });
     facts.push(("Další návěst", next));
     if let Some(trip) = train.trip() {
@@ -291,9 +331,10 @@ fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
                 None => format!("Nástupiště {number}"),
             }
         } else if destination.node_id.is_none() {
-            "Místo na trati".into()
+            let track = trip.path.last().and_then(|travel| fleet.control().names().track(travel.segment_id));
+            track.map_or_else(|| "Místo na trati".into(), |track| format!("Kolej {track}"))
         } else {
-            end.map_or("Konec koleje", |end| name_of_signal(end.kind)).into()
+            end.map_or_else(|| "Konec koleje".into(), |end| full_name_of(fleet, end))
         };
         let kind = match (trip.is_shunting, trip.kind) {
             (true, _) => "Posun",
@@ -357,13 +398,45 @@ fn show_table(ui: &mut Ui, facts: &[(&str, String)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sim::trains::ALL_VEHICLES;
+    use sim::math::Vec2;
+    use sim::tracks::{TrackEquipment, planner};
+    use sim::trains::{ALL_VEHICLES, Destination};
 
     #[test]
     fn times_are_short() {
         assert_eq!(time(59.6), "1:00");
         assert_eq!(time(3725.0), "1:02:05");
         assert_eq!(begun_small("Čeká na cestu"), "čeká na cestu");
+    }
+
+    #[test]
+    fn trains_wait_at_a_signal_with_a_name() {
+        let mut fleet = Fleet::default();
+        fleet.edit(|network| {
+            let [start, end] = [-900.0, 900.0].map(|x| network.anchor_at(Vec2::new(x, 0.0), 1.0));
+            let plan = planner::plan(network, &start, &end, false);
+            network.build(start, end, plan.curves, TrackEquipment::default());
+            for (x, kind) in [(0.0, SignalType::Exit), (800.0, SignalType::Block)] {
+                let anchor = network.anchor_at(Vec2::new(x, 0.0), 1.0);
+                network.place_signal(&anchor, 0.0, kind, 0, false);
+            }
+        });
+        let [train, _] = [-300.0, 300.0].map(|x| {
+            let place = fleet.network().find(Vec2::new(x, 0.0), 1.0).expect("there is track");
+            fleet.place(place, true, &[&sim::trains::KOCOUR]).expect("there is room")
+        });
+        let end = fleet.network().anchor_at(Vec2::new(800.0, 0.0), 1.0).node_id.expect("a signal is there");
+        fleet.send(train, &Destination::joint(end));
+        let news = |fleet: &Fleet| describe(fleet, fleet.train(train), 0.0);
+        assert!(!news(&fleet).contains(" u "), "it is far from any: {}", news(&fleet));
+        for _ in 0..1200 {
+            fleet.advance(0.1);
+        }
+        let exit =
+            *fleet.network().signals().values().find(|signal| signal.kind == SignalType::Exit).expect("it is there");
+        let name = fleet.control().names().signal(exit.id).expect("it has a name").to_owned();
+        assert!(news(&fleet).starts_with(&format!("Čeká u {name}: ")), "{}", news(&fleet));
+        assert_eq!(full_name_of(&fleet, &exit), format!("Odjezdové návěstidlo {name}"));
     }
 
     #[test]

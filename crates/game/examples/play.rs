@@ -20,10 +20,12 @@ fn main() -> ExitCode {
     let (railway, steps) = match wanted.first().map(String::as_str) {
         None | Some("ui") => plays::interface(),
         Some("trip") => plays::trip(),
+        Some("stop") => plays::stop(),
         Some("station") => plays::station(),
         Some("land") => plays::land(),
         Some("yard") => plays::yard(),
         Some("shunting") => plays::shunting(),
+        Some("names") => plays::names(),
         Some("electric") => plays::electric(),
         Some("power") => plays::power(),
         Some("cabs") => plays::cabs(),

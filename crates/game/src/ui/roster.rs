@@ -79,7 +79,7 @@ fn list(
             separator(ui);
         }
         is_empty = false;
-        head(ui, train, fleet.distance_left(train));
+        head(ui, fleet, train, fleet.distance_left(train));
         for car in cars {
             if show_car(ui, pictures, car, marked == Some(car.id)) {
                 wishes.push(Wish::ShowCar(train.id(), car.id));
@@ -94,14 +94,14 @@ fn list(
 }
 
 /// The name of a train and what it is doing.
-fn head(ui: &mut Ui, train: &Train, left: f32) {
+fn head(ui: &mut Ui, fleet: &Fleet, train: &Train, left: f32) {
     const HEIGHT: f32 = 24.0;
     const GAP: f32 = 10.0;
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), HEIGHT));
     let name = ui.painter().layout_no_wrap(train.name(), bold_font(), IVORY);
     let taken = name.size().x.ceil() + GAP;
     write(ui, rect, Align2::LEFT_CENTER, &train.name(), bold_font(), IVORY);
-    let (state, color) = state_of(train, left);
+    let (state, color) = state_of(fleet, train, left);
     let state = cut_text(ui, &state, text_font(), color, rect.width() - taken);
     let place = Align2::RIGHT_CENTER.align_size_within_rect(state.size(), rect).min.round();
     ui.painter().galley(place, state, color);

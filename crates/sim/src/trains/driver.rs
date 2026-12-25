@@ -15,14 +15,16 @@ pub(super) enum Progress {
     Arrived,
 }
 
-/// Metres left to a signal at stop, a track end or another train.
-pub(super) const STOP_BEFORE: f32 = 5.0;
+/// Metres left to a shunting signal, a track end or another train.
+const STOP_BEFORE: f32 = 5.0;
+/// Metres left to a main signal at stop (SŽ D1, article 103).
+const STOP_BEFORE_MAIN: f32 = 10.0;
 
 // In m/s2.
-const BRAKING: f32 = 0.7;
-const EMERGENCY_BRAKING: f32 = 1.4;
 const MOST_ACCELERATION: f32 = 1.0;
 const KMH_PER_MS: f32 = 3.6;
+/// How many times better trains brake when something suddenly gets in their way.
+const EMERGENCY: f32 = 2.0;
 
 // Coupling: slowly towards the other train, and at a walk for the last metres.
 const SHUNTING_WITHIN: f32 = 200.0;
@@ -60,10 +62,6 @@ struct Hold {
     reason: &'static str,
 }
 
-pub(super) fn braking_distance(speed: f32) -> f32 {
-    speed * speed / (2.0 * BRAKING)
-}
-
 impl Fleet {
     /// Lets a train go on for a moment. Adds the segments it comes onto.
     pub(super) fn drive(&self, train: &mut Train, trip: &mut Trip, seconds: f32, entered: &mut Vec<i32>) -> Progress {
@@ -78,20 +76,33 @@ impl Fleet {
             }
         }
 
-        let mut allowed = (train.allowed_speed() as f32 / KMH_PER_MS).min(speed_to_stop_in(free));
-        for (distance, limit) in limits {
-            let speed = limit as f32 / KMH_PER_MS;
-            allowed = allowed.min((speed * speed + 2.0 * BRAKING * distance.max(0.0)).sqrt());
-        }
         let before = train.speed;
-        let slowed = before - if trip.is_cancelled { BRAKING } else { EMERGENCY_BRAKING } * seconds;
-        // Even then it does not stop where it could not set off again.
-        if trip.is_cancelled && !is_in(&neutral, braking_distance(before)) {
-            allowed = 0.0;
+        // The most it may have now, how much it has to brake for that, and to what in this moment.
+        let (mut allowed, mut needed, mut lowest) = (f32::INFINITY, 0.0_f32, before);
+        let own = (0.0, train.allowed_speed());
+        let ahead = limits.into_iter().chain([own]).map(|(metres, limit)| (metres, limit as f32 / KMH_PER_MS));
+        for (metres, speed) in ahead.chain([(free, 0.0)]) {
+            let most = speed_before(metres, speed, train);
+            allowed = allowed.min(most);
+            // Once it brakes for something, it is faster than this until it is there.
+            if before > most {
+                let braking = (before * before - speed * speed) / (2.0 * metres.max(0.01));
+                needed = needed.max(braking);
+                lowest = lowest.min(speed.max(before - braking * seconds));
+            }
         }
-        train.speed = if before >= allowed {
-            allowed.max(slowed)
+        // Even then it does not stop where it could not set off again.
+        let gives_up = trip.is_cancelled && !is_in(&neutral, train.braking_distance());
+        if gives_up {
+            needed = needed.max(train.braking());
+            lowest = lowest.min((before - train.braking() * seconds).max(0.0));
+        }
+        train.speed = if needed > 0.0 {
+            let bite = train.braking() * seconds / train.brake_delay();
+            train.brakes = needed.min(train.braking() * EMERGENCY).min(train.brakes + bite);
+            lowest.max(before - train.brakes * seconds)
         } else {
+            train.brakes = 0.0;
             let engines = self.available(train);
             if engines.power <= 0.0 {
                 (before - COASTING * seconds).max(0.0)
@@ -106,6 +117,9 @@ impl Fleet {
             // Whatever happens, a train never passes the place where it has to stop.
             metres = free.max(0.0);
             train.speed = 0.0;
+        }
+        if train.speed == 0.0 {
+            train.brakes = 0.0;
         }
         if metres > 0.0 {
             self.go(train, trip, metres, entered);
@@ -154,10 +168,10 @@ impl Fleet {
             limits.push((0.0, train.shunting_speed()));
         }
         let is_to_couple = trip.destination.couple_to.is_some();
-        let mut horizon = braking_distance(train.speed) + 50.0 + if is_to_couple { SHUNTING_WITHIN } else { 0.0 };
+        let mut horizon = train.braking_distance() + 50.0 + if is_to_couple { SHUNTING_WITHIN } else { 0.0 };
         // It has to know what is beyond a neutral section before it comes there.
         if let Some(gap) = neutral.first() {
-            horizon = horizon.max(braking_distance(train.speed) + RUN_UP + gap.to + 50.0);
+            horizon = horizon.max(train.braking_distance() + RUN_UP + gap.to + 50.0);
         }
         let mut ahead = self.length_of(path[0]) - train.front;
         let mut i = 0;
@@ -182,7 +196,7 @@ impl Fleet {
                 return Outlook { free: start + trip.stop, is_last: true, limits };
             }
             if !trip.is_started {
-                let free = if train.speed > 0.0 { ahead - STOP_BEFORE } else { 0.0 };
+                let free = if train.speed > 0.0 { ahead - self.stop_before(path[i], train.length()) } else { 0.0 };
                 return Outlook { free, is_last: false, limits };
             }
 
@@ -193,7 +207,7 @@ impl Fleet {
                 || !control.is_connected(path[i], next)
                 || (control.occupied().contains(&next.segment_id) && !train.is_on(next.segment_id));
             if is_blocked {
-                return Outlook { free: ahead - STOP_BEFORE, is_last: false, limits };
+                return Outlook { free: ahead - self.stop_before(path[i], train.length()), is_last: false, limits };
             }
 
             if let Some(board) = signal.filter(|s| s.kind == SignalType::SpeedBoard) {
@@ -215,6 +229,26 @@ impl Fleet {
             ahead += self.length_of(next);
             i += 1;
         }
+    }
+
+    /// Metres a train of this length leaves to the end of a segment when it has to stop there. Before a main
+    /// signal it goes closer if it would stand on a switch otherwise.
+    pub(super) fn stop_before(&self, travel: TrackTravel, length: f32) -> f32 {
+        let network = self.network();
+        if !network.signal_at_end(travel).is_some_and(TrackSignal::is_main) {
+            return STOP_BEFORE;
+        }
+        let mut room = self.length_of(travel);
+        let mut back = travel.reversed();
+        while room < length + STOP_BEFORE_MAIN {
+            match network.continuations(back)[..] {
+                [next] if network.continuations(next.reversed()).len() == 1 => back = next,
+                [] => return STOP_BEFORE_MAIN,
+                _ => return (room - length).clamp(STOP_BEFORE, STOP_BEFORE_MAIN),
+            }
+            room += self.length_of(back);
+        }
+        STOP_BEFORE_MAIN
     }
 
     fn go(&self, train: &mut Train, trip: &mut Trip, metres: f32, entered: &mut Vec<i32>) {
@@ -359,7 +393,7 @@ fn hold_before(train: &Train, neutral: &[Gap], free: f32) -> Option<Hold> {
             continue;
         }
         // A train that is braking for this place already is always a little faster than it should be.
-        let least = 0.8 * braking_distance(train.speed) - 0.2;
+        let least = 0.8 * train.braking_distance() - 0.2;
         let mut metres = gap.from - RUN_UP;
         if train.speed == 0.0 {
             metres = metres.max(0.0);
@@ -379,8 +413,11 @@ fn hold_before(train: &Train, neutral: &[Gap], free: f32) -> Option<Hold> {
     None
 }
 
-fn speed_to_stop_in(metres: f32) -> f32 {
-    (2.0 * BRAKING * metres.max(0.0)).sqrt()
+/// The most speed with which a train that does not brake yet can slow down in time for a place so many metres ahead.
+fn speed_before(metres: f32, speed: f32, train: &Train) -> f32 {
+    let lost = train.braking() * train.brake_delay() / 2.0;
+    let most = (lost * lost + speed * speed + 2.0 * train.braking() * metres.max(0.0)).sqrt() - lost;
+    most.max(speed)
 }
 
 /// What the engines manage: full pull at first, then ever less as power is what limits them.

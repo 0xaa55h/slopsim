@@ -1,7 +1,9 @@
 //! Shows the vehicles of all trains where they are, and marks locomotives that have no power.
 
+use super::sway::{Sway, SwaySystems, feel};
 use super::warning::{WarningPlugin, Warnings};
 use super::{VehicleModel, model_of};
+use crate::film::FilmSystems;
 use crate::railway::{Railway, Version};
 use crate::scenery::Scenery;
 use crate::tracks::{place, to_world};
@@ -14,7 +16,10 @@ pub struct VehiclesPlugin;
 
 impl Plugin for VehiclesPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(WarningPlugin).add_systems(Update, show);
+        app.init_resource::<Vehicles>().init_resource::<Sway>().add_plugins(WarningPlugin).add_systems(
+            Update,
+            (feel.in_set(SwaySystems).before(FilmSystems), show, rock.run_if(resource_changed::<Sway>)).chain(),
+        );
     }
 }
 
@@ -67,7 +72,7 @@ impl Shown {
     }
 }
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 struct Vehicles {
     /// Of the trains and of the network.
     version: Option<(u64, Version)>,
@@ -82,7 +87,7 @@ struct Vehicles {
 fn show(
     railway: Res<Railway>,
     signs: Res<Warnings>,
-    mut vehicles: Local<Vehicles>,
+    mut vehicles: ResMut<Vehicles>,
     mut scenery: Scenery,
     mut transforms: Query<&mut Transform>,
     mut commands: Commands,
@@ -124,6 +129,23 @@ fn show(
             warnings.insert(train.id(), over.map(|place| commands.spawn(signs.sign(place)).id()).collect());
         }
         shown_at.insert(train.id(), stances);
+    }
+}
+
+/// Leans the bodies of all vehicles, or puts them upright after a film.
+fn rock(railway: Res<Railway>, sway: Res<Sway>, vehicles: Res<Vehicles>, mut transforms: Query<&mut Transform>) {
+    for train in railway.fleet.trains().values() {
+        let Some(stances) = vehicles.stances.get(&train.id()) else {
+            continue;
+        };
+        for (car, stance) in train.cars().iter().zip(stances) {
+            let [body, ..] = stand(&if car.is_turned { stance.turned() } else { *stance });
+            if let Some(shown) = vehicles.shown.get(&car.id)
+                && let Ok(mut transform) = transforms.get_mut(shown.parts[0])
+            {
+                transform.set_if_neq(body * sway.of(train, car));
+            }
+        }
     }
 }
 

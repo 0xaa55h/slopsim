@@ -1,6 +1,9 @@
-# Reference data from the C# version
+# Reference data
 
 What the first version of the game, written in C#, computed, drew and how fast it was, on 2026-12-24. The game is compared with this.
+Only `jihlava_running.json` and `jihlava_drive.json` are of the Rust version, since trains brake by what they are made of and stop
+10 m before main signals. Before they were replaced, that version was run with the numbers of the C# one: trains were at most 0.75 m
+and 0.28 m/s off, stopped at the same places, and all signals showed the same in every row.
 
 ## Files
 
@@ -18,7 +21,10 @@ Points are [x, z] in metres, travels [segment, forward]. Compare numbers with a 
 ## Where it comes from
 
 Commit 601c83f is the last one with the C# version, its tests and `tests/GoldenExport.cs`, which wrote the data files. They are not
-to be made again from the present game: a test that fails after a change on purpose needs a look at every difference.
+to be made again from the present game: a test that fails after a change on purpose needs a look at every difference. The drive can be
+recorded anew after such a look, and `jihlava_running.json` with it:
+
+    cargo test -p sim --test golden record -- --ignored
 
 `cargo test` compares the data. Pictures are compared by eye, with those that these save:
 

@@ -14,7 +14,7 @@ pub const TIME_SPEEDS: [u32; 4] = [0, 1, 3, 10];
 /// Seconds between looks at trains that all wait for something. Nothing is seen meanwhile.
 const WAITING: f32 = 0.2;
 /// The longest a frame may take without the trains falling behind.
-const LONGEST_FRAME: f32 = 0.4;
+pub const LONGEST_FRAME: f32 = 0.4;
 
 #[derive(Resource, Debug)]
 pub struct Clock {
