@@ -2,7 +2,7 @@
 //! processor more time in every frame than everything else together, so an entity stands for a
 //! handful, and the graphics card looks up their places in one buffer.
 
-use crate::model::Shape;
+use crate::model::{Crowd, Place, Shape};
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::mesh::{Mesh, MeshTag};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -10,15 +10,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
-use glam::Affine3A;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// How many copies the meshes hold. Any number of places is made up from few of them.
 pub const COPIES: [usize; 4] = [64, 16, 4, 1];
 
-/// The rows of a matrix.
-type PackedPlace = [[f32; 4]; 3];
+/// The rows of a matrix, and a colour.
+type PackedPlace = [[f32; 4]; 4];
 
 pub type RepeatedMaterial = ExtendedMaterial<StandardMaterial, Repeated>;
 
@@ -56,7 +55,11 @@ impl Plugin for RepeatedPlugin {
 
 /// Where all repeated things stand.
 #[derive(Resource)]
-pub struct Places {
+pub struct Places([Pool; Crowd::ALL.len()]);
+
+/// The places of one crowd.
+#[derive(Default)]
+struct Pool {
     places: Vec<PackedPlace>,
     /// Lengths of the gaps that removed things left, by where they start.
     gaps: BTreeMap<usize, usize>,
@@ -66,41 +69,53 @@ pub struct Places {
 
 impl FromWorld for Places {
     fn from_world(world: &mut World) -> Self {
-        let buffer = world.resource_mut::<Assets<ShaderBuffer>>().add(buffer(&[]));
-        Self { places: Vec::new(), gaps: BTreeMap::new(), has_changed: false, buffer }
+        let mut buffers = world.resource_mut::<Assets<ShaderBuffer>>();
+        Self(Crowd::ALL.map(|_| Pool { buffer: buffers.add(buffer(&[])), ..default() }))
     }
 }
 
 impl Places {
-    pub fn material_part(&self) -> Repeated {
-        Repeated { places: self.buffer.clone() }
+    pub fn material_part(&self, crowd: Crowd) -> Repeated {
+        Repeated { places: self.0[crowd as usize].buffer.clone() }
     }
 
-    /// Finds room for places that stay together.
-    pub fn add(&mut self, places: &[Affine3A]) -> Range<usize> {
+    /// Finds room for places that stay together. There may be more of it than places; nothing is
+    /// seen in the rest.
+    pub fn add(&mut self, crowd: Crowd, places: &[Place], room: usize) -> Range<usize> {
+        self.0[crowd as usize].add(places, room)
+    }
+
+    /// Nothing may be drawn there any more.
+    pub fn remove(&mut self, crowd: Crowd, range: Range<usize>) {
+        self.0[crowd as usize].remove(range);
+    }
+}
+
+impl Pool {
+    fn add(&mut self, places: &[Place], room: usize) -> Range<usize> {
         self.has_changed = true;
-        let gap =
-            self.gaps.iter().find(|(_, length)| **length >= places.len()).map(|(start, length)| (*start, *length));
+        let gap = self.gaps.iter().find(|(_, length)| **length >= room).map(|(start, length)| (*start, *length));
         let start = if let Some((start, length)) = gap {
             self.gaps.remove(&start);
-            if length > places.len() {
-                self.gaps.insert(start + places.len(), length - places.len());
+            if length > room {
+                self.gaps.insert(start + room, length - room);
             }
             start
         } else {
             let start = self.places.len();
-            self.places.resize(start + places.len(), PackedPlace::default());
+            self.places.resize(start + room, PackedPlace::default());
             start
         };
-        let range = start..start + places.len();
-        for (packed, place) in self.places[range.clone()].iter_mut().zip(places) {
-            *packed = pack(*place);
+        let range = start..start + room;
+        let taken = &mut self.places[range.clone()];
+        taken.fill(PackedPlace::default());
+        for (packed, place) in taken.iter_mut().zip(places) {
+            *packed = pack(place);
         }
         range
     }
 
-    /// Nothing may be drawn there any more.
-    pub fn remove(&mut self, mut range: Range<usize>) {
+    fn remove(&mut self, mut range: Range<usize>) {
         if range.is_empty() {
             return;
         }
@@ -117,13 +132,14 @@ impl Places {
     }
 }
 
-fn pack(place: Affine3A) -> PackedPlace {
-    let rows = place.matrix3.transpose();
-    let from = place.translation;
+fn pack(place: &Place) -> PackedPlace {
+    let rows = place.at.matrix3.transpose();
+    let from = place.at.translation;
     [
         [rows.x_axis.x, rows.x_axis.y, rows.x_axis.z, from.x],
         [rows.y_axis.x, rows.y_axis.y, rows.y_axis.z, from.y],
         [rows.z_axis.x, rows.z_axis.y, rows.z_axis.z, from.z],
+        place.tint.to_array(),
     ]
 }
 
@@ -134,11 +150,12 @@ fn buffer(places: &[PackedPlace]) -> ShaderBuffer {
 }
 
 fn send_places(mut places: ResMut<Places>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
-    if !std::mem::take(&mut places.bypass_change_detection().has_changed) {
-        return;
-    }
-    if let Some(mut sent) = buffers.get_mut(&places.buffer) {
-        *sent = buffer(&places.places);
+    for pool in &mut places.bypass_change_detection().0 {
+        if std::mem::take(&mut pool.has_changed)
+            && let Some(mut sent) = buffers.get_mut(&pool.buffer)
+        {
+            *sent = buffer(&pool.places);
+        }
     }
 }
 
@@ -147,17 +164,23 @@ pub fn tag(first: usize) -> MeshTag {
     MeshTag::new(first as u32)
 }
 
-/// Divides so many things among meshes: which of `COPIES`, and the first thing it draws.
+/// Divides so many things among meshes: which of `COPIES`, and the first thing it draws. At the
+/// end there may be copies to spare, up to half of the last mesh, as every mesh costs more than those.
 pub fn divide(count: usize) -> Vec<(usize, usize)> {
     let mut divided = Vec::new();
     let mut first = 0;
     for (size, copies) in COPIES.into_iter().enumerate() {
-        while count - first >= copies {
+        while count > first && count - first >= copies.div_ceil(2) {
             divided.push((size, first));
             first += copies;
         }
     }
     divided
+}
+
+/// How many places so many things take up.
+pub fn room_for(count: usize) -> usize {
+    divide(count).last().map_or(0, |(size, first)| first + COPIES[*size])
 }
 
 /// A mesh that holds a shape so many times over.
@@ -181,44 +204,45 @@ pub fn copies_mesh(shape: &Shape, copies: usize) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Affine3A;
 
-    fn places() -> Places {
-        Places { places: Vec::new(), gaps: BTreeMap::new(), has_changed: false, buffer: Handle::default() }
-    }
-
-    fn some(count: usize) -> Vec<Affine3A> {
-        (0..count).map(|i| Affine3A::from_translation(Vec3::new(i as f32, 2.0, 3.0))).collect()
+    fn some(count: usize) -> Vec<Place> {
+        (0..count).map(|i| Affine3A::from_translation(Vec3::new(i as f32, 2.0, 3.0)).into()).collect()
     }
 
     #[test]
     fn everything_is_drawn_once() {
-        for count in [0, 1, 3, 4, 63, 64, 65, 200, 1000] {
+        for count in [0, 1, 2, 3, 4, 31, 32, 63, 64, 65, 88, 200, 1000] {
             let mut drawn = 0;
             for (size, first) in divide(count) {
                 assert_eq!(first, drawn);
                 drawn += COPIES[size];
             }
-            assert_eq!(drawn, count);
-            assert!(divide(count).len() <= count / 64 + 9);
+            assert_eq!(drawn, room_for(count));
+            assert!(drawn >= count && drawn <= count * 2, "{drawn} for {count}");
+            assert!(divide(count).len() <= count / 64 + 5, "{count}: {:?}", divide(count));
         }
     }
 
     #[test]
     fn room_is_used_again() {
-        let mut places = places();
-        let first = places.add(&some(10));
-        let second = places.add(&some(5));
-        let third = places.add(&some(7));
+        let mut pool = Pool::default();
+        let add = |pool: &mut Pool, count| pool.add(&some(count), count);
+        let first = add(&mut pool, 10);
+        let second = add(&mut pool, 5);
+        let third = add(&mut pool, 7);
         assert_eq!((first.clone(), second.clone(), third.clone()), (0..10, 10..15, 15..22));
-        places.remove(first);
-        assert_eq!(places.add(&some(4)), 0..4);
-        places.remove(third);
-        places.remove(second);
+        pool.remove(first);
+        assert_eq!(add(&mut pool, 4), 0..4);
+        pool.remove(third);
+        pool.remove(second);
         // What is left of the first joins the others.
-        assert_eq!(places.gaps, BTreeMap::from([(4, 18)]));
-        assert_eq!(places.add(&some(18)), 4..22);
-        assert!(places.gaps.is_empty());
-        assert_eq!(places.add(&some(1)), 22..23);
+        assert_eq!(pool.gaps, BTreeMap::from([(4, 18)]));
+        // Nothing of what was there before shows up in the spare room.
+        assert_eq!(pool.add(&some(2), 18), 4..22);
+        assert!(pool.places[6..22].iter().all(|place| *place == PackedPlace::default()));
+        assert!(pool.gaps.is_empty());
+        assert_eq!(add(&mut pool, 1), 22..23);
     }
 
     #[test]
@@ -229,7 +253,8 @@ mod tests {
             Vec3::new(4.0, 5.0, 6.0),
         );
         let point = Vec3::new(1.0, -2.0, 3.0);
-        let there = Vec3::from_array(pack(place).map(|row| Vec4::from_array(row).dot(point.extend(1.0))));
+        let packed = pack(&place.into());
+        let there = Vec3::from_array([0, 1, 2].map(|i| Vec4::from_array(packed[i]).dot(point.extend(1.0))));
         assert!(there.distance(place.transform_point3(point)) < 1e-5);
     }
 }

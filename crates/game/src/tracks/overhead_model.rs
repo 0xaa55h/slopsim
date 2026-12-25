@@ -430,7 +430,7 @@ mod tests {
         let parts = build(&[line]);
         let count = |model: &'static Model| {
             let places = parts.iter().filter_map(|part| match &part.look {
-                Look::Shared(shown, places) if std::ptr::eq(*shown, model) => Some(places.len()),
+                Look::Shared(shown, places, _) if std::ptr::eq(*shown, model) => Some(places.len()),
                 _ => None,
             });
             places.sum::<usize>()

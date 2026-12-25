@@ -34,6 +34,20 @@ pub struct ElectricSign {
     pub slots: i32,
 }
 
+impl ElectricSignKind {
+    pub const ALL: [Self; 9] = [
+        Self::PrepareToLower,
+        Self::Lower,
+        Self::Raise,
+        Self::StartOfDc,
+        Self::StartOfAc,
+        Self::NoWire,
+        Self::NoWireStraight,
+        Self::NoWireLeft,
+        Self::NoWireRight,
+    ];
+}
+
 // From a joint, where a mast often stands, and from any other arm that holds the wire.
 const CLEAR: f32 = 1.0;
 const SAME_PLACE: f32 = 0.5;

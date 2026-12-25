@@ -32,6 +32,16 @@ impl Shape {
         }
     }
 
+    /// Adds another shape of the same paint.
+    pub fn append(&mut self, other: Self) {
+        let first = self.vertices.len() as u32;
+        self.vertices.extend(other.vertices);
+        self.normals.extend(other.normals);
+        self.uvs.extend(other.uvs);
+        self.colors.extend(other.colors);
+        self.indices.extend(other.indices.into_iter().map(|index| first + index));
+    }
+
     pub fn bounds(&self) -> Aabb {
         Aabb::enclosing(&self.vertices).unwrap_or_default()
     }
@@ -57,6 +67,15 @@ impl Shape {
 /// Shapes in different paints that belong together.
 pub type Model = Vec<(Paint, Shape)>;
 
+/// Moves something that was built around the origin to where it belongs.
+pub fn put(mut model: Model, place: Affine3A) -> Model {
+    for (_, shape) in &mut model {
+        shape.vertices.iter_mut().for_each(|vertex| *vertex = place.transform_point3(*vertex));
+        shape.normals.iter_mut().for_each(|normal| *normal = place.transform_vector3(*normal));
+    }
+    model
+}
+
 /// How far away something can be made out, in metres.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Seen {
@@ -68,13 +87,41 @@ pub enum Seen {
     Beyond(f32),
 }
 
+/// One of the places where a model is repeated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub at: Affine3A,
+    /// Multiplies the colours of the vertices. Linear, not sRGB.
+    pub tint: Vec4,
+}
+
+impl From<Affine3A> for Place {
+    fn from(at: Affine3A) -> Self {
+        Self { at, tint: Vec4::ONE }
+    }
+}
+
+/// Things whose places are sent to the graphics card together, all of them whenever one changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Crowd {
+    /// Everything that is built.
+    Built,
+    Trees,
+    /// Comes and goes with the camera.
+    Grass,
+}
+
+impl Crowd {
+    pub const ALL: [Self; 3] = [Self::Built, Self::Trees, Self::Grass];
+}
+
 /// Where a part's look comes from.
 #[derive(Clone, Debug)]
 pub enum Look {
     /// Built for this part only, already where it belongs.
     Own(Paint, Shape),
     /// Repeated at many places. Graphics memory holds it once for the whole game.
-    Shared(&'static Model, Vec<Affine3A>),
+    Shared(&'static Model, Vec<Place>, Crowd),
 }
 
 /// A part of something in the world, shown or left out as one.
@@ -90,8 +137,17 @@ impl Part {
         Self { look: Look::Own(paint, shape), seen: Seen::Always, has_shadow: true }
     }
 
+    /// All that was built for one place.
+    pub fn all(model: Model) -> Vec<Self> {
+        model.into_iter().map(|(paint, shape)| Self::own(paint, shape)).collect()
+    }
+
     pub fn shared(model: &'static Model, places: Vec<Affine3A>) -> Self {
-        Self { look: Look::Shared(model, places), seen: Seen::Always, has_shadow: true }
+        Self::crowd(model, places.into_iter().map(Place::from).collect(), Crowd::Built)
+    }
+
+    pub fn crowd(model: &'static Model, places: Vec<Place>, crowd: Crowd) -> Self {
+        Self { look: Look::Shared(model, places, crowd), seen: Seen::Always, has_shadow: true }
     }
 
     pub fn seen(self, seen: Seen) -> Self {

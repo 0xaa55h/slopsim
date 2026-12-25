@@ -1,0 +1,189 @@
+//! Keeps the models of signals up to date, and marks set routes and occupied track.
+
+use super::electric_signs;
+use super::signal_model::{HANGER_DEPTH, MAST_DEPTH, SignalLook, SignalModel};
+use crate::lights::Flashing;
+use crate::model::Part;
+use crate::paint::Paint;
+use crate::railway::{Railway, Version};
+use crate::scenery::Scenery;
+use crate::tones::linear;
+use crate::tracks::overhead_model::{BEAM_BOTTOM, BEAM_DEPTH};
+use crate::tracks::{Ends, Overheads, TracksSystems, place, sweep};
+use bevy::prelude::*;
+use glam::Affine3A;
+use sim::math::right_of;
+use sim::signals::{ElectricSign, Lamp, SignalAspect, electric_signs as signs_for};
+use sim::stations::{ground_height_at, room_at};
+use sim::tracks::overhead::{POLE_OFFSET, SignalMount};
+use sim::tracks::{TrackCurve, TrackNetwork};
+use std::collections::BTreeMap;
+
+/// Metres from the track's centre to a signal.
+pub const SIDE_OFFSET: f32 = 2.5;
+/// Metres above the ground, and to both sides of the track's middle.
+const RIBBON: [Vec2; 2] = [Vec2::new(-0.4, 0.5), Vec2::new(0.4, 0.5)];
+const LOCKED: Color = Color::srgb(1.0, 0.85, 0.2);
+const OCCUPIED: Color = Color::srgb(1.0, 0.15, 0.1);
+
+pub struct SignalsPlugin;
+
+impl Plugin for SignalsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (show_signals, show_ribbons, show_electric_signs).after(TracksSystems));
+    }
+}
+
+/// Puts a model beside a place on the track, or up on what holds it there. `ground` is the height
+/// of what it stands on.
+pub fn place_for(model: &SignalModel, room: Option<f32>, on_track: Vec2, heading: f32, ground: f32) -> Affine3A {
+    let size = model.size(room);
+    let (forward, right, height) = match model.mount {
+        // The catenary's mast takes the place of its own, behind the head.
+        SignalMount::Pole => (MAST_DEPTH * size, POLE_OFFSET, 0.0),
+        SignalMount::Beam => (-BEAM_DEPTH / 2.0 - HANGER_DEPTH * size, SIDE_OFFSET, BEAM_BOTTOM - model.top * size),
+        SignalMount::Ground => (0.0, SIDE_OFFSET, ground),
+    };
+    place(&TrackCurve::new(on_track, heading, 0.0, 0.0), forward, right, height)
+        * Affine3A::from_scale(Vec3::splat(size))
+}
+
+struct Shown {
+    look: SignalLook,
+    place: Affine3A,
+    model: Entity,
+    aspect: SignalAspect,
+    lights: Option<Entity>,
+}
+
+/// The network and the routes that something was built for.
+type Built = Option<(Version, Version)>;
+
+fn show_signals(
+    railway: Res<Railway>,
+    overheads: Res<Overheads>,
+    mut scenery: Scenery,
+    mut flashing: ResMut<Flashing>,
+    mut shown: Local<BTreeMap<i32, Shown>>,
+    mut built: Local<Built>,
+) {
+    let (control, network) = (railway.fleet.control(), railway.network());
+    let now = (railway.network_version(), railway.control_version());
+    if *built == Some(now) {
+        return;
+    }
+    // Trains change routes all the time, but not what signals stand on.
+    if built.is_none_or(|built| built.0 != now.0) || overheads.is_changed() {
+        show_models(network, &overheads, &mut scenery, &mut shown);
+    }
+    *built = Some(now);
+
+    for (id, shown) in shown.iter_mut() {
+        let aspect = control.aspect_of(&network.signals()[id]);
+        if aspect == shown.aspect {
+            continue;
+        }
+        if let Some(lights) = shown.lights.take() {
+            scenery.remove(lights);
+        }
+        shown.lights = shown.look.lights(&aspect).map(|lights| scenery.dress(shown.model, lights));
+        shown.aspect = aspect;
+    }
+    let count = |which| {
+        let lamps = |a: &SignalAspect| [a.upper_yellow, a.green, a.red, a.white, a.lower_yellow, a.blue];
+        shown.values().flat_map(|shown| lamps(&shown.aspect)).filter(|lamp| *lamp == which).count()
+    };
+    *flashing = Flashing { slow: count(Lamp::Slow), fast: count(Lamp::Fast) };
+}
+
+fn show_models(network: &TrackNetwork, overheads: &Overheads, scenery: &mut Scenery, shown: &mut BTreeMap<i32, Shown>) {
+    let mut before = std::mem::take(shown);
+    for signal in network.signals().values() {
+        let (on_track, heading) = (network.nodes()[&signal.node_id].position, network.heading_of(signal));
+        // It may stand on a platform, below its roof.
+        let foot = on_track + right_of(heading) * SIDE_OFFSET;
+        let room = room_at(network, foot);
+        let is_faced = network.signals_at(signal.node_id).iter().any(|s| s.ahead != signal.ahead && s.is_main());
+        let mount = overheads.mount_of(network, signal);
+        let look = SignalLook::new(signal.kind, signal.speed, mount, room, is_faced);
+        let place = place_for(look.model(), room, on_track, heading, ground_height_at(network, foot));
+        let now = match before.remove(&signal.id) {
+            Some(same) if (same.look, same.place) == (look, place) => same,
+            other => {
+                if let Some(other) = other {
+                    scenery.remove(other.model);
+                }
+                let model = scenery.add_movable("Signal", &look.model().solid, Transform::from_matrix(place.into()));
+                Shown { look, place, model, aspect: SignalAspect::DARK, lights: None }
+            }
+        };
+        shown.insert(signal.id, now);
+    }
+    for gone in before.into_values() {
+        scenery.remove(gone.model);
+    }
+}
+
+fn show_ribbons(
+    railway: Res<Railway>,
+    mut scenery: Scenery,
+    mut model: Local<Option<Entity>>,
+    mut shown: Local<Vec<(TrackCurve, bool)>>,
+    mut built: Local<Built>,
+) {
+    let control = railway.fleet.control();
+    let now = (railway.network_version(), railway.control_version());
+    if *built == Some(now) {
+        return;
+    }
+    *built = Some(now);
+    let mark = |id: i32| match (control.occupied().contains(&id), control.is_locked(id)) {
+        (true, _) => Some(true),
+        (false, true) => Some(false),
+        (false, false) => None,
+    };
+    let segments = control.network().segments().values();
+    let marked: Vec<_> = segments.filter_map(|s| mark(s.id).map(|is_occupied| (s.curve, is_occupied))).collect();
+    if *shown == marked {
+        return;
+    }
+    if let Some(model) = model.take() {
+        scenery.remove(model);
+    }
+    let mut parts = Vec::new();
+    for (which, color) in [(true, OCCUPIED), (false, LOCKED)] {
+        let curves = marked.iter().filter(|(_, is_occupied)| *is_occupied == which).map(|(curve, _)| curve);
+        let mut shape = sweep(curves, Ends::Open, &[&RIBBON]);
+        shape.uvs.clear();
+        shape.colors = vec![linear(color); shape.vertices.len()];
+        if !shape.is_empty() {
+            parts.push(Part::own(Paint::Glowing, shape).shadowless());
+        }
+    }
+    *model = Some(scenery.add("Ribbons", parts));
+    *shown = marked;
+}
+
+fn show_electric_signs(
+    railway: Res<Railway>,
+    overheads: Res<Overheads>,
+    mut scenery: Scenery,
+    mut model: Local<Option<Entity>>,
+    mut shown: Local<Vec<ElectricSign>>,
+    mut built: Local<Option<Version>>,
+) {
+    let version = railway.network_version();
+    if *built == Some(version) && !overheads.is_changed() {
+        return;
+    }
+    *built = Some(version);
+    let signs = signs_for::plan(railway.fleet.control(), overheads.lines());
+    if *shown == signs {
+        return;
+    }
+    if let Some(model) = model.take() {
+        scenery.remove(model);
+    }
+    *model = Some(scenery.add("ElectricSigns", electric_signs::build(&signs)));
+    *shown = signs;
+}

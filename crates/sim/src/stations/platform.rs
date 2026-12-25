@@ -91,11 +91,11 @@ const OLD_HEIGHT: f32 = 0.25;
 const RAMP_SLOPE: f32 = 0.125;
 
 // The roof stands on pillars along the middle.
-const PILLAR_SPACING: f32 = 9.0;
-const ROOF_INSET: f32 = 0.3;
-const ROOF_LOW: f32 = 3.25;
+pub const PILLAR_SPACING: f32 = 9.0;
+pub const ROOF_INSET: f32 = 0.3;
+pub const ROOF_LOW: f32 = 3.25;
 const ROOF_MOST: f32 = 4.0;
-const ROOF_FROM: f32 = 3.0;
+pub const ROOF_FROM: f32 = 3.0;
 
 impl Platform {
     /// `path` is the centre of the track, in the order it is walked along. Between tracks that are not
@@ -276,9 +276,14 @@ impl Platform {
         }
         let middle = self.width_at(place.along) / 2.0;
         let outwards = ((place.across - middle).abs() / (middle - ROOF_INSET)).clamp(0.0, 1.0);
-        let edge = ROOF_MOST.min(ROOF_LOW + (middle - ROOF_INSET) * 0.28);
+        let edge = roof_edge(middle);
         Some(self.top() + lerp(ROOF_LOW, edge, outwards) - BEAMS)
     }
+}
+
+/// Metres from the surface to the edge of the roof, so far from the platform's middle.
+pub fn roof_edge(middle: f32) -> f32 {
+    ROOF_MOST.min(ROOF_LOW + (middle - ROOF_INSET) * 0.28)
 }
 
 fn bounds_of(path: &[TrackCurve], reach: f32) -> Rect {

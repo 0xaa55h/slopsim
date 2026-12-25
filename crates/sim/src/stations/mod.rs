@@ -3,7 +3,7 @@
 mod building;
 mod crosswalk;
 mod named_station;
-mod platform;
+pub mod platform;
 pub mod platform_planner;
 
 pub use building::{BuildingKind, BuildingPlan, StationBuilding, plan_building};

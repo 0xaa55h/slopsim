@@ -10,6 +10,9 @@ use sim::tracks::{RAIL_TOP, Sleepers, TrackBed, TrackCurve, TrackEquipment, Trac
 use std::sync::LazyLock;
 
 const BED_TOP: f32 = 0.3;
+const FOOT_TOP: f32 = 0.374;
+const FOOT_WIDTH: f32 = 0.150;
+const HEAD_WIDTH: f32 = 0.072;
 const RAIL_BOTTOM: f32 = 0.36;
 const RAIL_CENTRE: f32 = 0.75;
 const SLEEPER_BOTTOM: f32 = 0.20;
@@ -18,6 +21,8 @@ const SLEEPER_SPACING: f32 = 0.65;
 const END_SLOPE: f32 = 0.7;
 /// Metres up to which sleepers can be told from the ballast.
 const SLEEPERS_SEEN: f32 = 280.0;
+/// Metres up to which clips and bolts are larger than a pixel.
+const FASTENINGS_SEEN: f32 = 120.0;
 const BALISE_SPACING: f32 = 100.0;
 const BALISE_HEIGHT: f32 = 0.41;
 
@@ -25,10 +30,12 @@ const BALLAST: [Vec2; 4] =
     [Vec2::new(-2.3, 0.0), Vec2::new(-1.6, BED_TOP), Vec2::new(1.6, BED_TOP), Vec2::new(2.3, 0.0)];
 const SLAB: [Vec2; 4] = upright(0.0, 3.0, 0.0, BED_TOP + 0.01);
 /// Pale sleepers lighten the track also from where single ones cannot be told apart.
-const FAR_SLEEPERS: [Vec2; 2] = [Vec2::new(-1.3, BED_TOP + 0.02), Vec2::new(1.3, BED_TOP + 0.02)];
+const FAR_SLEEPERS: [Vec2; 2] = flat(0.0, 1.3, BED_TOP + 0.02);
 
 static CONCRETE_SLEEPER: LazyLock<Model> = LazyLock::new(concrete_sleeper);
+static CLIPS: LazyLock<Model> = LazyLock::new(clips);
 static WOODEN_SLEEPER: LazyLock<Model> = LazyLock::new(wooden_sleeper);
+static BOLTS: LazyLock<Model> = LazyLock::new(bolts);
 static BALISE: LazyLock<Model> = LazyLock::new(|| {
     let size = Vec2::new(0.5, 0.7);
     vec![(Paint::Balise, blocks(&[Block { centre: Vec2::ZERO, bottom: size, top: size, from: -0.05, to: 0.05 }]))]
@@ -47,12 +54,20 @@ pub fn build(segments: &[TrackSegment]) -> Vec<Part> {
     let (left_head, right_head) = (rail_head(-RAIL_CENTRE), rail_head(RAIL_CENTRE));
     add(Paint::Ballast, Ends::Sloping(END_SLOPE), &[&BALLAST], |e| e.bed == TrackBed::Ballast, Seen::Always);
     add(Paint::Slab, Ends::Closed, &[&SLAB], |e| e.bed != TrackBed::Ballast, Seen::Always);
-    add(Paint::Rust, Ends::Closed, &[&left, &right], |_| true, Seen::Always);
-    add(Paint::Running, Ends::Open, &[&left_head, &right_head], |_| true, Seen::Always);
+    add(Paint::Rust, Ends::Closed, &[&left, &right], |_| true, Seen::Within(SLEEPERS_SEEN));
+    add(Paint::Running, Ends::Open, &[&left_head, &right_head], |_| true, Seen::Within(SLEEPERS_SEEN));
+    // Thinner than a pixel from here on, so only as wide and as high as the foot and the head.
+    let [left, right] = [-RAIL_CENTRE, RAIL_CENTRE].map(|centre| flat(centre, FOOT_WIDTH / 2.0, FOOT_TOP));
+    add(Paint::Rust, Ends::Open, &[&left, &right], |_| true, Seen::Beyond(SLEEPERS_SEEN));
+    let [left, right] = [-RAIL_CENTRE, RAIL_CENTRE].map(|centre| flat(centre, HEAD_WIDTH / 2.0, RAIL_TOP));
+    add(Paint::Running, Ends::Open, &[&left, &right], |_| true, Seen::Beyond(SLEEPERS_SEEN));
     let is_pale: fn(&TrackEquipment) -> bool = |e| e.sleepers != Sleepers::Wood;
     add(Paint::FarSleepers, Ends::Open, &[&FAR_SLEEPERS], is_pale, Seen::Beyond(SLEEPERS_SEEN));
 
-    let mut add_rows = |model, which: fn(&TrackEquipment) -> bool, alongs: fn(&TrackCurve) -> Vec<f32>, height| {
+    let mut add_rows = |models: &[(&'static Model, f32)],
+                        which: fn(&TrackEquipment) -> bool,
+                        alongs: fn(&TrackCurve) -> Vec<f32>,
+                        height| {
         let tracks: Vec<_> = segments
             .iter()
             .filter(|s| which(&s.equipment))
@@ -62,13 +77,17 @@ pub fn build(segments: &[TrackSegment]) -> Vec<Part> {
             })
             .collect();
         for row in rows(&tracks) {
-            parts.push(Part::shared(model, row).seen(Seen::Within(SLEEPERS_SEEN)).shadowless());
+            for (model, metres) in models {
+                parts.push(Part::shared(model, row.clone()).seen(Seen::Within(*metres)).shadowless());
+            }
         }
     };
     let sleepers: fn(&TrackCurve) -> Vec<f32> = |curve| spread(curve.length, SLEEPER_SPACING).collect();
-    add_rows(&*WOODEN_SLEEPER, |e| e.sleepers == Sleepers::Wood, sleepers, 0.0);
-    add_rows(&*CONCRETE_SLEEPER, is_pale, sleepers, 0.0);
-    add_rows(&*BALISE, |e| e.etcs, balises, BALISE_HEIGHT);
+    let wooden = [(&*WOODEN_SLEEPER, SLEEPERS_SEEN), (&*BOLTS, FASTENINGS_SEEN)];
+    add_rows(&wooden, |e| e.sleepers == Sleepers::Wood, sleepers, 0.0);
+    let concrete = [(&*CONCRETE_SLEEPER, SLEEPERS_SEEN), (&*CLIPS, FASTENINGS_SEEN)];
+    add_rows(&concrete, is_pale, sleepers, 0.0);
+    add_rows(&[(&*BALISE, SLEEPERS_SEEN)], |e| e.etcs, balises, BALISE_HEIGHT);
     parts
 }
 
@@ -83,12 +102,12 @@ fn balises(curve: &TrackCurve) -> Vec<f32> {
 /// A flat-bottomed rail from its foot up over the web and head. The very top is covered by `rail_head`.
 fn rail_sides(centre: f32) -> [Vec2; 12] {
     const RIGHT: [Vec2; 6] = [
-        Vec2::new(0.036, RAIL_TOP - 0.002),
-        Vec2::new(0.036, 0.485),
+        Vec2::new(HEAD_WIDTH / 2.0, RAIL_TOP - 0.002),
+        Vec2::new(HEAD_WIDTH / 2.0, 0.485),
         Vec2::new(0.012, 0.470),
         Vec2::new(0.012, 0.390),
-        Vec2::new(0.075, 0.374),
-        Vec2::new(0.075, RAIL_BOTTOM),
+        Vec2::new(FOOT_WIDTH / 2.0, FOOT_TOP),
+        Vec2::new(FOOT_WIDTH / 2.0, RAIL_BOTTOM),
     ];
     std::array::from_fn(|i| {
         let point = if i < 6 { RIGHT[5 - i] * Vec2::new(-1.0, 1.0) } else { RIGHT[i - 6] };
@@ -96,43 +115,66 @@ fn rail_sides(centre: f32) -> [Vec2; 12] {
     })
 }
 
+/// So much to either side of its middle.
+const fn flat(centre: f32, half: f32, height: f32) -> [Vec2; 2] {
+    [Vec2::new(centre - half, height), Vec2::new(centre + half, height)]
+}
+
 fn rail_head(centre: f32) -> [Vec2; 4] {
-    [(-0.036, -0.004), (-0.026, 0.0), (0.026, 0.0), (0.036, -0.004)]
+    let half = HEAD_WIDTH / 2.0;
+    [(-half, -0.004), (0.01 - half, 0.0), (half - 0.01, 0.0), (half, -0.004)]
         .map(|(right, up)| Vec2::new(centre + right, RAIL_TOP + up))
 }
 
-/// High under the rails and lower between them, as cast ones are, with a clip on either side of each rail.
+/// High under the rails and lower between them, as cast ones are.
 fn concrete_sleeper() -> Model {
-    let (mut concrete, mut clips) = (Vec::new(), Vec::new());
-    for side in [-1.0, 1.0] {
-        concrete.push(Block {
-            centre: Vec2::new(side * 0.79, 0.0),
-            bottom: Vec2::new(1.02, 0.30),
-            top: Vec2::new(0.98, 0.22),
-            from: SLEEPER_BOTTOM,
-            to: RAIL_BOTTOM,
-        });
-        for edge in [-1.0, 1.0] {
-            clips.push(Block {
-                centre: Vec2::new(side * RAIL_CENTRE + edge * 0.105, 0.0),
-                bottom: Vec2::new(0.085, 0.13),
-                top: Vec2::new(0.055, 0.10),
-                from: RAIL_BOTTOM,
-                to: RAIL_BOTTOM + 0.035,
-            });
-        }
-    }
-    concrete.push(Block {
+    let under_rail = |side: f32| Block {
+        centre: Vec2::new(side * 0.79, 0.0),
+        bottom: Vec2::new(1.02, 0.30),
+        top: Vec2::new(0.98, 0.22),
+        from: SLEEPER_BOTTOM,
+        to: RAIL_BOTTOM,
+    };
+    let middle = Block {
         centre: Vec2::ZERO,
         bottom: Vec2::new(0.62, 0.24),
         top: Vec2::new(0.62, 0.18),
         from: SLEEPER_BOTTOM,
         to: RAIL_BOTTOM - 0.025,
-    });
-    vec![(Paint::Concrete, blocks(&concrete)), (Paint::Rust, blocks(&clips))]
+    };
+    vec![(Paint::Concrete, blocks(&[under_rail(-1.0), under_rail(1.0), middle]))]
 }
 
-/// A beam with steel plates under the rails, each held by two bolts.
+/// What holds the rails on concrete.
+fn clips() -> Model {
+    beside_rails(|centre| Block {
+        centre,
+        bottom: Vec2::new(0.085, 0.13),
+        top: Vec2::new(0.055, 0.10),
+        from: RAIL_BOTTOM,
+        to: RAIL_BOTTOM + 0.035,
+    })
+}
+
+/// What holds the rails on wood.
+fn bolts() -> Model {
+    beside_rails(|centre| Block {
+        centre,
+        bottom: Vec2::new(0.055, 0.09),
+        top: Vec2::new(0.035, 0.05),
+        from: RAIL_BOTTOM,
+        to: RAIL_BOTTOM + 0.05,
+    })
+}
+
+/// The same piece of steel on either side of each rail.
+fn beside_rails(piece: impl Fn(Vec2) -> Block) -> Model {
+    let places = [-1.0, 1.0].map(|side| [-1.0, 1.0].map(|edge| Vec2::new(side * RAIL_CENTRE + edge * 0.105, 0.0)));
+    let pieces: Vec<Block> = places.into_iter().flatten().map(piece).collect();
+    vec![(Paint::Rust, blocks(&pieces))]
+}
+
+/// A beam with steel plates under the rails.
 fn wooden_sleeper() -> Model {
     let beam = Block {
         centre: Vec2::ZERO,
@@ -141,26 +183,14 @@ fn wooden_sleeper() -> Model {
         from: SLEEPER_BOTTOM,
         to: RAIL_BOTTOM - 0.012,
     };
-    let mut steel = Vec::new();
-    for side in [-1.0, 1.0] {
-        steel.push(Block {
-            centre: Vec2::new(side * RAIL_CENTRE, 0.0),
-            bottom: Vec2::new(0.36, 0.17),
-            top: Vec2::new(0.35, 0.16),
-            from: RAIL_BOTTOM - 0.014,
-            to: RAIL_BOTTOM + 0.003,
-        });
-        for edge in [-1.0, 1.0] {
-            steel.push(Block {
-                centre: Vec2::new(side * RAIL_CENTRE + edge * 0.105, 0.0),
-                bottom: Vec2::new(0.055, 0.09),
-                top: Vec2::new(0.035, 0.05),
-                from: RAIL_BOTTOM,
-                to: RAIL_BOTTOM + 0.05,
-            });
-        }
-    }
-    vec![(Paint::SleeperWood, blocks(&[beam])), (Paint::Rust, blocks(&steel))]
+    let plates = [-1.0, 1.0].map(|side| Block {
+        centre: Vec2::new(side * RAIL_CENTRE, 0.0),
+        bottom: Vec2::new(0.36, 0.17),
+        top: Vec2::new(0.35, 0.16),
+        from: RAIL_BOTTOM - 0.014,
+        to: RAIL_BOTTOM + 0.003,
+    });
+    vec![(Paint::SleeperWood, blocks(&[beam])), (Paint::Rust, blocks(&plates))]
 }
 
 /// Narrows towards the top. Sizes are (across the track, along it).
@@ -218,7 +248,7 @@ mod tests {
 
     fn count(parts: &[Part], model: &'static Model) -> usize {
         let places = parts.iter().map(|part| match &part.look {
-            Look::Shared(shown, places) if std::ptr::eq(*shown, model) => places.len(),
+            Look::Shared(shown, places, _) if std::ptr::eq(*shown, model) => places.len(),
             _ => 0,
         });
         places.sum()
@@ -226,7 +256,7 @@ mod tests {
 
     #[test]
     fn faces_look_outwards() {
-        for model in [&CONCRETE_SLEEPER, &WOODEN_SLEEPER, &BALISE] {
+        for model in [&CONCRETE_SLEEPER, &CLIPS, &WOODEN_SLEEPER, &BOLTS, &BALISE] {
             for (paint, shape) in model.iter() {
                 check_faces(&format!("{paint:?}"), shape);
             }

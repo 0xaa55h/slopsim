@@ -2,16 +2,16 @@
 
 use crate::camera_rig::CameraRig;
 use crate::detail::Detail;
-use crate::model::{Look, Model, Part, Seen, Shape};
+use crate::model::{Crowd, Look, Model, Part, Place, Seen, Shape};
 use crate::paint::{Paint, Paints};
-use crate::repeated::{COPIES, Places, RepeatedMaterial, copies_mesh, divide, tag};
+use crate::repeated::{COPIES, Places, RepeatedMaterial, copies_mesh, divide, room_for, tag};
 use bevy::camera::primitives::Aabb;
 use bevy::camera::visibility::NoAutoAabb;
 use bevy::ecs::entity::EntityHashMap;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use glam::{Affine3A, Vec3A};
+use glam::Vec3A;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -24,13 +24,17 @@ struct Surface {
     bounds: Aabb,
 }
 
+/// Shared models that are in graphics memory already, by where they are in ordinary memory.
 #[derive(Resource, Default)]
 pub struct Library {
-    /// Shared models that are in graphics memory already, by where they are in ordinary memory.
-    models: HashMap<usize, Vec<Surface>>,
+    repeated: HashMap<(usize, Crowd), Vec<Surface>>,
+    single: HashMap<usize, Vec<(Handle<Mesh>, Paint, Aabb)>>,
     /// Which places models in the world take up.
-    taken: EntityHashMap<Vec<Range<usize>>>,
+    taken: EntityHashMap<Vec<(Crowd, Range<usize>)>>,
 }
+
+/// Metres up to which writing on a vehicle or a signal can be made out.
+const WRITING_SEEN: f32 = 280.0;
 
 #[derive(SystemParam)]
 pub struct Scenery<'w, 's> {
@@ -54,50 +58,95 @@ impl Scenery<'_, '_> {
             }
             match look {
                 Look::Own(paint, shape) => self.add_own(part, paint, shape, has_shadow),
-                Look::Shared(shared, places) => self.add_shared(model, part, shared, &places),
+                Look::Shared(shared, places, crowd) => self.add_shared(model, part, shared, &places, crowd),
             }
         }
         model
     }
 
     pub fn remove(&mut self, model: Entity) {
-        for range in self.library.taken.remove(&model).unwrap_or_default() {
-            self.places.remove(range);
+        for (crowd, range) in self.library.taken.remove(&model).unwrap_or_default() {
+            self.places.remove(crowd, range);
         }
         self.commands.entity(model).despawn();
+    }
+
+    /// Adds a model that is used by many things, but with a place of its own in `Transform`.
+    pub fn add_movable(&mut self, name: &'static str, model: &'static Model, place: Transform) -> Entity {
+        let thing = self.commands.spawn((Name::new(name), place, Visibility::default())).id();
+        self.dress(thing, model);
+        thing
+    }
+
+    /// Adds another model to something, in the same place.
+    pub fn dress(&mut self, thing: Entity, model: &'static Model) -> Entity {
+        let dress = self.commands.spawn((Transform::default(), Visibility::default(), ChildOf(thing))).id();
+        let surfaces = self.library.single.entry(std::ptr::from_ref(model).addr()).or_insert_with(|| {
+            let surface =
+                |(paint, shape): &(Paint, Shape)| (self.meshes.add(shape.clone().into_mesh()), *paint, shape.bounds());
+            model.iter().map(surface).collect()
+        });
+        for (mesh, paint, bounds) in surfaces.clone() {
+            let seen = if paint.is_writing() { Seen::Within(WRITING_SEEN) } else { Seen::Always };
+            let look = (Transform::default(), seen.visibility(self.rig.size()), ChildOf(dress));
+            let part = self.commands.spawn((look, Mesh3d(mesh), bounds, NoAutoAabb)).id();
+            self.paint(part, paint);
+            if seen != Seen::Always {
+                self.commands.entity(part).insert(Detail(seen));
+            }
+        }
+        dress
+    }
+
+    /// Shows something that `dress` gave, or leaves it out.
+    pub fn show(&mut self, dress: Entity, is_seen: bool) {
+        self.commands.entity(dress).insert(if is_seen { Visibility::Inherited } else { Visibility::Hidden });
+    }
+
+    fn paint(&mut self, part: Entity, paint: Paint) {
+        let mut part = self.commands.entity(part);
+        if paint.is_halo() {
+            part.insert((MeshMaterial3d(self.paints.halo(paint)), NotShadowCaster));
+        } else {
+            part.insert(MeshMaterial3d(self.paints.own(paint)));
+        }
+        if paint.is_writing() {
+            part.insert(NotShadowCaster);
+        }
     }
 
     fn add_own(&mut self, part: Entity, paint: Paint, shape: Shape, has_shadow: bool) {
         let bounds = shape.bounds();
         let mesh = Mesh3d(self.meshes.add(shape.into_mesh()));
-        let mut part = self.commands.entity(part);
-        part.insert((mesh, MeshMaterial3d(self.paints.own(paint)), bounds, NoAutoAabb));
+        self.commands.entity(part).insert((mesh, bounds, NoAutoAabb));
+        self.paint(part, paint);
         if !has_shadow {
-            part.insert(NotShadowCaster);
+            self.commands.entity(part).insert(NotShadowCaster);
         }
     }
 
-    fn add_shared(&mut self, model: Entity, part: Entity, shared: &'static Model, places: &[Affine3A]) {
-        let range = self.places.add(places);
-        for surface in self.surfaces(shared) {
+    fn add_shared(&mut self, thing: Entity, part: Entity, model: &'static Model, places: &[Place], crowd: Crowd) {
+        let range = self.places.add(crowd, places, room_for(places.len()));
+        for surface in self.surfaces(model, crowd) {
             for (size, first) in divide(places.len()) {
+                let drawn = &places[first..(first + COPIES[size]).min(places.len())];
                 self.commands.spawn((
                     Mesh3d(surface.meshes[size].clone()),
                     MeshMaterial3d(surface.paint.clone()),
                     tag(range.start + first),
                     // The mesh knows nothing of where its copies are.
-                    (bounds_at(&surface.bounds, &places[first..first + COPIES[size]]), NoAutoAabb),
+                    (bounds_at(&surface.bounds, drawn), NoAutoAabb),
                     ChildOf(part),
                 ));
             }
         }
-        self.library.taken.entry(model).or_default().push(range);
+        self.library.taken.entry(thing).or_default().push((crowd, range));
     }
 
-    fn surfaces(&mut self, model: &'static Model) -> Vec<Surface> {
-        let surfaces = self.library.models.entry(std::ptr::from_ref(model).addr()).or_insert_with(|| {
+    fn surfaces(&mut self, model: &'static Model, crowd: Crowd) -> Vec<Surface> {
+        let surfaces = self.library.repeated.entry((std::ptr::from_ref(model).addr(), crowd)).or_insert_with(|| {
             let surface = |(paint, shape): &(Paint, Shape)| Surface {
-                paint: self.paints.repeated(*paint),
+                paint: self.paints.repeated(*paint, crowd),
                 meshes: COPIES.map(|copies| self.meshes.add(copies_mesh(shape, copies))),
                 bounds: shape.bounds(),
             };
@@ -108,9 +157,9 @@ impl Scenery<'_, '_> {
 }
 
 /// Around copies of something at different places.
-fn bounds_at(bounds: &Aabb, places: &[Affine3A]) -> Aabb {
+fn bounds_at(bounds: &Aabb, places: &[Place]) -> Aabb {
     let (mut least, mut most) = (Vec3A::INFINITY, Vec3A::NEG_INFINITY);
-    for place in places {
+    for Place { at: place, .. } in places {
         let centre = place.transform_point3a(bounds.center);
         let reach = place.matrix3.abs() * bounds.half_extents;
         (least, most) = (least.min(centre - reach), most.max(centre + reach));
@@ -121,13 +170,14 @@ fn bounds_at(bounds: &Aabb, places: &[Affine3A]) -> Aabb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Affine3A;
     use std::f32::consts::FRAC_PI_2;
 
     #[test]
     fn bounds_reach_around_all_copies() {
         let bounds = Aabb::from_min_max(Vec3::new(-1.0, 0.0, -0.1), Vec3::new(1.0, 0.5, 0.1));
         let turned = Affine3A::from_rotation_translation(Quat::from_rotation_y(FRAC_PI_2), Vec3::new(10.0, 1.0, 0.0));
-        let around = bounds_at(&bounds, &[Affine3A::IDENTITY, turned]);
+        let around = bounds_at(&bounds, &[Affine3A::IDENTITY.into(), turned.into()]);
         assert!(around.min().distance(Vec3A::new(-1.0, 0.0, -1.0)) < 1e-5, "{around:?}");
         assert!(around.max().distance(Vec3A::new(10.1, 1.5, 1.0)) < 1e-5, "{around:?}");
     }

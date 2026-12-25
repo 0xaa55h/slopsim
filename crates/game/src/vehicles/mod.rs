@@ -1,0 +1,140 @@
+//! Locomotives, railcars and wagons.
+#![allow(clippy::approx_constant, reason = "some places happen to be 3.14 m or 6.28 m away")]
+#![allow(clippy::too_many_arguments, reason = "a panel is given by its four edges, its colour and its depth")]
+
+mod class_210;
+mod class_362;
+mod class_742;
+mod class_742_rebuilt;
+mod class_754;
+mod class_810;
+mod coach;
+mod comfort_jet;
+mod flat_wagon;
+mod freight_parts;
+mod open_wagon;
+mod railcar_shell;
+mod regionova;
+mod shunter_parts;
+mod vectron;
+mod view;
+mod warning;
+
+pub use view::{VehiclesPlugin, stand};
+
+use crate::lettering::Picture;
+use crate::model::Model;
+use crate::model_builder::ModelBuilder;
+use bevy::color::Color;
+use glam::Affine3A;
+use sim::trains::{Vehicle, every_vehicle};
+use std::collections::HashMap;
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::iter;
+use std::sync::{LazyLock, OnceLock};
+
+/// A vehicle whose body rides on two bogies, or on two axles.
+pub struct VehicleModel {
+    /// Placed between its bogies, with everything on it that never moves.
+    pub body: Model,
+    /// Placed on the track twice.
+    pub bogie: &'static LazyLock<Model>,
+    pub pantograph: Option<Pantograph>,
+}
+
+/// The one that touches the wire, wherever there is one that the locomotive can use.
+pub struct Pantograph {
+    pub lowered: Model,
+    pub raised: Model,
+}
+
+/// What a vehicle looks like. It is built when it is needed for the first time.
+pub fn model_of(vehicle: Vehicle) -> &'static VehicleModel {
+    static MODELS: LazyLock<HashMap<&'static str, OnceLock<VehicleModel>>> =
+        LazyLock::new(|| every_vehicle().map(|vehicle| (vehicle.icon, OnceLock::new())).collect());
+    MODELS[vehicle.icon].get_or_init(|| build(vehicle.icon))
+}
+
+fn build(icon: &str) -> VehicleModel {
+    match icon {
+        "362_original" => class_362::build(class_362::Livery::Original),
+        "362_cd" => class_362::build(class_362::Livery::CeskeDrahy),
+        "362_regiojet" => class_362::build(class_362::Livery::RegioJet),
+        "163_green" => class_362::build(class_362::Livery::PershingGreen),
+        "163_cd" => class_362::build(class_362::Livery::PershingCeskeDrahy),
+        "754_cd" => class_754::build(class_754::Livery::CeskeDrahy),
+        "754_white" => class_754::build(class_754::Livery::WhiteCabs),
+        "bpee_cd" => coach::build(),
+        "bmpz_cd" => comfort_jet::build(),
+        "384_cd" => vectron::build(vectron::Livery::CeskeDrahy),
+        "193_cd" => vectron::build(vectron::Livery::Cities),
+        "193_db" => vectron::build(vectron::Livery::DbSchenker),
+        "810_cd" => class_810::build(false),
+        "010_cd" => class_810::build(true),
+        "814_cd" => regionova::build(regionova::Car::Motor),
+        "914_cd" => regionova::build(regionova::Car::Control),
+        "014_cd" => regionova::build(regionova::Car::TrioMiddle),
+        "8142_cd" => regionova::build(regionova::Car::TrioFront),
+        "8142_rear_cd" => regionova::build(regionova::Car::TrioRear),
+        "742_red" => class_742::build(),
+        "7427_cdc" => class_742_rebuilt::build(),
+        "210_cdc" => class_210::build(class_210::Livery::Cargo),
+        "210_red" => class_210::build(class_210::Livery::Red),
+        "111_cdc" => class_210::build(class_210::Livery::Cargo111),
+        "eas_cdc" => open_wagon::build(),
+        "rmms_elzel" => flat_wagon::build(),
+        _ => unreachable!("no model for {icon}"),
+    }
+}
+
+/// How far writing is turned that is read from the front (1) or from behind (-1).
+fn ahead(way: f32) -> f32 {
+    if way > 0.0 { PI } else { 0.0 }
+}
+
+/// The same from the right (1) or from the left (-1).
+fn aside(way: f32) -> f32 {
+    way * FRAC_PI_2
+}
+
+/// Places in a row, up to but without the last measure.
+fn steps(from: f32, step: f32, until: f32) -> impl Iterator<Item = f32> {
+    iter::successors(Some(from), move |at| Some(at + step)).take_while(move |at| *at < until)
+}
+
+/// The logo of ČD Cargo: two brackets, each of its own colour.
+fn cargo_logo(b: &mut ModelBuilder, place: Affine3A, width: f32, left: Color, right: Color) {
+    b.picture(place, Picture::CargoLeft, width, left);
+    b.picture(place, Picture::CargoRight, width, right);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::check_faces;
+
+    #[test]
+    fn every_vehicle_has_a_model() {
+        for vehicle in every_vehicle() {
+            let model = model_of(vehicle);
+            let pantographs = model.pantograph.iter().flat_map(|p| [&p.lowered, &p.raised]);
+            for (part, shapes) in [&model.body, model.bogie].into_iter().chain(pantographs).enumerate() {
+                for (paint, shape) in shapes {
+                    check_faces(&format!("{}, part {part}, {paint:?}", vehicle.icon), shape);
+                }
+            }
+            assert_eq!(model.pantograph.is_some(), !vehicle.supplies.is_empty(), "{}", vehicle.icon);
+        }
+    }
+
+    #[test]
+    fn bodies_are_as_long_as_their_vehicles() {
+        for vehicle in every_vehicle() {
+            let reach = |(_, shape): &(_, crate::model::Shape)| shape.bounds().max().z.max(-shape.bounds().min().z);
+            let longest = model_of(vehicle).body.iter().map(reach).fold(0.0, f32::max);
+            let half = vehicle.length / 2.0;
+            // Couplings inside a unit reach into the next car.
+            assert!((-0.12..0.35).contains(&(longest - half)), "{}: {longest} and {half}", vehicle.icon);
+        }
+    }
+}

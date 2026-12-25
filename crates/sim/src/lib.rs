@@ -3,6 +3,7 @@
 
 pub mod map;
 pub mod math;
+pub mod random;
 pub mod saves;
 pub mod signals;
 pub mod stations;

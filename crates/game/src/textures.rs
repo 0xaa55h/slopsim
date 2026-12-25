@@ -34,17 +34,17 @@ pub fn load(png: &[u8], kind: TextureKind) -> Image {
         RenderAssetUsages::RENDER_WORLD,
     )
     .expect("the game's own pictures can be read");
-    add_mipmaps(&mut image, kind);
+    add_mipmaps(&mut image, kind, u32::MAX);
     image
 }
 
-/// Adds copies of half the size, and half of that, down to a single pixel.
-fn add_mipmaps(image: &mut Image, kind: TextureKind) {
+/// Adds copies of half the size, and half of that, down to a single pixel or until there are so many.
+pub fn add_mipmaps(image: &mut Image, kind: TextureKind, most: u32) {
     let (mut width, mut height) = (image.width() as usize, image.height() as usize);
     let data = image.data.as_mut().expect("the picture was just read");
     assert_eq!(data.len(), width * height * 4, "four bytes for every pixel");
     let (mut from, mut levels) = (0, 1);
-    while width > 1 || height > 1 {
+    while levels < most && (width > 1 || height > 1) {
         let (half_width, half_height) = ((width / 2).max(1), (height / 2).max(1));
         let next = data.len();
         for y in 0..half_height {

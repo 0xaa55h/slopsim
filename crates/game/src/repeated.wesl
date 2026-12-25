@@ -12,6 +12,7 @@ struct Place {
     x: vec4<f32>,
     y: vec4<f32>,
     z: vec4<f32>,
+    tint: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<storage, read> places: array<Place>;
@@ -36,7 +37,7 @@ fn vertex(compressed: Vertex) -> VertexOutput {
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
 @if(VERTEX_COLORS)
-    out.color = vertex.color;
+    out.color = vertex.color * place.tint;
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = compressed.instance_index;
     return out;

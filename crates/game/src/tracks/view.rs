@@ -2,7 +2,7 @@
 
 use super::square_models::SquareModels;
 use super::{overhead_model, track_model};
-use crate::railway::Railway;
+use crate::railway::{Railway, Version};
 use crate::scenery::Scenery;
 use bevy::prelude::*;
 use imbl::OrdMap;
@@ -16,9 +16,13 @@ pub struct TracksPlugin;
 
 impl Plugin for TracksPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Overheads>().add_systems(Update, refresh);
+        app.init_resource::<Overheads>().add_systems(Update, refresh.in_set(TracksSystems));
     }
 }
+
+/// Afterwards it is known where masts stand.
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TracksSystems;
 
 /// The catenary of every electrified segment.
 #[derive(Resource, Default)]
@@ -48,7 +52,7 @@ impl Overheads {
 struct Models {
     tracks: SquareModels<TrackSegment>,
     overheads: SquareModels<OverheadLine>,
-    revision: Option<u64>,
+    version: Option<Version>,
 }
 
 impl Default for Models {
@@ -56,7 +60,7 @@ impl Default for Models {
         Self {
             tracks: SquareModels::new("Track", |segment| segment, track_model::build),
             overheads: SquareModels::new("Overhead", |line| &line.segment, overhead_model::build),
-            revision: None,
+            version: None,
         }
     }
 }
@@ -69,10 +73,11 @@ fn refresh(
     mut planned_for: Local<Option<MastBase>>,
 ) {
     let network = railway.network();
-    if models.revision == Some(network.revision()) {
+    let version = Some(railway.network_version());
+    if models.version == version {
         return;
     }
-    models.revision = Some(network.revision());
+    models.version = version;
     models.tracks.show(&mut scenery, network.segments().values());
 
     // Masts are shared between tracks, so all are planned at once; only what differs is built.

@@ -55,6 +55,11 @@ impl Default for CameraRig {
 }
 
 impl CameraRig {
+    /// The ground in the middle of the view.
+    pub fn focus(&self) -> Vec2 {
+        self.focus
+    }
+
     /// Metres of view height.
     pub fn size(&self) -> f32 {
         self.size

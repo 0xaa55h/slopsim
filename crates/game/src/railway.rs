@@ -5,6 +5,7 @@ use sim::map::generate_tunnels;
 use sim::saves::{SaveError, SavedGame, SavedView};
 use sim::tracks::{TrackEquipment, TrackNetwork};
 use sim::trains::Fleet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Decides where the map's tunnels and woods are in a new game.
 const DEFAULT_SEED: i32 = 1;
@@ -13,7 +14,13 @@ const DEFAULT_SEED: i32 = 1;
 pub struct Railway {
     pub fleet: Fleet,
     pub seed: i32,
+    /// Tells games apart that are played one after the other.
+    number: u64,
 }
+
+/// Which game it is, and how often something in it has changed. What was built for one version is
+/// right as long as it stays the same.
+pub type Version = (u64, u64);
 
 impl Default for Railway {
     fn default() -> Self {
@@ -33,7 +40,8 @@ impl Railway {
                 }
             }
         });
-        Self { fleet, seed }
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self { fleet, seed, number: NEXT.fetch_add(1, Ordering::Relaxed) }
     }
 
     /// Reads a saved game, and where its player was looking.
@@ -47,6 +55,16 @@ impl Railway {
 
     pub fn network(&self) -> &TrackNetwork {
         self.fleet.network()
+    }
+
+    /// Of everything that is built.
+    pub fn network_version(&self) -> Version {
+        (self.number, self.network().revision())
+    }
+
+    /// Of routes and occupied track.
+    pub fn control_version(&self) -> Version {
+        (self.number, self.fleet.control().revision())
     }
 }
 

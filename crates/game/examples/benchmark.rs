@@ -23,7 +23,7 @@ struct Measuring {
 fn main() {
     let started = Instant::now();
     let mut app = common::app(1920, 1020);
-    app.insert_resource(common::jihlava());
+    app.insert_resource(common::scenes::jihlava());
     pace();
     println!("{:<12}{:>7}{:>10}", "case", "fps", "worst ms");
     let mut state = None;
