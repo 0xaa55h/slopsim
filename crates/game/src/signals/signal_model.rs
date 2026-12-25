@@ -27,8 +27,10 @@ pub const MAST_DEPTH: f32 = -0.5;
 pub const HANGER_DEPTH: f32 = 0.35;
 const MAST_RADIUS: f32 = 0.12;
 const USUAL_SIZE: f32 = 0.8;
-/// With less room above than this, heads stand low, like on real dwarf signals.
+/// With less room above than this, main signals are dwarf signals.
 const ROOM_FOR_MAST: f32 = 5.0;
+/// Where the heads of dwarf signals begin: right on their foot.
+const DWARF_HEAD: f32 = 0.3;
 
 const BLACK: Color = Color::srgb(0.06, 0.06, 0.07);
 const HOOD: Color = Color::srgb(0.11, 0.11, 0.12);
@@ -260,35 +262,41 @@ impl Builder {
             lamps: Vec::new(),
             main_head: None,
         };
-        let head = if is_low { 1.1 } else { 3.4 };
+        let head = if is_low { DWARF_HEAD } else { 3.4 };
         match kind {
             SignalType::Entry => {
                 let top = b.add_main_head(head);
-                b.add_mast(head, top);
-                if !is_low {
+                if is_low {
+                    b.add_dwarf_foot(MAST_RED);
+                } else {
+                    b.add_mast(head, top);
+                    b.add_name_plate(head, MAST_RED);
                     // From behind it marks the end of the station.
                     let back = if is_faced { GREY } else { BOARD_YELLOW };
                     b.add_bands(MAST_DEPTH, 0.75, 2.85, back, &[(0.5, MAST_RED), (0.5, MAST_WHITE)]);
                 }
-                b.add_name_plate(head, MAST_RED);
             }
             SignalType::Exit | SignalType::Route => {
                 // Also valid for shunting: white bands are half as long as the red.
                 let top = b.add_main_head(head);
-                b.add_mast(head, top);
-                if !is_low {
+                if is_low {
+                    b.add_dwarf_foot(MAST_RED);
+                } else {
+                    b.add_mast(head, top);
+                    b.add_name_plate(head, MAST_RED);
                     let (red, white) = ((0.25, MAST_RED), (0.125, MAST_WHITE));
                     b.add_bands(MAST_DEPTH, 0.75, 2.85, GREY, &[red, white, red, white, red]);
                 }
-                b.add_name_plate(head, MAST_RED);
             }
             SignalType::Block => {
                 let top = b.add_head(head, 0.0, &[YELLOW, GREEN, RED, WHITE]);
-                b.add_mast(head, top);
-                if !is_low {
+                if is_low {
+                    b.add_dwarf_foot(MAST_WHITE);
+                } else {
+                    b.add_mast(head, top);
+                    b.add_name_plate(head, MAST_WHITE);
                     b.add_bands(MAST_DEPTH, 0.75, 2.85, GREY, &[(1.0, MAST_WHITE)]);
                 }
-                b.add_name_plate(head, MAST_WHITE);
             }
             SignalType::Distant => {
                 let raised = if is_low { 2.2 } else { 3.0 };
@@ -300,12 +308,20 @@ impl Builder {
             SignalType::Repeater => {
                 let bottom = if is_low { head } else { 3.0 };
                 let top = b.add_head(bottom, 0.0, &[YELLOW, GREEN, WHITE]);
-                b.add_mast(bottom, top);
+                if is_low {
+                    b.add_foot(0.0);
+                } else {
+                    b.add_mast(bottom, top);
+                }
             }
             SignalType::Shunting => {
-                b.add_post(1.3);
-                b.add_head(1.2, 0.0, &[WHITE, BLUE]);
-                b.add_bands(0.0, 0.35, 1.15, GREY, &[(0.5, PLATE_BLUE), (0.5, MAST_WHITE)]);
+                b.add_head(DWARF_HEAD, 0.0, &[WHITE, BLUE]);
+                if mount == SignalMount::Ground {
+                    // A dwarf signal, which has no bands (SŽ D1, article 214).
+                    b.add_dwarf_foot(PLATE_BLUE);
+                } else {
+                    b.add_bands(0.0, 0.0, 0.0, GREY, &[(0.5, PLATE_BLUE), (0.5, MAST_WHITE)]);
+                }
             }
             SignalType::EtcsStop => b.add_marker(PLATE_BLUE, YELLOW_LIGHT, Some(MAST_RED), &[BLUE, WHITE]),
             SignalType::EtcsBlock => b.add_marker(PLATE_BLUE, YELLOW_LIGHT, Some(MAST_WHITE), &[BLUE]),
@@ -434,6 +450,15 @@ impl Builder {
         self.solid.cylinder(Vec3::new(0.0, 0.27, depth), Vec3::new(0.0, 0.42, depth), 0.17, 12, GREY);
     }
 
+    /// The foot a head stands on without a mast, with plates for its name on the front and the back.
+    fn add_dwarf_foot(&mut self, color: Color) {
+        self.solid.block(Vec3::new(0.0, DWARF_HEAD / 2.0, -0.03), Vec3::new(0.95, DWARF_HEAD, 0.62), CONCRETE);
+        let front = rounded_rect(0.04, Vec2::new(0.0, DWARF_HEAD / 2.0), Vec2::new(0.62, 0.22));
+        self.solid.slab(&front, 0.27, 0.31, color);
+        let housing = -HEAD_DEPTH / 2.0 - 0.1;
+        self.solid.block(Vec3::new(0.0, DWARF_HEAD + 0.5, housing - 0.015), Vec3::new(0.5, 0.3, 0.05), color);
+    }
+
     /// The board that tells what a signal at stop means, beside the mast, or beside the head of one
     /// without a mast. Its bands are given from the bottom as shares of its height.
     fn add_bands(&mut self, mast: f32, mut bottom: f32, mut top: f32, back: Color, bands: &[(f32, Color)]) {
@@ -543,7 +568,21 @@ mod tests {
                 for (paint, shape) in &model.solid {
                     check_faces(&format!("{kind:?} on {mount:?}, {paint:?}"), shape);
                 }
-                assert!(model.top > 2.0 && model.top < 8.0, "{kind:?}: {}", model.top);
+                assert!(model.top > 1.5 && model.top < 8.0, "{kind:?}: {}", model.top);
+            }
+        }
+    }
+
+    #[test]
+    fn dwarf_signals_stand_on_the_ground() {
+        let shunting = SignalLook::new(SignalType::Shunting, 0, SignalMount::Ground, None, false).model();
+        let below_roof = SignalLook::new(SignalType::Exit, 0, SignalMount::Ground, Some(3.0), false).model();
+        for model in [shunting, below_roof] {
+            let lowest = model.lamps.iter().map(|(height, _)| *height).fold(f32::INFINITY, f32::min);
+            let stripes = if model.main_head.is_some() { 0.7 } else { 0.0 };
+            assert!(lowest - stripes < 0.8, "{lowest}");
+            for (_, shape) in &model.solid {
+                check_faces("dwarf", shape);
             }
         }
     }

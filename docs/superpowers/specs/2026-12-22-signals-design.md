@@ -85,8 +85,9 @@ Still open after the comparison of 2026-12-23:
 ## Size
 
 Changed 2026-12-23: signals are drawn at 0.8 of their first size, so a main signal is about 6 m high.
-Below a platform's roof (`room_at`) they stand on a short mast without stripes, and are made
-smaller still if they would not fit. Hung signals have the same 0.8.
+Below a platform's roof (`room_at`) main signals are dwarf signals, and are made smaller still if they would not fit.
+Shunting signals always are, unless they hang. Dwarf signals have their head right on a foot on the ground, no mast and no bands,
+only plates on the front and the back (articles 85 and 214). Hung signals have the same 0.8.
 
 ## Closer to D1 (2026-12-23)
 
