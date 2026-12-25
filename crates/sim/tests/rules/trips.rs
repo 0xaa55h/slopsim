@@ -451,7 +451,12 @@ fn past_a_shunting_signal_within_a_train_route() {
     let train = s.put(-900.0, true, &[&ESO]);
     let there = to_signal(s.exit_main);
     s.send(train, &there);
-    check_passing(s, train, shunt);
+    let mut is_blue = true;
+    let arrived = follow(&mut s, train, 200.0, |fleet| {
+        is_blue &= fleet.control().aspect_of(&shunt).describe() == "Posun zakázán";
+    });
+    assert!(arrived, "it is not valid for the train, which goes on ({:?})", problem(&s, train));
+    assert!(is_blue, "and shunting is never allowed there");
 }
 
 #[test]

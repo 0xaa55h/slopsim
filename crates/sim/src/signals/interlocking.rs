@@ -611,7 +611,7 @@ impl Interlocking {
             SignalType::EtcsLocation | SignalType::SpeedBoard | SignalType::SpeedWarning => return SignalAspect::DARK,
             SignalType::Distant => return self.news_at(signal).aspect(),
             SignalType::Repeater => return SignalAspect { white: Lamp::On, ..self.news_at(signal).aspect() },
-            SignalType::Shunting if self.is_passed_by_route(signal) => return SignalAspect::SHUNTING_ALLOWED,
+            SignalType::Shunting if self.allows_shunting(signal) => return SignalAspect::SHUNTING_ALLOWED,
             SignalType::Shunting => return SignalAspect::SHUNTING_FORBIDDEN,
             _ => {}
         }
@@ -832,13 +832,16 @@ impl Interlocking {
         sum(way.iter().map(|t| self.network.length_of(*t)))
     }
 
-    /// Whether a shunting signal lies on a route, and no train has passed it there yet.
-    fn is_passed_by_route(&self, signal: &TrackSignal) -> bool {
+    /// Whether a shunting signal lies on a route for shunting, and nothing has passed it there yet. It is valid for
+    /// shunting only (SŽ D1, article 213), so on a route that a main signal gives to a train it stays as it is
+    /// (SŽ TNŽ 34 2620, 4.15.2 and 9.3.3). A train that has no main signal before it needs its leave to set off.
+    fn allows_shunting(&self, signal: &TrackSignal) -> bool {
         if self.route_from(signal.id).is_some() {
             return self.may_pass(signal);
         }
         let beyond = self.network.departures(signal);
-        self.routes.iter().any(|r| r.path[1..].iter().any(|t| beyond.contains(t) && !r.used.contains(&t.segment_id)))
+        let mut shunting = self.routes.iter().filter(|r| r.is_shunting || r.start_signal.is_none());
+        shunting.any(|r| r.path[1..].iter().any(|t| beyond.contains(t) && !r.used.contains(&t.segment_id)))
     }
 
     /// Segments up to the next main signal for the same direction, as the switches lie.

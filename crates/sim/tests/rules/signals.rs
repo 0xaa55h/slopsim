@@ -257,7 +257,7 @@ fn other_signals() {
     assert_eq!(s.shows(shunt), "Posun zakázán", "shunting signal is blue by default");
     s.set(s.entry, s.exit_main);
     assert_eq!(s.control().routes().len(), 1);
-    assert_eq!(s.shows(shunt), "Posun dovolen", "train route clears shunting signals it passes");
+    assert_eq!(s.shows(shunt), "Posun zakázán", "the route of a train does not allow shunting");
     let route = s.control().routes()[0].id;
     s.control_mut().cancel(route);
     s.occupy(s.segment_at(0.0), true);
