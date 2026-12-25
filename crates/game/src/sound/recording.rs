@@ -15,7 +15,8 @@ impl Recording {
     /// The locomotive of class 362, setting off and driving.
     pub fn eso() -> &'static Self {
         static ESO: LazyLock<Recording> = LazyLock::new(|| {
-            Recording::read(include_bytes!("../../../../sounds/eso_362.wav")).expect("the file is part of the game")
+            Recording::read(include_bytes!("../../../../assets/sounds/eso_362.wav"))
+                .expect("the file is part of the game")
         });
         &ESO
     }

@@ -85,7 +85,7 @@ Still open after the comparison of 2026-12-23:
 ## Size
 
 Changed 2026-12-23: signals are drawn at 0.8 of their first size, so a main signal is about 6 m high.
-Below a platform's roof (`Ground.RoomAt`) they stand on a short mast without stripes, and are made
+Below a platform's roof (`room_at`) they stand on a short mast without stripes, and are made
 smaller still if they would not fit. Hung signals have the same 0.8.
 
 ## Closer to D1 (2026-12-23)
@@ -112,6 +112,6 @@ smaller still if they would not fit. Hung signals have the same 0.8.
 
 - Přivolávací návěst (D1 article 138): red stays lit and white flashes; an ETCS stop marker shows only flashing white. It is used
   instead of "40 a podle rozhledu", which may not be newly installed since 14 December 2025.
-- `Route.IsCallOn` marks such a route. Vehicles may stand only beyond its last switch, and a route set already is never crossed.
+- `Route::is_call_on` marks such a route. Vehicles may stand only beyond its last switch, and a route set already is never crossed.
 - By hand: hold Shift while choosing the route's end. The hint says so where it would help.
-- `MayPass` stays false for the signal, so the one before it still announces a stop.
+- `may_pass` stays false for the signal, so the one before it still announces a stop.

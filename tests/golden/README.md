@@ -1,6 +1,6 @@
-# Reference data for the Rust version
+# Reference data from the C# version
 
-What the C# game computed, drew and how fast it was, on 2026-12-24 at commit e081e77 plus the exporter. The Rust version is compared with this.
+What the first version of the game, written in C#, computed, drew and how fast it was, on 2026-12-24. The game is compared with this.
 
 ## Files
 
@@ -15,17 +15,24 @@ What the C# game computed, drew and how fast it was, on 2026-12-24 at commit e08
 
 Points are [x, z] in metres, travels [segment, forward]. Compare numbers with a small tolerance.
 
-## Making it again
+## Where it comes from
 
-    dotnet build slopsim.csproj
-    godot-mono --headless --path . res://tests/GoldenExport.tscn
-    godot-mono --path . res://tests/TrackDemo.tscn -- /some/folder      # and the other *Demo scenes
+Commit 601c83f is the last one with the C# version, its tests and `tests/GoldenExport.cs`, which wrote the data files. They are not
+to be made again from the present game: a test that fails after a change on purpose needs a look at every difference.
 
-The data files come out the same every time. Pictures do not quite, as trains and flashing lights move with the clock.
+`cargo test` compares the data. Pictures are compared by eye, with those that these save:
 
-## Speed
+    cargo run --example pictures -- /some/folder
+    cargo run --example play -- /some/folder trip      # and ui, station, land, yard, electric, power, cabs, jihlava
 
-Godot 4.8, mobile renderer, 4x MSAA, window 1920x1020, AMD Radeon Graphics (RADV RENOIR), on a desktop otherwise idle.
+Pictures do not come out quite the same, as trains and flashing lights move with the clock. In `yard_headshunt`, `station_arrived`
+and `jihlava_arrived` the C# version showed trains that had just arrived in the wrong place or not at all.
+
+## Speed of the C# version
+
+The example `benchmark` measures the same scenes.
+
+4x MSAA, window 1920x1020, AMD Radeon Graphics (RADV RENOIR), on a desktop otherwise idle.
 The computer itself was 25 to 40 % slower at times, see its pace, so small differences mean nothing.
 
 ### JihlavaBenchmark, first run

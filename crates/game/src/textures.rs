@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn smaller_copies_reach_a_single_pixel() {
-        let image = load(include_bytes!("../../../textures/sleeper_wood.png"), TextureKind::Colors);
+        let image = load(include_bytes!("../../../assets/textures/sleeper_wood.png"), TextureKind::Colors);
         assert_eq!((image.width(), image.height()), (512, 128));
         assert_eq!(image.texture_descriptor.mip_level_count, 10);
         let pixels: usize = (0..10).map(|level| (512usize >> level).max(1) * (128usize >> level).max(1)).sum();

@@ -30,7 +30,7 @@ and an optional snapping aid; world positions stay continuous.
 - **Camera:** orthographic, tilted 30 degrees down. Smooth WASD panning relative
   to the view, faster when zoomed out. Scroll zooms, Q/E rotates 90 degrees.
   The focus point stops at the map edge.
-- **Code:** C#, one main scene with `Terrain` and `CameraRig`.
+- **Code:** `terrain.rs` and `camera_rig.rs`.
 
 ## Non-goals
 
@@ -61,7 +61,7 @@ Added 2026-12-24. Hills stay out for now.
 ## What films leave out
 
 Added 2026-12-24, when films stuttered: cab and chase took 17 to 20 ms of the graphics card for a picture, now 6 to 8.
-`tests/FilmBenchmark.tscn` measures every shot; `-- parts` tells what each part of the picture costs.
+The example `benchmark` measures every shot when it is run with `film`.
 
 - `Detail` leaves out sleepers and balises from 280 m on and shows plain bars for lattice masts from 260 m on. Beside the
   track, where the lens is long, all of it reaches three times as far.
@@ -72,7 +72,7 @@ Added 2026-12-24, when films stuttered: cab and chase took 17 to 20 ms of the gr
 ## Detail in the view from above
 
 Added 2026-12-24, when Jihlava ran at 13 fps zoomed out: 7800 draw calls, five and more for every short piece of track.
-`tests/JihlavaBenchmark.tscn` measures it, and planning a trip; now it is over 100 fps.
+The example `benchmark` measures it, and planning a trip; now it is over 100 fps.
 
 - `SquareModels` draws all track, and all catenary, of a 120 m square as one model.
 - Zoomed out to a view 312 m high, lattice masts become plain bars; from 336 m on sleepers become a pale strip, and

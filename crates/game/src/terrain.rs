@@ -100,9 +100,9 @@ fn spawn(
     mut materials: ResMut<Assets<GroundMaterial>>,
 ) {
     let mut texture = |png: &[u8]| images.add(textures::load(png, TextureKind::Colors));
-    let grass = texture(include_bytes!("../../../textures/grass.png"));
-    let dirt = texture(include_bytes!("../../../textures/dirt.png"));
-    let rock = texture(include_bytes!("../../../textures/rock.png"));
+    let grass = texture(include_bytes!("../../../assets/textures/grass.png"));
+    let dirt = texture(include_bytes!("../../../assets/textures/dirt.png"));
+    let rock = texture(include_bytes!("../../../assets/textures/rock.png"));
     let material = materials.add(GroundMaterial {
         // Grass does not shine.
         base: StandardMaterial { perceptual_roughness: 1.0, reflectance: 0.0, ..default() },

@@ -99,10 +99,10 @@ pub fn set_up(ctx: &Context) {
         );
         fonts.families.insert(family, vec![name.into()]);
     };
-    let medium = include_bytes!("../../../../fonts/BarlowSemiCondensed-Medium.ttf");
+    let medium = include_bytes!("../../../../assets/fonts/BarlowSemiCondensed-Medium.ttf");
     add("medium", FontFamily::Proportional, medium);
     add("medium", FontFamily::Monospace, medium);
-    let semi_bold = include_bytes!("../../../../fonts/BarlowSemiCondensed-SemiBold.ttf");
+    let semi_bold = include_bytes!("../../../../assets/fonts/BarlowSemiCondensed-SemiBold.ttf");
     add("semi_bold", FontFamily::Name(BOLD.into()), semi_bold);
     ctx.set_fonts(fonts);
 

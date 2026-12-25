@@ -1,17 +1,10 @@
-# Draws the textures of tracks into textures/. Run from the project folder: python3 tools/draw_track_textures.py
+# Draws the textures of tracks into assets/textures/. Run from the project folder: python3 tools/draw_track_textures.py
 # All of them repeat without a seam. Needs numpy and Pillow.
 import numpy as np
 from PIL import Image
 
-PARAMS = ('[remap]\n\nimporter="texture"\ntype="CompressedTexture2D"\n\n[deps]\n\nsource_file="res://textures/{name}.png"\n\n'
-          '[params]\n\ncompress/normal_map={normal}\nmipmaps/generate=true\n')
-
-def save(name, colour, normal=False):
-    Image.fromarray((np.clip(colour, 0, 1) * 255 + 0.5).astype(np.uint8)).save(f'textures/{name}.png', optimize=True)
-    try:
-        open(f'textures/{name}.png.import', 'x').write(PARAMS.format(name=name, normal=int(normal)))
-    except FileExistsError:
-        pass
+def save(name, colour):
+    Image.fromarray((np.clip(colour, 0, 1) * 255 + 0.5).astype(np.uint8)).save(f'assets/textures/{name}.png', optimize=True)
 
 def noise(random, height, width, rows, columns):
     """Smooth noise from 0 to 1 with so many waves each way."""
@@ -71,7 +64,7 @@ def ballast(size=512, cells=48):
     dx = (np.roll(height, -1, 1) - np.roll(height, 1, 1)) * slope
     dy = (np.roll(height, -1, 0) - np.roll(height, 1, 0)) * slope
     normal = np.dstack([-dx, dy, np.ones_like(dx)])
-    save('ballast_normal', normal / np.linalg.norm(normal, axis=-1, keepdims=True) * 0.5 + 0.5, normal=True)
+    save('ballast_normal', normal / np.linalg.norm(normal, axis=-1, keepdims=True) * 0.5 + 0.5)
 
 def concrete(size=256):
     """Weathered concrete: cloudy, with streaks of rust and small holes."""

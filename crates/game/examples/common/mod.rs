@@ -1,5 +1,6 @@
 //! What pictures and measurements have in common: scenes, and a view that no window manager resizes.
 
+pub mod measure;
 pub mod player;
 pub mod scenes;
 mod trains;
@@ -17,10 +18,16 @@ use game::clock::Clock;
 #[derive(Resource)]
 pub struct Canvas(pub Handle<Image>);
 
+/// When the game itself would draw, and not as often as it can.
+#[derive(Resource)]
+pub struct InPlay(pub WinitSettings);
+
 /// The game, drawing as fast as it can to a picture of this size.
 pub fn app(width: u32, height: u32) -> App {
     let mut app = App::new();
-    app.add_plugins(GamePlugin { present_mode: PresentMode::AutoNoVsync })
+    app.add_plugins(GamePlugin { present_mode: PresentMode::AutoNoVsync });
+    let in_play = InPlay(app.world().resource::<WinitSettings>().clone());
+    app.insert_resource(in_play)
         .insert_resource(WinitSettings::continuous())
         // Pictures are of one moment.
         .insert_resource(Clock::stopped());

@@ -1,11 +1,8 @@
-# Draws the icons into icons/. Run from the project folder: python3 tools/draw_icons.py
+# Draws the icons into assets/icons/. Run from the project folder: python3 tools/draw_icons.py
 # Tools are flat shapes of one colour on a grid of 24, coloured by the theme. Signals keep the colours of their lamps.
-import os
 W='#FFFFFF'
 def save(name,body):
-    open(f'icons/{name}.svg','w').write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke-linecap="butt" stroke-linejoin="miter">{body}</svg>\n')
-    # Godot adds an identifier to these, so they are only made once.
-    if not os.path.exists(f'icons/{name}.svg.import'): open(f'icons/{name}.svg.import','w').write(f'[remap]\n\nimporter="texture"\ntype="CompressedTexture2D"\n\n[deps]\n\nsource_file="res://icons/{name}.svg"\n\n[params]\n\nmipmaps/generate=true\nsvg/scale=4.0\n')
+    open(f'assets/icons/{name}.svg','w').write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke-linecap="butt" stroke-linejoin="miter">{body}</svg>\n')
 def line(d,w=2,c=W): return f'<path d="{d}" stroke="{c}" stroke-width="{w}"/>'
 def fill(d,c=W): return f'<path d="{d}" fill="{c}" fill-rule="evenodd"/>'
 def circ(x,y,r,c=W): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}"/>'
@@ -54,7 +51,7 @@ save('no_power','<path d="M12 2.500L22.500 21H1.500z" fill="#E0241B" stroke="#FF
      +fill('M13.600 7L8.200 14.300H11.300L10.200 19.300L15.800 12.300H12.700z'))
 
 # The ČD logo, traced from a photograph of 362 057: two parallel lines form both letters.
-open('icons/cd_logo.svg','w').write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke-linejoin="round">'
+open('assets/icons/cd_logo.svg','w').write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" stroke-linejoin="round">'
   '<g transform="scale(0.0889) translate(0 80)" stroke="#FFFFFF" stroke-width="38" stroke-linecap="butt"><path d="M155 103 H320"/>'
   '<path d="M320 165 H230 C150 165 110 215 110 300 V340 C110 420 160 465 240 465 H470 C570 465 615 390 615 300 V210 C615 130 570 90 500 90 H352 V330"/>'
   '<path d="M320 235 H245 C190 235 178 265 178 310 V330 C178 375 200 390 245 390 H460 C520 390 545 350 545 290 V215 C545 175 530 160 490 160 H420 V330"/></g></svg>\n')

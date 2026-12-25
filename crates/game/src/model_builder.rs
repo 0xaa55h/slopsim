@@ -226,7 +226,7 @@ impl ModelBuilder {
 }
 
 /// Level, at a right angle to a direction.
-fn across(along: Vec3) -> Vec3 {
+pub(crate) fn across(along: Vec3) -> Vec3 {
     along.cross(if along.y.abs() > 0.9 { Vec3::X } else { Vec3::Y }).normalize()
 }
 

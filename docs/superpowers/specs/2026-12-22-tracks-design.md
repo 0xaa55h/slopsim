@@ -53,7 +53,7 @@ Changed 2026-12-23 after photographs from the player:
 - Masts are steel lattice with slanting arms. Where a wire ends, the mast has wheels and concrete
   weights that keep it taut.
 - Three or more electrified tracks at most 8 m apart share one row of lattice gantries. Beams over 32 m get masts
-  in between. `OverheadPlanner` plans all tracks at once; only what changed is rebuilt.
+  in between. `overhead` plans all tracks at once; only what changed is rebuilt.
 - Signals can hang from masts and gantries. A mast always stands where such a signal is, on
   its right-hand side; if there is no room or both directions have one, it is a gantry.
 - Changed 2026-12-24: masts are spaced along whole lines, over joints and straight on at switches, however short the
@@ -62,14 +62,14 @@ Changed 2026-12-23 after photographs from the player:
 
 ## Performance rules (2026-12-22)
 
-- The game runs in low processor mode: a frame is drawn only when something changed. Code in
-  `_Process` must not write to nodes or materials unless the value really differs.
+- A frame is drawn only when something changed (`redraw.rs`). What has to happen later without the player asks for a
+  frame through `NextFrame`.
 - An edit rebuilds only the changed track, and catenary near it.
-- `tests/Benchmark.tscn` measures a large station. Run it alone.
+- The example `benchmark` measures a large station when it is run with `station`. Run it alone.
 
 ## Closer look at track (2026-12-24)
 
-- `TrackModel` builds a segment: rails with foot, web and a polished head, concrete sleepers with clips or wooden ones with
+- `track_model.rs` builds a segment: rails with foot, web and a polished head, concrete sleepers with clips or wooden ones with
   steel plates. Textures (512 pixels, seamless) come from `tools/draw_track_textures.py`; only ballast has a normal map.
 - Ballast runs out in a 0.7 m slope at both ends of every segment. Where track goes on, the slope is hidden under the next
   bed, so a segment need not know whether it is the last. Slabs and rails are closed upright.
@@ -79,9 +79,9 @@ Changed 2026-12-23 after photographs from the player:
 - 3 kV and 25 kV cannot be joined. The game refuses and asks for a neutral section, it does not insert one by itself.
 - "Neutrální" in the refit tool puts about 100 m into a track; the least is 60 m (our own estimate, not from D1). No switch,
   platform or main signal may be inside, and none of the signals within 60 m before it, so that trains can gain speed.
-- Changing the voltage changes everything up to the next neutral sections, past signals. `Electrification` plans both.
+- Changing the voltage changes everything up to the next neutral sections, past signals. `electrification` plans both.
 - Insulators in the wire show where a section ends.
-- `ElectricSigns` puts up the blue signs of D1 article 396 by itself, for both directions. They hang between the two
+- `electric_signs` puts up the blue signs of D1 article 396 by itself, for both directions. They hang between the two
   wires above the middle of the track, 0.56 m from corner to corner (smaller and off the masts as the player asked):
   prepare to lower (400, 600 or 800 m ahead by line speed, left out where the track before is shorter), lower, raise with the
   system that starts, and no wire (straight, left, right or all) before switches and where a wire ends. A wire missing only

@@ -2427,6 +2427,8 @@ dependencies = [
  "imbl",
  "jiff",
  "resvg",
+ "serde",
+ "serde_json",
  "sim",
  "ttf-parser",
 ]

@@ -34,7 +34,7 @@ roof, old gravel ones, buffer stops at dead ends, and crosswalks over the tracks
 
 ## Trains at platforms
 
-A trip can end at a platform (`Destination.AtPlatform`): point at it or at the track beside it. The
+A trip can end at a platform (`Destination::at_platform`): point at it or at the track beside it. The
 whole train stops at the end nearest to the mouse or in the middle. A train longer than the
 platform stops with its front at the platform's end, and never beyond a signal that stands there.
 

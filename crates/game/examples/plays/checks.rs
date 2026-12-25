@@ -3,7 +3,9 @@
 use super::{fleet, look_at, with_rig, zoom};
 use crate::common::player::Step::{self, Click, Drag, Frame, PointAt, RightClick, Tap, TapWith, Wait, Write};
 use crate::common::player::{act, press, then};
+use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
+use bevy_egui::EguiManagedTextures;
 use game::camera_rig::{CameraRig, MAX_SIZE, MIN_SIZE};
 use game::clock::Clock;
 use game::film::{Film, Shot};
@@ -122,7 +124,7 @@ fn pass(seconds: f32) -> Step {
 /// Games are saved in this folder, which has to be empty.
 pub fn play(saves: PathBuf) -> (Railway, Vec<Step>) {
     let mut steps = vec![with_rig(|rig| rig.jump_to(Vec2::ZERO, None)), zoom(8), Wait(1.0)];
-    for part in [view, laying, equipment, removing, signals, masts, parallels, planner_and_trains] {
+    for part in [view, laying, equipment, removing, signals, masts, parallels, planner_and_trains, letters] {
         steps.extend(part());
     }
     for part in [filming, rostering, building, naming, planting, time] {
@@ -131,6 +133,27 @@ pub fn play(saves: PathBuf) -> (Railway, Vec<Step>) {
     steps.extend(saving(saves));
     steps.extend(limits());
     (Railway::default(), steps)
+}
+
+/// A letter that was not needed before is drawn into a picture of them. The graphics card has to get it
+/// in the same frame, as there might not be another one.
+fn letters() -> Vec<Step> {
+    #[derive(Resource)]
+    struct Before(MessageCursor<AssetEvent<Image>>);
+    vec![
+        act(|world| {
+            let before = world.resource::<Messages<AssetEvent<Image>>>().get_cursor_current();
+            world.insert_resource(Before(before));
+            let mode = mode(world);
+            world.resource_mut::<Interface>().announce("ÆØÞßðþ".into(), mode);
+        }),
+        check("new letters are seen at once", |world| {
+            let mut before = world.remove_resource::<Before>().expect("it was noted").0;
+            let letters: Vec<_> = world.resource::<EguiManagedTextures>().values().map(|t| t.handle.id()).collect();
+            let mut events = before.read(world.resource::<Messages<AssetEvent<Image>>>());
+            events.any(|event| letters.iter().any(|id| event.is_modified(*id)))
+        }),
+    ]
 }
 
 fn view() -> Vec<Step> {

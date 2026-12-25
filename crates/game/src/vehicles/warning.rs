@@ -66,7 +66,7 @@ pub struct Warnings {
 impl FromWorld for Warnings {
     fn from_world(world: &mut World) -> Self {
         // Twice as sharp as it is on most screens.
-        let picture = picture_in_colour(include_bytes!("../../../../icons/no_power.svg"), 2 * SIZE as u32);
+        let picture = picture_in_colour(include_bytes!("../../../../assets/icons/no_power.svg"), 2 * SIZE as u32);
         let picture = world.resource_mut::<Assets<Image>>().add(picture);
         let material = WarningMaterial { picture, scale: 1.0 };
         let material = world.resource_mut::<Assets<WarningMaterial>>().add(material);

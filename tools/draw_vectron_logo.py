@@ -1,4 +1,4 @@
-"""Draws icons/cd_logo_striped.png: the logo of České dráhy across the stripes of the Vectron livery,
+"""Draws assets/icons/cd_logo_striped.png: the logo of České dráhy across the stripes of the Vectron livery,
 blue where it crosses white and white where it crosses blue. The outlines are traced from a photograph
 of 384 022 (File:20251107 ČD 384 022 StMuUH side view.jpg, Wikimedia Commons), in metres along the side
 and above the rail top. Run from the project folder: python tools/draw_vectron_logo.py"""
@@ -60,5 +60,5 @@ is_line = (height < FIRST_LINE) & (below < LINE)
 rows = np.where(is_line[:, None], BLUE, WHITE).astype(np.uint8)
 picture = Image.fromarray(np.repeat(rows[:, None, :], size[0] * FINER, axis=1), "RGB").resize(size, Image.LANCZOS)
 picture.putalpha(mask.resize(size, Image.LANCZOS))
-picture.save("icons/cd_logo_striped.png")
+picture.save("assets/icons/cd_logo_striped.png")
 print(size)

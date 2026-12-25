@@ -35,7 +35,7 @@ parallel to other track; every map has two double-track tunnels to connect to.
 
 Requested 2026-12-23. The remove tool (X) also takes single masts and whole gantries of the catenary.
 
-- Masts are planned, not stored. The network stores where the player wants none (`BareSpots`), and the
+- Masts are planned, not stored. The network stores where the player wants none (`bare_spots`), and the
   planner leaves out a mast that stands within 8 m along the track. The wire goes on over the gap.
 - They are picked by where they are seen on the screen, after trains and signals and before track.
 - Undo puts them back, and so does refitting the track (P). Removing the track forgets them.

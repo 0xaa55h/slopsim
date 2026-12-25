@@ -4,7 +4,8 @@ Requested 2026-12-24: a script for Overpass Turbo, and a demo scene with the mai
 
 - `tools/osm/jihlava.overpassql` runs in Overpass Turbo as it is. For another station change `railway:ref`.
 - `tools/osm/import_station.py raw.json out.json` turns the answer into arcs, joints and signals.
-- `tests/JihlavaDemo.tscn` loads `tests/data/jihlava.json`. The data is under ODbL; its source is named in the file.
+- The example `build_jihlava` makes a saved game of `tests/data/jihlava.json`, with trains in it.
+  The data is under ODbL; its source is named in the file.
 
 ## How track is made of it
 
@@ -18,8 +19,8 @@ Requested 2026-12-24: a script for Overpass Turbo, and a demo scene with the mai
 ## Left out
 
 - Heights, bridges, the turntable, level crossings, derailers, names on signals.
-- Buildings of the kind `roof` are not drawn: they are the roofs over platforms, which have their own.
-- The buildings around are plain bodies that belong to the scene, so they are not in a saved game.
+- The buildings around: only the trees in their place are felled. They were plain bodies in a demo of the C# version, never a
+  part of the game. The data still has their outlines.
 
 ## Changed in the game
 

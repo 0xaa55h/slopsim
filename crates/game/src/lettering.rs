@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
-const FONT: &[u8] = include_bytes!("../../../fonts/OpenSans-SemiBold.ttf");
+const FONT: &[u8] = include_bytes!("../../../assets/fonts/OpenSans-SemiBold.ttf");
 /// Pixels for the height that text is given.
 const LETTER_SIZE: f32 = 64.0;
 const SIDE: u32 = 2048;
@@ -211,13 +211,13 @@ impl Atlas {
         let em = f32::from(face.units_per_em());
         let mut sheet = Sheet::new();
         let pictures = [
-            picture_of_svg(include_bytes!("../../../icons/cd_logo.svg"), 256),
-            picture_of_png(include_bytes!("../../../icons/cd_logo_striped.png")),
-            picture_of_svg(include_bytes!("../../../icons/cdc_logo_left.svg"), 256),
-            picture_of_svg(include_bytes!("../../../icons/cdc_logo_right.svg"), 256),
-            picture_of_svg(include_bytes!("../../../icons/db_logo.svg"), 256),
-            picture_of_svg(include_bytes!("../../../icons/vectron_cities.svg"), 2016),
-            picture_of_svg(include_bytes!("../../../icons/vectron_slogan.svg"), 880),
+            picture_of_svg(include_bytes!("../../../assets/icons/cd_logo.svg"), 256),
+            picture_of_png(include_bytes!("../../../assets/icons/cd_logo_striped.png")),
+            picture_of_svg(include_bytes!("../../../assets/icons/cdc_logo_left.svg"), 256),
+            picture_of_svg(include_bytes!("../../../assets/icons/cdc_logo_right.svg"), 256),
+            picture_of_svg(include_bytes!("../../../assets/icons/db_logo.svg"), 256),
+            picture_of_svg(include_bytes!("../../../assets/icons/vectron_cities.svg"), 2016),
+            picture_of_svg(include_bytes!("../../../assets/icons/vectron_slogan.svg"), 880),
         ];
         let mut order: Vec<_> = (0..pictures.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(pictures[i].height));

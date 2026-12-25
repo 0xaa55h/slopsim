@@ -1,20 +1,3 @@
-# Godot: import cache, build output and export credentials. Keep *.import and *.uid files in git.
-.godot/
-*.tmp
-
-# Exported games
-/build/
-/export/
-/android/
-
-# .NET
-bin/
-obj/
-*.user
-*.DotSettings.user
-mono_crash.*.json
-
-# Rust
 /target/
 
 # Editors

@@ -19,6 +19,7 @@ mod window;
 pub use info::begun_small;
 pub use saves::SavesWindow;
 pub use signal_settings::name_of_signal;
+pub use widgets::PICTURE_HEIGHT;
 
 use crate::clock::Clock;
 use crate::film::Film;
@@ -27,10 +28,11 @@ use crate::redraw::{NextFrame, set_alarm};
 use crate::tools::mode::GROUPS;
 use crate::tools::{Hint, Selection, SignalWish, Tools, TrackMode, Wish, Wishes};
 use bar::Bar;
+use bevy::asset::AssetEventSystems;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, RequestRedraw, WindowResizeConstraints};
 use bevy_egui::egui::{Context, Id, LayerId, Order, Rect, vec2};
-use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
+use bevy_egui::{EguiContexts, EguiPlugin, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 use catalogue::Catalogue;
 use info::Info;
 use pictures::Pictures;
@@ -52,7 +54,9 @@ impl Plugin for UiPlugin {
             .init_resource::<Alarm>()
             .add_systems(Startup, (pictures::load, limit_window))
             .add_systems(EguiPrimaryContextPass, draw)
-            .add_systems(Last, wake.before(set_alarm));
+            .add_systems(Last, wake.before(set_alarm))
+            // Otherwise the graphics card gets new letters a frame late, and there might not be another one.
+            .configure_sets(PostUpdate, EguiPostUpdateSet::PostProcessOutput.before(AssetEventSystems));
     }
 }
 

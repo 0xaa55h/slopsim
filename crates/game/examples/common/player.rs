@@ -1,6 +1,6 @@
 //! Plays the game by moving the mouse and pressing keys, step by step, and takes pictures.
 
-use super::Canvas;
+use super::{Canvas, InPlay};
 use bevy::ecs::system::SystemState;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
@@ -8,6 +8,7 @@ use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::window::{CursorEntered, CursorLeft, CursorMoved, PrimaryWindow, WindowEvent};
+use bevy::winit::{EventLoopProxy, EventLoopProxyWrapper, WinitSettings, WinitUserEvent};
 use bevy_egui::input::{
     EguiContextPointerPosition, EguiInputEvent, FocusedNonWindowEguiContext, HoveredNonWindowEguiContext,
 };
@@ -27,6 +28,8 @@ const HOVER: f32 = 1.0;
 
 pub enum Step {
     Wait(f32),
+    /// The same, but meanwhile the game only draws when it wants to.
+    Rest(f32),
     Shoot(String),
     /// Presses a key and lets it go.
     Tap(KeyCode),
@@ -173,6 +176,18 @@ fn perform(step: Step, world: &mut World, camera: Entity, player: &mut Player) -
         Step::Wait(seconds) => {
             player.until = Instant::now() + Duration::from_secs_f32(seconds);
             return (Vec::new(), true);
+        }
+        Step::Rest(seconds) => {
+            let settings = world.resource::<InPlay>().0.clone();
+            world.insert_resource(settings);
+            player.until = Instant::now() + Duration::from_secs_f32(seconds);
+            // Nothing else would wake it.
+            let (until, game) = (player.until, EventLoopProxy::clone(world.resource::<EventLoopProxyWrapper>()));
+            std::thread::spawn(move || {
+                std::thread::sleep(until - Instant::now());
+                game.send_event(WinitUserEvent::WakeUp).expect("the game is running");
+            });
+            return (vec![act(|world| world.insert_resource(WinitSettings::continuous()))], true);
         }
         Step::Frame => return (Vec::new(), true),
         Step::MoveTo(place) => {

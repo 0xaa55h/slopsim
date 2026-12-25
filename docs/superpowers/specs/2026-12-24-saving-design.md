@@ -14,11 +14,12 @@ Requested 2026-12-24.
   Ctrl+S saves over the game last saved or loaded.
 - A game holds the map seed, view, track, signals, stations, planted and felled trees, set routes, and trains with their speed, trip and
   statistics. A moving train goes on as if nothing had happened. Undo starts afresh after loading.
-- One JSON file with a version number per game in `user://saves`. A file is written beside the old one and then
+- One JSON file with a version number per game in the folder `slopsim/saves` where the system keeps
+  such data, on Linux `~/.local/share`. A file is written beside the old one and then
   takes its place, so a failure cannot spoil a good one.
 - A file is checked whole before anything of the current game is touched. Broken files, and ones from a later
   version, are refused with a message.
-- Code: `src/Saves`; the network, interlocking and fleet each write and read their own part.
+- Code: `crates/sim/src/saves`; the network, interlocking and fleet each write and read their own part.
 
 ## Not yet
 

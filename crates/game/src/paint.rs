@@ -91,14 +91,15 @@ impl FromWorld for Paints {
     fn from_world(world: &mut World) -> Self {
         let mut images = world.resource_mut::<Assets<Image>>();
         let mut texture = |png: &[u8], kind| images.add(textures::load(png, kind));
-        let ballast = texture(include_bytes!("../../../textures/ballast.png"), TextureKind::Colors);
-        let ballast_normals = texture(include_bytes!("../../../textures/ballast_normal.png"), TextureKind::Normals);
-        let concrete = texture(include_bytes!("../../../textures/concrete.png"), TextureKind::Colors);
-        let rust = texture(include_bytes!("../../../textures/rust.png"), TextureKind::Colors);
-        let wood = texture(include_bytes!("../../../textures/sleeper_wood.png"), TextureKind::Colors);
-        let paving = texture(include_bytes!("../../../textures/paving.png"), TextureKind::Colors);
-        let gravel = texture(include_bytes!("../../../textures/gravel.png"), TextureKind::Colors);
-        let grass = texture(include_bytes!("../../../textures/grass.png"), TextureKind::Colors);
+        let ballast = texture(include_bytes!("../../../assets/textures/ballast.png"), TextureKind::Colors);
+        let ballast_normals =
+            texture(include_bytes!("../../../assets/textures/ballast_normal.png"), TextureKind::Normals);
+        let concrete = texture(include_bytes!("../../../assets/textures/concrete.png"), TextureKind::Colors);
+        let rust = texture(include_bytes!("../../../assets/textures/rust.png"), TextureKind::Colors);
+        let wood = texture(include_bytes!("../../../assets/textures/sleeper_wood.png"), TextureKind::Colors);
+        let paving = texture(include_bytes!("../../../assets/textures/paving.png"), TextureKind::Colors);
+        let gravel = texture(include_bytes!("../../../assets/textures/gravel.png"), TextureKind::Colors);
+        let grass = texture(include_bytes!("../../../assets/textures/grass.png"), TextureKind::Colors);
         let letters = images.add(atlas().image());
 
         // Without a sky to mirror there is no shine on anything but polished steel.

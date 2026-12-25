@@ -11,6 +11,8 @@ mod class_810;
 mod coach;
 mod comfort_jet;
 mod flat_wagon;
+#[cfg(test)]
+mod flicker;
 mod freight_parts;
 mod open_wagon;
 mod railcar_shell;
@@ -136,6 +138,14 @@ mod tests {
             let half = vehicle.length / 2.0;
             // Couplings inside a unit reach into the next car.
             assert!((-0.12..0.35).contains(&(longest - half)), "{}: {longest} and {half}", vehicle.icon);
+        }
+    }
+
+    #[test]
+    fn no_two_faces_fight_for_one_place() {
+        for vehicle in every_vehicle() {
+            let flickers = flicker::find(&model_of(vehicle).body);
+            assert!(flickers.is_empty(), "{}: {:?}", vehicle.icon, &flickers[..flickers.len().min(4)]);
         }
     }
 }

@@ -15,7 +15,7 @@ const ICON_SIZE: u32 = 96;
 
 macro_rules! icons {
     ($($name:literal)*) => {
-        [$(($name, include_bytes!(concat!("../../../../icons/", $name, ".svg")).as_slice())),*]
+        [$(($name, include_bytes!(concat!("../../../../assets/icons/", $name, ".svg")).as_slice())),*]
     };
 }
 
@@ -23,8 +23,8 @@ macro_rules! vehicles {
     ($($name:literal)*) => {
         [$((
             $name,
-            include_bytes!(concat!("../../../../icons/vehicles/", $name, "_left.png")).as_slice(),
-            include_bytes!(concat!("../../../../icons/vehicles/", $name, "_right.png")).as_slice(),
+            include_bytes!(concat!("../../../../assets/icons/vehicles/", $name, "_left.png")).as_slice(),
+            include_bytes!(concat!("../../../../assets/icons/vehicles/", $name, "_right.png")).as_slice(),
         )),*]
     };
 }
