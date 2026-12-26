@@ -25,7 +25,7 @@ The interface is made with egui: close to the old look, not the same to the pixe
     cargo run --example pictures -- /some/folder
     cargo run --release --example benchmark                # or with station or film; run it alone
     cargo run --example vehicle_pictures -- assets/icons/vehicles
-    cargo run --example build_jihlava -- game.json
+    cargo run --example build_scenarios -- assets/scenarios
     cargo test -p game the_speakers -- --ignored           # opens the real speakers, without a sound
 
 ## What to know

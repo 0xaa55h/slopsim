@@ -16,6 +16,7 @@ pub mod railway;
 mod redraw;
 mod repeated;
 pub mod saves;
+pub mod scenarios;
 pub mod scenery;
 pub mod signals;
 pub mod sound;

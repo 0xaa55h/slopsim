@@ -13,6 +13,8 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileWish {
     ToggleWindow,
+    /// For the main menu.
+    List,
     /// Under the name used last. Asks for one if there is none.
     SaveAgain,
     Save(String),
@@ -72,6 +74,7 @@ impl Saves {
                     Some(SavesWindow::new(self.folder.list(), name))
                 };
             }
+            FileWish::List => interface.saves = Some(SavesWindow::new(self.folder.list(), String::new())),
             FileWish::Save(name) => self.save(name, railway, tools, interface, rig),
             FileWish::Load(name) => self.load(name, railway, tools, interface, rig),
             FileWish::Delete(name) => {
@@ -87,6 +90,11 @@ impl Saves {
         }
     }
 
+    /// Another game has begun, which has not been saved yet.
+    pub fn forget_name(&mut self) {
+        self.name.clear();
+    }
+
     fn free_name(&self) -> String {
         let names = (1..).map(|i| format!("Hra {i}"));
         names.into_iter().find(|name| !self.folder.has(name)).expect("there are enough numbers")
@@ -94,7 +102,7 @@ impl Saves {
 
     fn save(&mut self, name: String, railway: &Railway, tools: &Tools, interface: &mut Interface, rig: &CameraRig) {
         let view = SavedView { focus: rig.target_focus(), size: rig.target_size() };
-        let text = SavedGame::of(railway.seed, Some(view), &railway.fleet).write();
+        let text = SavedGame::of(Some(view), &railway.fleet).write();
         let news = match self.folder.write(&name, &text) {
             Ok(()) => {
                 interface.announce(format!("Hra je uložená jako „{name}“."), tools.mode());
@@ -123,17 +131,14 @@ impl Saves {
         // Read whole first: a broken file must not cost the player the game being played.
         let read = self.folder.read(&name).map_err(|error| self.failed(FAILURE, &error)).and_then(|text| {
             let broken = |problem: &str| format!("{FAILURE}: {}", begun_small(problem));
-            let (game, view) = Railway::read(&text).map_err(|error| broken(&error.to_string()))?;
-            if game.seed == railway.seed { Ok((game, view)) } else { Err(broken("Hra patří k jiné mapě")) }
+            Railway::read(&text).map_err(|error| broken(&error.to_string()))
         });
         match read {
             Ok((game, view)) => {
                 *railway = game;
                 tools.reset();
-                if let Some(view) = view {
-                    rig.jump_to(view.focus, Some(view.size));
-                }
-                interface.saves = None;
+                rig.enter(railway.map(), view);
+                interface.begin_anew();
                 interface.announce(format!("Načtená hra „{name}“."), tools.mode());
                 self.name = name;
             }

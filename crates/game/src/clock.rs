@@ -3,6 +3,7 @@
 use crate::film::Film;
 use crate::railway::Railway;
 use crate::redraw::NextFrame;
+use crate::ui::Interface;
 use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
@@ -63,9 +64,13 @@ fn pick_speed(
     keys: Res<ButtonInput<KeyCode>>,
     interface: Res<EguiWantsInput>,
     film: Res<Film>,
+    windows: Res<Interface>,
     mut clock: ResMut<Clock>,
 ) {
-    if interface.wants_keyboard_input() || keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
+    if windows.menu.is_some()
+        || interface.wants_keyboard_input()
+        || keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight])
+    {
         return;
     }
     // By place, as the number row gives letters on a Czech keyboard.

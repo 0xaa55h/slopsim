@@ -29,9 +29,9 @@ macro_rules! vehicles {
     };
 }
 
-const ICONS: [(&str, &[u8]); 37] = icons! {
+const ICONS: [(&str, &[u8]); 38] = icons! {
     "building" "close" "crossover" "crosswalk" "etcs_block" "etcs_location" "etcs_stop" "fast" "fastest" "fleet"
-    "lay" "look" "occupy" "pause" "platform" "play" "refit" "remove" "route" "save" "scenery" "signal" "signal_block"
+    "lay" "look" "menu" "occupy" "pause" "platform" "play" "refit" "remove" "route" "save" "scenery" "signal" "signal_block"
     "signal_distant" "signal_entry" "signal_exit" "signal_repeater" "signal_route" "signal_shunting" "speed_board"
     "speed_warning" "stations" "train" "tree" "tunnel" "uncouple" "undo"
 };

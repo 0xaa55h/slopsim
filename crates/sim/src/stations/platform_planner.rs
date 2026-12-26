@@ -2,7 +2,6 @@
 
 use super::{Platform, StationStyle, named_station, station_near};
 use crate::math::{Vec2, ceil_to_int, least, min_by_key, most, right_of, sum};
-use crate::tile_grid::TileGrid;
 use crate::tracks::{Catenary, TrackCurve, TrackNetwork, TrackPosition, TrackTravel};
 use std::collections::HashSet;
 
@@ -88,7 +87,7 @@ pub fn plan_platform(
         platform.station_id = station.id;
         platform.number = next_number(network, station.id);
     }
-    if corners(&platform).any(|p| p.abs().max_element() > TileGrid::HALF_WORLD_SIZE) {
+    if corners(&platform).any(|p| !network.map().has(p, 0.0)) {
         problem = Some("Mimo mapu".into());
     }
     if is_neutral {

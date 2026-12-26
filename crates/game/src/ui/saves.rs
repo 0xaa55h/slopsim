@@ -43,21 +43,27 @@ impl SavesWindow {
         let window = Window { name: "Saves", title: "Uložené hry", is_on_right: false };
         window.show(ctx, pictures, |ui| {
             self.write_name(ui, wishes);
-            well(ui, |ui| {
-                ui.set_min_size(vec2(LIST_WIDTH, LIST_HEIGHT));
-                let area = ScrollArea::vertical().id_salt("Saves").auto_shrink(false);
-                area.max_height(LIST_HEIGHT).max_width(LIST_WIDTH).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width() - 6.0);
-                    column(ui, 1.0, |ui| self.show_games(ui, wishes));
-                });
-            });
-            let (news, color) = match &self.news {
-                Some((news, true)) => (news.as_str(), GOING),
-                Some((news, false)) => (news.as_str(), WAITING),
-                None => (" ", MUTED),
-            };
-            paragraph(ui, news, small_font(), color, LIST_WIDTH + EDGES);
+            self.show_list(ui, LIST_WIDTH + EDGES, wishes);
         })
+    }
+
+    /// The games there are, and how it went.
+    pub(super) fn show_list(&mut self, ui: &mut Ui, width: f32, wishes: &mut Vec<FileWish>) {
+        let inside = width - EDGES;
+        well(ui, |ui| {
+            ui.set_min_size(vec2(inside, LIST_HEIGHT));
+            let area = ScrollArea::vertical().id_salt("Saves").auto_shrink(false);
+            area.max_height(LIST_HEIGHT).max_width(inside).show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - 6.0);
+                column(ui, 1.0, |ui| self.show_games(ui, wishes));
+            });
+        });
+        let (news, color) = match &self.news {
+            Some((news, true)) => (news.as_str(), GOING),
+            Some((news, false)) => (news.as_str(), WAITING),
+            None => (" ", MUTED),
+        };
+        paragraph(ui, news, small_font(), color, width);
     }
 
     fn write_name(&mut self, ui: &mut Ui, wishes: &mut Vec<FileWish>) {

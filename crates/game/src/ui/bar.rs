@@ -14,6 +14,7 @@ use crate::clock::{Clock, TIME_SPEEDS};
 use crate::saves::FileWish;
 use crate::tools::mode::{GROUPS, Tool, every_tool};
 use crate::tools::{Options, Tools, TrackMode, Wish};
+use crate::ui::MenuWish;
 use bevy_egui::egui::{Align2, Area, Context, Id, Margin, Order, Rect, Ui, vec2};
 use sim::trains::{Car, Fleet, Vehicle};
 use std::time::Duration;
@@ -75,6 +76,7 @@ impl Bar<'_> {
         let mut right = rect.max.x;
         let is_saving = interface.is_saving();
         for (name, icon, tooltip, is_pressed, wish) in [
+            ("ShowMenu", "menu", "Hlavní menu (Esc)", false, Wish::Menu(MenuWish::Open)),
             ("ShowSaves", "save", "Uložit a načíst hru (Ctrl+S)", is_saving, Wish::File(FileWish::ToggleWindow)),
             ("Undo", "undo", "Zpět (Ctrl+Z)", false, Wish::Undo),
             ("Tunnel", "tunnel", "Další tunel (H)\nUkáže další tunel na okraji mapy", false, Wish::ShowNextTunnel),

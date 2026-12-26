@@ -2,7 +2,7 @@
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use sim::map::{Clearing, GRASS_SQUARE, Plant, PlantKind, Vegetation, WOOD_SQUARE};
+use sim::map::{Clearing, GRASS_SQUARE, Map, Plant, PlantKind, Vegetation, WOOD_SQUARE};
 use sim::math::{Vec2, vec2};
 use sim::saves::SavedGame;
 use sim::signals::SignalType;
@@ -51,7 +51,7 @@ fn listed(way: &[TrackTravel]) -> Vec<Travel> {
 fn saved_games_come_out_as_they_went_in() {
     for name in ["jihlava_start", "jihlava_running"] {
         let whole = SavedGame::read(&text(name)).expect("the saved game is whole");
-        let mut again = SavedGame::of(SEED, None, &load(name));
+        let mut again = SavedGame::of(None, &load(name));
         let mut expected = whole.clone();
         // Sets come out in another order.
         for game in [&mut again, &mut expected] {
@@ -206,7 +206,7 @@ struct Square {
 #[test]
 fn the_same_plants_grow() {
     let fleet = load("jihlava_start");
-    let vegetation = Vegetation { seed: SEED };
+    let vegetation = Vegetation { map: Map::of(SEED) };
     for expected in golden::<Vec<Square>>("vegetation") {
         let square = (expected.x, expected.y);
         let what = format!("{} {square:?}", expected.kind);
@@ -383,7 +383,7 @@ fn record_the_drive() {
                     follower.advance_row();
                 }
                 if row == SAVED_ROW {
-                    let game = SavedGame::of(SEED, None, &follower.fleet).write();
+                    let game = SavedGame::of(None, &follower.fleet).write();
                     std::fs::write(file("jihlava_running"), game).expect("it can be written");
                 }
                 let powered = follower.fleet.trains().values().filter(|t| t.is_powered());

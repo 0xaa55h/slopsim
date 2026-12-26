@@ -1,7 +1,7 @@
 //! Where plants grow and where they do not.
 
 use sim::map::{
-    Clearing, GRASS_SQUARE, Plant, PlantKind, Vegetation, WOOD_SQUARE, cell_of, plan_many, plan_one, square_at,
+    Clearing, GRASS_SQUARE, Map, Plant, PlantKind, Vegetation, WOOD_SQUARE, cell_of, plan_many, plan_one, square_at,
     square_of,
 };
 use sim::math::{Rect, Vec2, vec2};
@@ -18,7 +18,7 @@ fn straight(from: Vec2, to: Vec2) -> (TrackNetwork, TrackCurve) {
 
 #[test]
 fn woods() {
-    let plants = Vegetation { seed: 1 };
+    let plants = Vegetation { map: Map::of(1) };
     let squares: Vec<_> = (-8..8).flat_map(|y| (-8..8).map(move |x| (x, y))).collect();
     let counts: Vec<usize> = squares
         .iter()
@@ -31,8 +31,8 @@ fn woods() {
     let trees: usize = counts.iter().sum();
     assert!(trees > 15000 && trees < 90000, "the map has woods ({trees} plants)");
     assert!(counts.iter().max() > counts.iter().min().map(|least| 4 * least + 50).as_ref(), "and open country");
-    assert_eq!(plants.trees_in((2, 3)), Vegetation { seed: 1 }.trees_in((2, 3)), "same seed, same plants");
-    assert_ne!(plants.trees_in((2, 3)), Vegetation { seed: 2 }.trees_in((2, 3)), "another seed, others");
+    assert_eq!(plants.trees_in((2, 3)), Vegetation { map: Map::of(1) }.trees_in((2, 3)), "same seed, same plants");
+    assert_ne!(plants.trees_in((2, 3)), Vegetation { map: Map::of(2) }.trees_in((2, 3)), "another seed, others");
     assert!(plants.grass_in((3, -4)).iter().all(|p| square_at(p.place, GRASS_SQUARE) == (3, -4)), "so is all grass");
 }
 
@@ -100,7 +100,7 @@ fn planting() {
 fn felling() {
     let mut network = TrackNetwork::new();
     let one = plan_one(&network, &[], Some(PlantKind::Oak), vec2(50.0, 9.0), 0).expect("there is room");
-    let wild = Vegetation { seed: 1 }.trees_in((1, 1));
+    let wild = Vegetation { map: Map::of(1) }.trees_in((1, 1));
     network.change_plants(&[one], &[], false);
     network.change_plants(&[], &[one, wild[0], wild[1]], false);
     assert!(network.planted().is_empty(), "planted ones are gone when felled");

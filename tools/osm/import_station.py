@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Turns railway track from OpenStreetMap into track the game can load.
 
-    python3 -I tools/osm/import_station.py raw.json tests/data/jihlava.json
+    python3 -I tools/osm/import_station.py jihlava raw.json tests/data/jihlava.json
 
-raw.json is what tools/osm/jihlava.overpassql gives. OpenStreetMap has broken lines, whose switches
+The first word is one of PLACES. raw.json is what the query of that name in tools/osm gives. OpenStreetMap has broken lines, whose switches
 branch off at an angle. The game wants arcs that join smoothly, so the lines are smoothed as if they
 were rails that resist bending, and every switch is moved to where its curve begins.
 """
@@ -14,12 +14,23 @@ import sys
 
 import numpy as np
 
-STATION_REF = "342154"
-BOX = (-1150.0, -1760.0, 1420.0, 1150.0)  # west, north, east, south of the station, in metres
+# The middle of the map, what is taken around it (west, north, east, south, in metres), and the stations there.
+PLACES = {
+    "jihlava": ((49.4145045, 15.5993887), (-1150.0, -1760.0, 1420.0, 1150.0), {"Jihlava": (49.4145045, 15.5993887)}),
+    "jihlava_mesto": ((49.40922, 15.59142), (-2040.0, -2040.0, 2040.0, 2040.0), {
+        "Jihlava": (49.4145045, 15.5993887), "Jihlava město": (49.4039392, 15.5834521),
+        "Jihlava-Staré Hory": (49.4102852, 15.5680811)}),
+    # From Židenice, where the yard of Maloměřice begins, to the line to Modřice.
+    "brno": ((49.18184, 16.6214), (-3060.0, -3060.0, 3060.0, 3060.0), {
+        "Brno hlavní nádraží": (49.1906657, 16.6132569), "Brno dolní nádraží": (49.1823804, 16.61548),
+        "Brno-Židenice": (49.2041455, 16.6361052), "Brno-Horní Heršpice": (49.167415, 16.606795),
+        "Brno-Černovice": (49.1889828, 16.6312375)}),
+}
 SWITCH_RADIUS = 200.0
 STEP = 8.0
 STIFFNESS = 2.0e4  # bends shorter than about the fourth root of this many metres are smoothed away
 TOLERANCE = 0.05   # metres between the smoothed line and the arcs
+LEAST_BRANCH = 12.0  # metres of a branch before it may do anything but bend away
 KEEP_APART = 4.0   # metres between switches and signals
 
 
@@ -37,6 +48,7 @@ class Graph:
     def __init__(self):
         self.at, self.next, self.kind, self.free = {}, collections.defaultdict(list), {}, set()
         self.switches, self.signals, self.new_id = {}, {}, -1
+        self.branching = set()  # joints of more than two tracks, also while one is taken off for a moment
 
     def join(self, a, b, kind):
         self.next[a].append(b)
@@ -88,7 +100,7 @@ class Graph:
         self.signals.pop(node, None)
 
     def is_key(self, node):
-        return len(self.next[node]) != 2 or node in self.signals
+        return len(self.next[node]) != 2 or node in self.signals or node in self.switches or node in self.branching
 
     def distance(self, a, b):
         return float(np.linalg.norm(self.at[a] - self.at[b]))
@@ -113,24 +125,24 @@ class Graph:
         return self.at[way[-1][0]]
 
 
-def read(path):
+def read(path, middle):
     elements = json.load(open(path))["elements"]
     nodes = {}
     for e in elements:
         if e["type"] == "node" and (e["id"] not in nodes or "tags" in e):
             nodes[e["id"]] = e
-    station = next(n for n in nodes.values() if n.get("tags", {}).get("railway:ref") == STATION_REF)
-    lat, lon = station["lat"], station["lon"]
+    lat, lon = middle
     east = 111320.0 * math.cos(math.radians(lat))
 
     def place(i):
-        return np.array([(nodes[i]["lon"] - lon) * east, -(nodes[i]["lat"] - lat) * 111230.0])
+        at = (nodes[i]["lat"], nodes[i]["lon"]) if isinstance(i, int) else i
+        return np.array([(at[1] - lon) * east, -(at[0] - lat) * 111230.0])
 
     ways = [e for e in elements if e["type"] == "way"]
     return nodes, ways, place
 
 
-def build_graph(nodes, ways, place):
+def build_graph(nodes, ways, place, box):
     g, directions = Graph(), {}
     for way in ways:
         tags = way.get("tags", {})
@@ -140,7 +152,7 @@ def build_graph(nodes, ways, place):
         for i, node in enumerate(way["nodes"]):
             directions.setdefault(node, (way["nodes"][max(i - 1, 0)], way["nodes"][min(i + 1, len(way["nodes"]) - 1)]))
         for a, b in zip(way["nodes"], way["nodes"][1:]):
-            west, north, right, south = BOX
+            west, north, right, south = box
             if all(west < p[0] < right and north < p[1] < south for p in (place(a), place(b))):
                 g.at[a], g.at[b] = place(a), place(b)
                 g.join(a, b, kind)
@@ -164,7 +176,7 @@ def build_graph(nodes, ways, place):
     for node in list(g.at):
         if node in g.at and len(g.next[node]) == 1:
             way = g.walk(node, g.next[node][0], 12.0)
-            if way[-1][1] < 12.0 and len(g.next[way[-1][0]]) > 2:
+            if way[-1][1] < 12.0 and len(g.next[way[-1][0]]) > 2 and not turns_back(g, way[-1][0], way[-2][0]):
                 for i, _ in way[:-1]:
                     g.remove(i)
     for node in g.at:
@@ -175,6 +187,12 @@ def build_graph(nodes, ways, place):
             if len(g.next[node]) == 2:
                 g.signals[node] = (kind, name, heading)
     return g
+
+
+def turns_back(g, node, without):
+    """Whether trains could only go on through a joint by reversing if one of its tracks was gone."""
+    ways = [unit(g.along(node, n, 12.0) - g.at[node]) for n in g.next[node] if n != without]
+    return all(a @ b > 0 for a in ways for b in ways)
 
 
 def signal_of(tags):
@@ -198,6 +216,7 @@ def tidy(g):
 
 def split_crossings(g):
     """Where four tracks meet, the game gets two switches back to back, which allow the same ways."""
+    g.branching = {n for n in g.at if len(g.next[n]) > 2}
     for node in [n for n in g.at if len(g.next[n]) == 4]:
         ways = [(n, unit(g.along(node, n, 12.0) - g.at[node])) for n in list(g.next[node])]
         here = [(n, d) for n, d in ways if d @ ways[0][1] > 0]
@@ -264,9 +283,12 @@ def move_switches(g):
         a, b, position = next(((a, b, g.at[a] + (g.at[b] - g.at[a]) * (metres - s) / (t - s))
                                for (a, s), (b, t) in zip(way, way[1:]) if t >= metres))
         del g.switches[node]
+        g.branching.discard(node)
         moved = g.insert(a, b, position)
         kind, first, before = g.part(node, branch), branch, node
-        while not g.is_key(first) and np.linalg.norm(g.at[first] - position) < tangent * 1.8:
+        # Nor may the branch turn back to a point beside where it begins now.
+        is_near = lambda n: np.linalg.norm(g.at[n] - position) < tangent * 1.8 or (g.at[n] - position) @ ahead < LEAST_BRANCH
+        while not g.is_key(first) and is_near(first):
             following = g.next[first][0]
             kind = g.part(first, following)
             g.remove(first)
@@ -278,6 +300,32 @@ def move_switches(g):
         toward = next(n for n in g.next[moved] if n != first and (g.at[n] - position) @ ahead > 0)
         behind = next(n for n in g.next[moved] if n not in (first, toward))
         g.switches[moved] = (behind, [toward, first])
+
+
+def solve(rows, columns, values, right, near):
+    """Conjugate gradients, as only neighbours pull at each other and a whole matrix would not fit into memory."""
+    count = len(right)
+    scale = np.bincount(rows, weights=np.where(rows == columns, values, 0.0), minlength=count)
+    solved = np.empty_like(right)
+    for axis in range(right.shape[1]):
+        apply = lambda x: np.bincount(rows, weights=values * x[columns], minlength=count)
+        x = near[:, axis].copy()
+        rest = right[:, axis] - apply(x)
+        step = rest / scale
+        way, size = step, rest @ step
+        for _ in range(100 * count):
+            if np.abs(step).max() < 1e-9:
+                break
+            pushed = apply(way)
+            x += way * (size / (way @ pushed))
+            rest -= pushed * (size / (way @ pushed))
+            step = rest / scale
+            size, before = rest @ step, size
+            way = step + way * (size / before)
+        else:
+            raise ArithmeticError("the line does not settle")
+        solved[:, axis] = x
+    return solved
 
 
 def smooth(g):
@@ -296,11 +344,17 @@ def smooth(g):
     index = {n: i for i, n in enumerate(g.at)}
     count = len(index)
     given = np.array([g.at[n] for n in index])
-    matrix, right = np.zeros((count, count)), np.zeros((count, 2))
+    right, rows, columns, values = np.zeros((count, 2)), [], [], []
+
+    def add(at, part):
+        rows.append(np.repeat(at, len(at)))
+        columns.append(np.tile(at, len(at)))
+        values.append(np.ravel(part))
+
     for node, i in index.items():
         ends = 20.0 if len(g.next[node]) == 1 else 1.0
         pull = weight[node] * ends * sum(g.distance(node, n) for n in g.next[node]) / 2
-        matrix[i, i] += pull
+        add([i], [pull])
         right[i] += pull * given[i]
 
     def bends():
@@ -319,8 +373,8 @@ def smooth(g):
         middle = (before + after) / 2
         at = [index[a], index[b], index[c]]
         row = np.array([1 / before, -1 / before - 1 / after, 1 / after]) / middle
-        matrix[np.ix_(at, at)] += STIFFNESS * middle * np.outer(row, row)
-    solved = np.linalg.solve(matrix, right)
+        add(at, STIFFNESS * middle * np.outer(row, row))
+    solved = solve(*map(np.concatenate, (rows, columns, values)), right, given)
     moved = np.linalg.norm(solved - given, axis=1)
     known = np.array([weight[n] for n in index]) == 1.0
     print(f"{count} points, moved by {moved[known].mean():.2f} m on average, {moved[known].max():.2f} m at most")
@@ -392,6 +446,14 @@ def distance_to(curves, point):
     return best
 
 
+def is_near(g, outline):
+    """Whether a platform lies along the track, and not under a bridge."""
+    at = np.array(list(g.at.values()))
+    beside = [np.linalg.norm(at - p, axis=1).min() < 8.0 for p in outline]
+    # The far side of a wide one is further away.
+    return sum(beside) >= 0.4 * len(beside)
+
+
 def fit(g, headings):
     """Runs of arcs from key to key, as long as they stay on the line."""
     joints, segments, number = [], [], {}
@@ -441,8 +503,10 @@ def fit(g, headings):
 
 
 def main():
-    nodes, ways, place = read(sys.argv[1])
-    g = build_graph(nodes, ways, place)
+    middle, box, stations = PLACES[sys.argv[1]]
+    nodes, ways, place = read(sys.argv[2], middle)
+    stations = {name: place(at) for name, at in stations.items()}
+    g = build_graph(nodes, ways, place, box)
     print(f"{len(g.at)} points, {sum(len(n) > 2 for n in g.next.values())} switches, {len(g.signals)} signals")
     tidy(g)
     split_crossings(g)
@@ -454,7 +518,8 @@ def main():
     signals = []
     for node, (kind, name, heading) in g.signals.items():
         signals.append([number[node], bool(headings[node] @ heading > 0), kind, name])
-    outline = lambda way: [[round(float(c), 2) for c in place(n)] for n in way["nodes"][:-1]]
+    is_closed = lambda way: way["nodes"][0] == way["nodes"][-1]
+    outline = lambda way: [[round(float(c), 2) for c in place(n)] for n in way["nodes"][:-1 if is_closed(way) else None]]
     platforms, buildings, tracks = [], [], {}
     for way in ways:
         tags = way.get("tags", {})
@@ -465,10 +530,15 @@ def main():
             while left > lengths[i]:
                 left, i = left - lengths[i], i + 1
             middle = line[i] + (line[i + 1] - line[i]) * left / lengths[i]
-            # Other stations near by count their tracks from one as well.
-            if np.linalg.norm(middle) < np.linalg.norm(tracks.get(tags["railway:track_ref"], [800, 0])):
-                tracks[tags["railway:track_ref"]] = [round(float(c), 2) for c in middle]
+            # Every station counts its tracks from one.
+            away, station = min((float(np.linalg.norm(middle - at)), name) for name, at in stations.items())
+            key = station, tags["railway:track_ref"]
+            if away < tracks.get(key, [800])[0]:
+                tracks[key] = [away, *(round(float(c), 2) for c in middle)]
         if tags.get("railway") == "platform":
+            # Trams have some as well.
+            if not is_near(g, [place(n) for n in way["nodes"]]):
+                continue
             platforms.append({"ref": tags.get("ref", ""), "roof": tags.get("shelter") == "yes", "outline": outline(way)})
         elif "building" in tags:
             levels = tags.get("building:levels", "")
@@ -477,9 +547,10 @@ def main():
     result = {
         "source": "OpenStreetMap contributors, ODbL, https://www.openstreetmap.org/copyright",
         "joints": [exact(map(float, j)) for j in joints], "segments": [exact(s) for s in segments],
-        "signals": signals, "tracks": [[k, *v] for k, v in tracks.items()], "platforms": platforms, "buildings": buildings,
+        "signals": signals, "stations": [[name, *map(float, at.round(2))] for name, at in stations.items()],
+        "tracks": [[ref, *at] for (_, ref), (_, *at) in tracks.items()], "platforms": platforms, "buildings": buildings,
     }
-    with open(sys.argv[2], "w") as file:
+    with open(sys.argv[3], "w") as file:
         file.write("{\n" + ",\n".join(f'"{k}": ' + (json.dumps(v) if isinstance(v, str) else "[\n" + ",\n".join(
             json.dumps(row, separators=(",", ":"), ensure_ascii=False) for row in v) + "\n]") for k, v in result.items()) + "\n}\n")
     radii = [1 / abs(s[6]) for s in segments if s[6]]

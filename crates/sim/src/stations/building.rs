@@ -1,6 +1,5 @@
 use super::station_near;
 use crate::math::{Vec2, ceil_to_int, direction, normalized, right_of};
-use crate::tile_grid::TileGrid;
 use crate::tracks::{TrackCurve, TrackNetwork};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::FRAC_PI_2;
@@ -162,7 +161,7 @@ fn find_problem(network: &TrackNetwork, made: &StationBuilding) -> Option<&'stat
         .collect();
     let points = made.points(STEP);
     for &point in &points {
-        if point.abs().max_element() > TileGrid::HALF_WORLD_SIZE {
+        if !network.map().has(point, 0.0) {
             return Some("Mimo mapu");
         }
         if network.obstacles().iter().any(|o| o.contains(point)) {

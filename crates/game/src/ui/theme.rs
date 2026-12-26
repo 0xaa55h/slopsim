@@ -41,6 +41,11 @@ pub fn bold_font() -> FontId {
     FontId::new(TEXT, FontFamily::Name(BOLD.into()))
 }
 
+/// That of the game's name.
+pub fn headline_font() -> FontId {
+    FontId::new(54.0, FontFamily::Name(BOLD.into()))
+}
+
 /// Goes this share of the way to white.
 pub fn lightened(color: Color32, by: f32) -> Color32 {
     let [r, g, b, _] = color.to_array().map(|part| (f32::from(part) + (255.0 - f32::from(part)) * by).round() as u8);

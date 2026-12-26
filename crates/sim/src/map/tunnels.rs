@@ -1,6 +1,6 @@
+use super::Map;
 use crate::math::{Rect, Vec2, direction, right_of};
 use crate::random::SeededRandom;
-use crate::tile_grid::TileGrid;
 use crate::tracks::TrackCurve;
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -18,7 +18,7 @@ impl Tunnel {
     pub const HILL_LENGTH: f32 = 40.0;
     pub const HILL_HALF_WIDTH: f32 = 20.0;
     const TRACK_INSIDE: f32 = 15.0;
-    const TRACK_OUTSIDE: f32 = 30.0;
+    pub(super) const TRACK_OUTSIDE: f32 = 30.0;
 
     /// The two tracks, from inside the hill to a little way out of it.
     pub fn tracks(&self) -> [TrackCurve; 2] {
@@ -40,17 +40,18 @@ impl Tunnel {
     }
 }
 
-const MAX_SIDEWAYS: f32 = 1200.0;
+/// From the middle of the edge, as a share of half its length.
+const MAX_SIDEWAYS: f32 = 1200.0 / 2048.0;
 
-/// Two tunnels on opposite edges, always the same ones for a seed.
-pub fn generate_tunnels(seed: i32) -> [Tunnel; 2] {
-    let mut random = SeededRandom::new(seed);
+/// Two tunnels on opposite edges, always the same ones for a map.
+pub(super) fn generate_tunnels(map: &Map) -> [Tunnel; 2] {
+    let mut random = SeededRandom::new(map.seed);
     let is_north_south = random.sample() * 2.0 >= 1.0;
-    let distance = TileGrid::HALF_WORLD_SIZE - Tunnel::HILL_LENGTH;
+    let distance = map.half_size() - Tunnel::HILL_LENGTH;
 
     let first = if is_north_south { FRAC_PI_2 } else { 0.0 };
     [first, first + PI].map(|heading| {
-        let sideways = ((random.sample() as f32 * 2.0 - 1.0) * MAX_SIDEWAYS).round_ties_even();
+        let sideways = ((random.sample() as f32 * 2.0 - 1.0) * MAX_SIDEWAYS * map.half_size()).round_ties_even();
         Tunnel { portal: direction(heading) * -distance + right_of(heading) * sideways, heading }
     })
 }

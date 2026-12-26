@@ -1,4 +1,6 @@
+use super::nearby::{SegmentSquares, Surroundings};
 use super::{TrackCurve, TrackEquipment, TrackGuide};
+use crate::map::Map;
 use crate::map::{Cell, Plant, cell_of};
 use crate::math::{Rect, Vec2, min_by_key};
 use crate::signals::{NamedPlace, SignalType, TrackSignal};
@@ -229,6 +231,7 @@ const MAST_REACH: f32 = 4.0;
 /// Whoever owns a network passes on what [`TrackNetwork::take_changes`] tells after each edit.
 #[derive(Default)]
 pub struct TrackNetwork {
+    map: Map,
     state: State,
     undo: Vec<State>,
     obstacles: Vec<Rect>,
@@ -238,11 +241,22 @@ pub struct TrackNetwork {
     // Made when first needed after a change.
     segments_at: OnceLock<HashMap<i32, Vec<TrackSegment>>>,
     signals_at: OnceLock<HashMap<i32, Vec<TrackSignal>>>,
+    squares: OnceLock<SegmentSquares>,
 }
 
 impl TrackNetwork {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The ground it lies on.
+    pub fn map(&self) -> &Map {
+        &self.map
+    }
+
+    /// Puts it on other ground, whose tunnels have to be added.
+    pub fn set_map(&mut self, map: Map) {
+        self.map = map;
     }
 
     pub fn nodes(&self) -> &OrdMap<i32, TrackNode> {
@@ -404,7 +418,7 @@ impl TrackNetwork {
     /// The nearest track position within range, if any.
     pub fn find(&self, point: Vec2, mut range: f32) -> Option<TrackPosition> {
         let mut best = None;
-        for segment in self.state.segments.values() {
+        for segment in self.segments_near(point, range) {
             if !segment.curve.may_be_within(point, range) {
                 continue;
             }
@@ -542,6 +556,16 @@ impl TrackNetwork {
             }
         }
         stretch
+    }
+
+    /// All that [`TrackCurve::may_be_within`] so many metres of a point, in the order of their numbers.
+    pub fn segments_near(&self, point: Vec2, range: f32) -> impl Iterator<Item = &TrackSegment> {
+        self.surroundings_near(point, range).into_iter().map(|near| &self.state.segments[&near.segment_id])
+    }
+
+    /// The same, for who has to look at them many times.
+    pub(super) fn surroundings_near(&self, point: Vec2, range: f32) -> Vec<Surroundings> {
+        self.squares.get_or_init(|| SegmentSquares::of(self.state.segments.values())).near(point, range)
     }
 
     /// Segments that touch a joint, from an index made anew whenever the track has changed.
@@ -853,6 +877,11 @@ impl TrackNetwork {
         true
     }
 
+    /// Makes everything so far belong to the start of the game, which cannot be undone.
+    pub fn forget_steps(&mut self) {
+        self.undo.clear();
+    }
+
     /// One undoable step.
     fn change(&mut self, edit: impl FnOnce(&mut State)) {
         self.remember();
@@ -873,6 +902,7 @@ impl TrackNetwork {
     fn state_mut(&mut self) -> &mut State {
         self.segments_at.take();
         self.signals_at.take();
+        self.squares.take();
         &mut self.state
     }
 

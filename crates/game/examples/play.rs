@@ -31,6 +31,8 @@ fn main() -> ExitCode {
         Some("power") => plays::power(),
         Some("cabs") => plays::cabs(),
         Some("jihlava") => plays::jihlava(),
+        Some("scenarios") => plays::scenarios(),
+        Some("menu") => plays::checks::menu(folder.join("saves")),
         Some("checks") => plays::checks::play(folder.join("saves")),
         Some("sound") => plays::sound(),
         Some(other) => panic!("there is no play called {other}"),

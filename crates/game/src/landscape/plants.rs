@@ -13,11 +13,10 @@ use glam::Vec2;
 use imbl::ordmap::DiffItem;
 use imbl::{OrdMap, OrdSet};
 use sim::map::{
-    Cell, Clearing, GRASS_SQUARE, Plant, PlantKind, Vegetation, WOOD_SQUARE, cell_of, square_at, square_of,
+    Cell, Clearing, GRASS_SQUARE, Map, Plant, PlantKind, Vegetation, WOOD_SQUARE, cell_of, square_at, square_of,
 };
 use sim::math::{Rect, ceil_to_int};
 use sim::stations::{Crosswalk, Platform, StationBuilding};
-use sim::tile_grid::TileGrid;
 use sim::tracks::{TrackCurve, TrackNetwork, TrackSegment};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,7 +44,7 @@ const TREES: [PlantKind; 4] = [PlantKind::Spruce, PlantKind::Oak, PlantKind::Bir
 #[derive(Resource, Default)]
 pub struct Plants {
     built_for: Option<Version>,
-    seed: Option<i32>,
+    map: Option<Map>,
     /// What grows by itself in every square, before anything is cleared.
     grown: BTreeMap<Cell, Vec<Plant>>,
     woods: BTreeMap<Cell, Wood>,
@@ -196,10 +195,10 @@ pub(super) fn show_trees(railway: Res<Railway>, mut plants: ResMut<Plants>, mut 
 
     let mut squares = BTreeSet::new();
     let now = ClearedFor::of(network);
-    if plants.seed != Some(railway.seed) {
-        plants.seed = Some(railway.seed);
-        let half = ceil_to_int(TileGrid::HALF_WORLD_SIZE / WOOD_SQUARE);
-        let vegetation = Vegetation { seed: railway.seed };
+    if plants.map != Some(*railway.map()) {
+        plants.map = Some(*railway.map());
+        let half = ceil_to_int(railway.map().half_size() / WOOD_SQUARE);
+        let vegetation = Vegetation { map: *railway.map() };
         squares.extend((-half..half).flat_map(|y| (-half..half).map(move |x| (x, y))));
         plants.grown = squares.iter().map(|square| (*square, vegetation.trees_in(*square))).collect();
         for grass in std::mem::take(&mut plants.grass).into_values() {
@@ -292,9 +291,9 @@ pub(super) fn show_grass(
         return;
     }
     let network = railway.network();
-    let vegetation = Vegetation { seed: railway.seed };
+    let vegetation = Vegetation { map: *railway.map() };
     let around = Rect { position: middle, size: Vec2::ZERO }.grow(radius);
-    let most = (TileGrid::HALF_WORLD_SIZE / GRASS_SQUARE) as i32;
+    let most = (railway.map().half_size() / GRASS_SQUARE) as i32;
     for square in squares_under(&[around], GRASS_SQUARE) {
         let is_on_map = [square.0, square.1].into_iter().all(|at| (-most..most).contains(&at));
         if !is_on_map || plants.grass.contains_key(&square) || !is_near(square, 0.0) {

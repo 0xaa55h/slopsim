@@ -1,4 +1,4 @@
-use crate::map::PlantKind;
+use crate::map::{Map, PlantKind};
 use crate::math::Vec2;
 use crate::signals::SavedControl;
 use crate::tracks::{SavedNetwork, TrackTravel};
@@ -24,10 +24,26 @@ pub struct SavedGame {
     pub version: i32,
     /// Of the map it belongs to.
     pub seed: i32,
+    #[serde(default = "usual_tiles", skip_serializing_if = "is_usual")]
+    pub tiles: i32,
+    #[serde(default = "yes", skip_serializing_if = "Clone::clone")]
+    pub has_tunnels: bool,
     pub view: Option<SavedView>,
     pub network: SavedNetwork,
     pub control: SavedControl,
     pub fleet: SavedFleet,
+}
+
+fn usual_tiles() -> i32 {
+    Map::TILES
+}
+
+fn is_usual(tiles: &i32) -> bool {
+    *tiles == Map::TILES
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Why a file cannot be played.
@@ -59,10 +75,13 @@ impl SavedGame {
     /// Goes up when files of older games can no longer be read as they are.
     pub const CURRENT_VERSION: i32 = 1;
 
-    pub fn of(seed: i32, view: Option<SavedView>, fleet: &Fleet) -> Self {
+    pub fn of(view: Option<SavedView>, fleet: &Fleet) -> Self {
+        let Map { seed, tiles, has_tunnels } = *fleet.network().map();
         Self {
             version: Self::CURRENT_VERSION,
             seed,
+            tiles,
+            has_tunnels,
             view,
             network: fleet.network().save(),
             control: fleet.control().save(),
@@ -83,17 +102,29 @@ impl SavedGame {
         if game.is_whole() { Ok(game) } else { Err(SaveError::Broken) }
     }
 
-    /// Puts this game in the place of the one being played.
+    /// The ground it is played on.
+    pub fn map(&self) -> Map {
+        Map { seed: self.seed, tiles: self.tiles, has_tunnels: self.has_tunnels }
+    }
+
+    /// Puts this game in the place of the one being played. The hills of its map have to be there.
     pub fn play(self, fleet: &mut Fleet) {
         fleet.clear();
-        fleet.edit(|network| network.load(self.network));
+        let map = self.map();
+        fleet.edit(|network| {
+            network.set_map(map);
+            network.load(self.network);
+        });
         fleet.control_mut().load(self.control);
         fleet.load(self.fleet);
     }
 
     /// Whether everything it refers to is in it.
     fn is_whole(&self) -> bool {
-        self.is_network_whole() && self.is_control_whole() && self.is_fleet_whole()
+        (1..=Map::MOST_TILES).contains(&self.tiles)
+            && self.is_network_whole()
+            && self.is_control_whole()
+            && self.is_fleet_whole()
     }
 
     fn is_network_whole(&self) -> bool {

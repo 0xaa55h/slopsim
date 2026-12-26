@@ -202,13 +202,10 @@ impl Platform {
     /// Looks what there is along the far edge now. Tracks and buildings may have come or gone since it was built.
     pub fn far_side(&self, network: &TrackNetwork) -> FarSide {
         const BUILDING_WITHIN: f32 = 1.5;
-        let bounds = self.bounds.grow(self.edge);
-        let (middle, reach) = (bounds.center(), bounds.size.length() / 2.0);
-        let tracks: Vec<&TrackCurve> =
-            network.segments().values().map(|s| &s.curve).filter(|c| c.may_be_within(middle, reach)).collect();
         FarSide {
             tracks: self.parts_of_far_edge(|point| {
-                tracks.iter().any(|c| (c.distance_to(point) - self.edge).abs() < FarSide::TRACK_WITHIN)
+                let mut near = network.segments_near(point, self.edge + FarSide::TRACK_WITHIN);
+                near.any(|s| (s.curve.distance_to(point) - self.edge).abs() < FarSide::TRACK_WITHIN)
             }),
             doors: self
                 .parts_of_far_edge(|point| network.buildings().values().any(|b| b.contains(point, BUILDING_WITHIN))),

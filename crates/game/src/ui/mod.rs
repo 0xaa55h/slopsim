@@ -8,6 +8,7 @@ mod consist;
 mod diagram;
 mod film;
 mod info;
+mod menu;
 mod offers;
 mod pictures;
 mod roster;
@@ -19,6 +20,7 @@ mod widgets;
 mod window;
 
 pub use info::{begun_small, full_name_of};
+pub use menu::{Menu, MenuWish};
 pub use saves::SavesWindow;
 pub use widgets::PICTURE_HEIGHT;
 
@@ -80,6 +82,8 @@ pub struct Interface {
     diagram: Option<i32>,
     filter: usize,
     pub saves: Option<SavesWindow>,
+    /// While it is there, nothing else is.
+    pub menu: Option<Menu>,
     catalogue: Catalogue,
     /// The tool used last in each group.
     last_used: [Option<TrackMode>; GROUPS.len()],
@@ -113,6 +117,19 @@ impl Interface {
 
     pub fn toggle_diagram(&mut self, station: i32) {
         self.diagram = if self.diagram == Some(station) { None } else { Some(station) };
+    }
+
+    /// Closes every window that is not about what is selected. Tells whether there was one.
+    pub fn close_windows(&mut self) -> bool {
+        let was_open =
+            self.is_roster_open || self.is_list_of_stations_open || self.diagram.is_some() || self.is_saving();
+        (self.is_roster_open, self.is_list_of_stations_open, self.diagram, self.saves) = (false, false, None, None);
+        was_open
+    }
+
+    /// Forgets everything about the game before this one.
+    pub fn begin_anew(&mut self) {
+        *self = Self { catalogue: std::mem::take(&mut self.catalogue), last_used: self.last_used, ..Self::default() };
     }
 
     pub fn is_saving(&self) -> bool {
@@ -191,6 +208,14 @@ fn draw(
     let interface = &mut *interface;
     let fleet = &railway.fleet;
     let mut wanted = Vec::new();
+    if let Some(menu) = &mut interface.menu {
+        menu.show(ctx, &pictures, &mut interface.saves, &mut wanted);
+        if !wanted.is_empty() {
+            wishes.0.append(&mut wanted);
+            redraw.write(RequestRedraw);
+        }
+        return;
+    }
     if film.is_on() {
         film::show_film(ctx, &film, fleet, &mut wanted);
         if !wanted.is_empty() {

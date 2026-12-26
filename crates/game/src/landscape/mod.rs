@@ -12,7 +12,7 @@ use crate::railway::Railway;
 use crate::scenery::Scenery;
 use crate::tracks::place;
 use bevy::prelude::*;
-use sim::map::generate_tunnels;
+use sim::map::Map;
 use sim::tracks::TrackCurve;
 
 pub struct LandscapePlugin;
@@ -25,8 +25,8 @@ impl Plugin for LandscapePlugin {
 }
 
 /// Their track is part of the railway.
-fn show_tunnels(railway: Res<Railway>, mut scenery: Scenery, mut shown: Local<Option<(i32, [Entity; 2])>>) {
-    if shown.as_ref().is_some_and(|(seed, _)| *seed == railway.seed) {
+fn show_tunnels(railway: Res<Railway>, mut scenery: Scenery, mut shown: Local<Option<(Map, Vec<Entity>)>>) {
+    if shown.as_ref().is_some_and(|(map, _)| map == railway.map()) {
         return;
     }
     if let Some((_, models)) = shown.take() {
@@ -34,9 +34,9 @@ fn show_tunnels(railway: Res<Railway>, mut scenery: Scenery, mut shown: Local<Op
             scenery.remove(model);
         }
     }
-    let models = generate_tunnels(railway.seed).map(|tunnel| {
+    let models = railway.map().tunnels().into_iter().map(|tunnel| {
         let place = place(&TrackCurve::new(tunnel.portal, tunnel.heading, 0.0, 0.0), 0.0, 0.0, 0.0);
         scenery.add_movable("Tunnel", tunnel_model::model(), Transform::from_matrix(place.into()))
     });
-    *shown = Some((railway.seed, models));
+    *shown = Some((*railway.map(), models.collect()));
 }

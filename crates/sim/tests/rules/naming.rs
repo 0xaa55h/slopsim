@@ -89,7 +89,7 @@ fn given_names_stay() {
     let distant = s.signal(-900.0, 0.0, EAST, SignalType::Distant);
     assert_eq!(name(&s, distant), "PřKL", "others go by it");
 
-    let text = SavedGame::of(1, None, &s).write();
+    let text = SavedGame::of(None, &s).write();
     let mut copy = Fleet::default();
     SavedGame::read(&text).expect("it is whole").play(&mut copy);
     assert_eq!((name(&copy, entry), name(&copy, exit)), ("KL", "L1"), "also in saved games");

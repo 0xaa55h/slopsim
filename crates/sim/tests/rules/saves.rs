@@ -1,7 +1,7 @@
 //! Saved games: that they are whole, that they go on as if nothing had happened, and that broken ones do no harm.
 
 use crate::station::{Station, nose};
-use sim::map::{Plant, PlantKind};
+use sim::map::{Map, Plant, PlantKind};
 use sim::math::vec2;
 use sim::saves::{LONGEST_NAME, SaveError, SaveFolder, SavedGame, SavedView, clean_name};
 use sim::stations::{BuildingKind, PlatformWish, StationStyle, plan_building, plan_crosswalk, plan_platform};
@@ -17,7 +17,7 @@ fn read(text: &str) -> SavedGame {
 
 fn reload(fleet: &Fleet) -> Fleet {
     let mut other = Fleet::default();
-    read(&SavedGame::of(1, None, fleet).write()).play(&mut other);
+    read(&SavedGame::of(None, fleet).write()).play(&mut other);
     other
 }
 
@@ -102,17 +102,19 @@ fn everything() -> Station {
     let planted = Plant { kind: PlantKind::Oak, place: vec2(3.1, -77.7), size: 8.3, turn: 1.1, tone: 0.3 };
     let felled = Plant { kind: PlantKind::Birch, place: vec2(-300.0, 200.0), size: 8.0, turn: 0.0, tone: 0.0 };
     s.edit(|n| n.change_plants(&[planted], &[felled], false));
+    s.edit(|n| n.set_map(Map::of(7)));
     s
 }
 
 #[test]
 fn everything_is_saved() {
     let s = everything();
-    let text = SavedGame::of(7, Some(VIEW), &s).write();
+    let text = SavedGame::of(Some(VIEW), &s).write();
     let mut copy = reload(&s);
-    assert_eq!(SavedGame::of(7, Some(VIEW), &copy).write(), text, "a game saved again is the same");
+    assert_eq!(SavedGame::of(Some(VIEW), &copy).write(), text, "a game saved again is the same");
     let saved = read(&text);
     assert_eq!((saved.seed, saved.view), (7, Some(VIEW)), "with the map and the view it was saved with");
+    assert_eq!(saved.map(), Map::of(7));
     let network = copy.network();
     let names: Vec<&str> = network.stations().values().map(|s| s.name.as_str()).collect();
     assert_eq!(names, ["Žďár \"nad\" Sázavou"], "stations are in it with their names");
@@ -147,7 +149,7 @@ fn everything_is_saved() {
 
 #[test]
 fn loading_into_a_running_game() {
-    let text = SavedGame::of(7, Some(VIEW), &everything()).write();
+    let text = SavedGame::of(Some(VIEW), &everything()).write();
     let mut busy = wired_station();
     let going = busy.put(-900.0, true, &[&ESO_ORIGINAL]);
     let to = Destination::joint(busy.exit_main.node_id);
@@ -156,7 +158,7 @@ fn loading_into_a_running_game() {
         busy.advance(0.1);
     }
     read(&text).play(&mut busy);
-    assert_eq!(SavedGame::of(7, Some(VIEW), &busy).write(), text, "nothing is left of the game before");
+    assert_eq!(SavedGame::of(Some(VIEW), &busy).write(), text, "nothing is left of the game before");
 }
 
 #[test]
@@ -168,7 +170,7 @@ fn broken_files() {
     for _ in 0..100 {
         s.advance(0.1);
     }
-    let text = SavedGame::of(1, None, &s).write();
+    let text = SavedGame::of(None, &s).write();
     let refusal = |text: &str| SavedGame::read(text).err().map(|e| e.to_string());
     assert_eq!(refusal(&text), None, "a good file is read");
     let half: String = text.chars().take(text.chars().count() / 2).collect();
@@ -214,4 +216,20 @@ fn shunting_goes_on_after_loading() {
     let there = Destination::joint(s.exit_main.node_id);
     assert!(s.send_as(train, &there, TripKind::Shunting).is_valid());
     compare(s, 3.0);
+}
+
+#[test]
+fn maps_of_any_size() {
+    let mut s = Station::new();
+    let usual = SavedGame::of(None, &s).write();
+    assert!(!usual.contains("Tiles") && !usual.contains("HasTunnels"), "games look as before on the usual map");
+    let wide = Map { seed: 3, tiles: 1536, has_tunnels: false };
+    s.edit(|n| n.set_map(wide));
+    let mut game = read(&SavedGame::of(None, &s).write());
+    assert_eq!(game.map(), wide);
+    let mut copy = Fleet::default();
+    game.clone().play(&mut copy);
+    assert_eq!(*copy.network().map(), wide);
+    game.tiles = 1_000_000;
+    assert_eq!(SavedGame::read(&game.write()), Err(SaveError::Broken), "no computer has room for that");
 }

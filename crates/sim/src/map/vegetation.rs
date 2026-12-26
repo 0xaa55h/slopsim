@@ -1,6 +1,6 @@
+use super::Map;
 use crate::math::{Rect, Vec2, floor_to_int, lerp, round_to_int};
 use crate::stations::{Crosswalk, Platform, StationBuilding};
-use crate::tile_grid::TileGrid;
 use crate::tracks::{TrackCurve, TrackNetwork};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -96,6 +96,8 @@ pub const GRASS_SQUARE: f32 = 32.0;
 // At most one tree or bush grows by itself in every cell this wide.
 const TREE_STEP: f32 = 8.0;
 const GRASS_STEP: f32 = 2.6;
+/// Metres that plants stay away from the map's edges.
+const FROM_EDGE: f32 = 2.0;
 // Metres across which woods and meadows change.
 const WOOD_SCALE: f32 = 210.0;
 // Of the noise from 0 to 1: where woods begin, and where they are dense.
@@ -142,7 +144,7 @@ fn smooth_step(from: f32, to: f32, value: f32) -> f32 {
 /// a map's seed; what is built only takes some of them away.
 #[derive(Clone, Copy, Debug)]
 pub struct Vegetation {
-    pub seed: i32,
+    pub map: Map,
 }
 
 impl Vegetation {
@@ -150,13 +152,12 @@ impl Vegetation {
     pub fn trees_in(&self, square: Cell) -> Vec<Plant> {
         let mut plants = Vec::new();
         let count = round_to_int(WOOD_SQUARE / TREE_STEP);
-        let limit = TileGrid::HALF_WORLD_SIZE - 2.0;
         for y in 0..count {
             for x in 0..count {
                 let cell = (square.0 * count + x, square.1 * count + y);
                 let aside = Vec2::new(0.1 + 0.8 * self.chance(cell, 1), 0.1 + 0.8 * self.chance(cell, 2));
                 let place = (corner_of(cell) + aside) * TREE_STEP;
-                if place.abs().max_element() <= limit {
+                if self.map.has(place, FROM_EDGE) {
                     plants.extend(self.tree_at(cell, place));
                 }
             }
@@ -222,7 +223,7 @@ impl Vegetation {
     }
 
     fn chance(&self, cell: Cell, what: i32) -> f32 {
-        chance(cell, what, self.seed)
+        chance(cell, what, self.map.seed)
     }
 
     fn noise(&self, point: Vec2, what: i32) -> f32 {
@@ -244,6 +245,7 @@ const PLANTED_FROM_TRACK: f32 = 2.6;
 
 /// What is built in and around a square, where some plants have to go.
 pub struct Clearing<'a> {
+    map: Map,
     tracks: Vec<&'a TrackCurve>,
     platforms: Vec<&'a Platform>,
     buildings: Vec<&'a StationBuilding>,
@@ -270,7 +272,7 @@ impl<'a> Clearing<'a> {
         let reach = radius + MOST_REACH;
         let area = Rect { position: middle, size: Vec2::ZERO }.grow(reach);
         Self {
-            tracks: network.segments().values().map(|s| &s.curve).filter(|c| c.may_be_within(middle, reach)).collect(),
+            tracks: network.segments_near(middle, reach).map(|s| &s.curve).collect(),
             platforms: network
                 .platforms()
                 .values()
@@ -286,6 +288,7 @@ impl<'a> Clearing<'a> {
                 .values()
                 .filter(|c| c.from.distance(middle) < reach + c.length())
                 .collect(),
+            map: *network.map(),
             hills: network.obstacles().iter().copied().filter(|o| o.intersects(&area)).collect(),
         }
     }
@@ -316,7 +319,7 @@ impl<'a> Clearing<'a> {
         let crown = plant.crown();
         // Leaves of trees hang over platforms and paths.
         let beside = if plant.kind == PlantKind::Bush { crown } else { 0.6 };
-        plant.place.abs().max_element() <= TileGrid::HALF_WORLD_SIZE - 2.0
+        self.map.has(plant.place, FROM_EDGE)
             && self.is_clear(
                 plant.place,
                 &Distances {

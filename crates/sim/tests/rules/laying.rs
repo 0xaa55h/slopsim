@@ -1,10 +1,9 @@
 //! Tracks beside others, crossovers, tunnels and the masts over it all.
 
 use crate::station::{EAST, WEST, at, lay};
-use sim::map::{Tunnel, generate_tunnels};
+use sim::map::{Map, Tunnel};
 use sim::math::{Vec2, direction, max_by_key, right_of, vec2};
 use sim::signals::{SignalType, TrackSignal};
-use sim::tile_grid::TileGrid;
 use sim::tracks::crossover;
 use sim::tracks::guides;
 use sim::tracks::overhead::{self, OverheadLine, SignalMount, WireHang, WireSupport};
@@ -421,8 +420,8 @@ fn directions() {
 
 #[test]
 fn tunnels() {
-    let is_on_map = |point: Vec2| point.abs().max_element() < TileGrid::HALF_WORLD_SIZE;
-    let pairs: Vec<[Tunnel; 2]> = (0..50).map(generate_tunnels).collect();
+    let is_on_map = |point: Vec2| Map::of(1).has(point, 1.0);
+    let pairs: Vec<Vec<Tunnel>> = (0..50).map(|seed| Map::of(seed).tunnels()).collect();
     for (seed, pair) in pairs.iter().enumerate() {
         assert!((pair[0].heading - pair[1].heading).cos() < -0.999, "seed {seed} gives two tunnels on opposite edges");
         let mut tracks = pair.iter().flat_map(|t| t.tracks());
@@ -430,10 +429,10 @@ fn tunnels() {
     }
     assert!(pairs.iter().any(|p| p[0].portal.x.abs() > 2000.0), "tunnels lie on either pair of edges");
     assert!(pairs.iter().any(|p| p[0].portal.y.abs() > 2000.0), "tunnels lie on either pair of edges");
-    assert_eq!(generate_tunnels(7), generate_tunnels(7), "same seed, same tunnels");
+    assert_eq!(Map::of(7).tunnels(), Map::of(7).tunnels(), "same seed, same tunnels");
 
     let mut network = TrackNetwork::new();
-    let tunnel = generate_tunnels(1)[0];
+    let tunnel = Map::of(1).tunnels()[0];
     network.add_obstacle(tunnel.hill());
     for track in tunnel.tracks() {
         network.add_fixed(track, BARE);
@@ -460,4 +459,30 @@ fn tunnels() {
     let hill = tunnel.portal - ahead * 25.0;
     let plan = planner::plan(&network, &TrackAnchor::free(hill - across), &TrackAnchor::free(hill + across), true);
     assert!(!plan.is_valid(), "no track through the hill");
+}
+
+#[test]
+fn a_line_joins_the_tunnels() {
+    for (seed, tiles) in (0..40).flat_map(|seed| [1024, 1536, 2048].map(|tiles| (seed, tiles))) {
+        let map = Map { tiles, ..Map::of(seed) };
+        let mut network = TrackNetwork::new();
+        network.set_map(map);
+        map.tunnels().iter().for_each(|tunnel| network.add_obstacle(tunnel.hill()));
+        for track in map.tunnels().iter().flat_map(Tunnel::tracks) {
+            network.add_fixed(track, BARE);
+        }
+        for curves in map.main_line() {
+            assert!(curves.iter().all(|c| c.curvature.abs() < 1.0 / 600.0), "map {seed} has a sharp bend");
+            let ends = [curves[0].start, curves[curves.len() - 1].end()].map(|end| network.anchor_at(end, 0.2));
+            assert!(
+                ends.iter().all(|end| end.node_id.is_some()),
+                "map {seed} of {tiles}: it begins and ends at a tunnel"
+            );
+            let [start, end] = ends;
+            assert!(curves.iter().all(|c| map.has(c.start, 0.0)), "map {seed}: it stays on the map");
+            network.build(start, end, curves, BARE);
+        }
+        assert!(network.dead_ends().is_empty(), "map {seed} of {tiles}: nothing ends in between");
+    }
+    assert!(Map { has_tunnels: false, ..Map::of(1) }.main_line().is_empty());
 }

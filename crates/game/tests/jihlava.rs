@@ -1,8 +1,8 @@
 //! Compares the station of Jihlava that is built from tests/data with the one that the C# game built. That one had no names,
 //! trains stopped 5 m before main signals, and lights did not show 50, 70, 90 and 110 km/h.
 
-#[path = "../examples/build_jihlava.rs"]
-mod build_jihlava;
+#[path = "../examples/build_scenarios.rs"]
+mod build_scenarios;
 
 use serde_json::Value;
 use sim::saves::SavedGame;
@@ -13,8 +13,8 @@ const NEAR: f64 = 0.001;
 
 #[test]
 fn the_same_station_is_built() {
-    let railway = build_jihlava::build(include_str!("../../../tests/data/jihlava.json"));
-    let mut built = SavedGame::of(railway.seed, None, &railway.fleet);
+    let railway = build_scenarios::jihlava(include_str!("../../../tests/data/jihlava.json"));
+    let mut built = SavedGame::of(None, &railway.fleet);
     let mut expected =
         SavedGame::read(include_str!("../../../tests/golden/jihlava_start.json")).expect("the saved game is whole");
     let names = railway.fleet.control().names();

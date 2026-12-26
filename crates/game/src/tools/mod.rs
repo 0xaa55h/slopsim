@@ -27,9 +27,10 @@ use crate::landscape::Plants;
 use crate::mouse::Mouse;
 use crate::railway::Railway;
 use crate::saves::{FileWish, Saves};
+use crate::scenarios::SCENARIOS;
 use crate::signals::{ElectricSigns, LimitSigns, foot_of};
 use crate::tracks::{Overheads, TracksSystems};
-use crate::ui::Interface;
+use crate::ui::{Interface, Menu, MenuWish};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
@@ -38,7 +39,6 @@ use bevy_egui::input::EguiWantsInput;
 use plant_tool::PlantTool;
 use scene::{Preview, Scene, TRAIN_PICK};
 use signal_tool::{IN_NEUTRAL, SignalTool, find_signal};
-use sim::map::generate_tunnels;
 use sim::math::min_by_key;
 use sim::signals::{LimitSign, SignalType, TrackSignal};
 use sim::tracks::electrification;
@@ -102,6 +102,7 @@ pub enum Wish {
     Shoot(Shot),
     LeaveFilm,
     File(FileWish),
+    Menu(MenuWish),
     /// Selects a vehicle, given by the numbers of its train and its own, and looks at it.
     ShowCar(i32, i32),
     /// Selects a station and looks at it.
@@ -252,16 +253,20 @@ impl Tools {
         }
     }
 
-    /// Takes back one step: what was begun, then the tool, or else what is selected.
-    fn go_back(&mut self) {
+    /// Takes back one step: what was begun, then the tool, or else what is selected. Tells whether there was any.
+    fn go_back(&mut self) -> bool {
         if self.tracks.cancel() {
-            return;
+            return true;
         }
         if self.mode == TrackMode::Off {
+            let was_selected = self.selection != Selection::Nothing;
             self.deselect();
-        } else if !self.signals.cancel() && !self.stations.cancel() {
+            return was_selected;
+        }
+        if !self.signals.cancel() && !self.stations.cancel() {
             self.set_mode(TrackMode::Off);
         }
+        true
     }
 
     /// Does whatever R does to the tool.
@@ -525,11 +530,40 @@ fn act(
     (mut clock, mut saves, mut film): (ResMut<Clock>, ResMut<Saves>, ResMut<Film>),
     view: Single<(&mut CameraRig, &Camera)>,
     land: Land,
-    mut redraw: MessageWriter<RequestRedraw>,
+    (mut redraw, mut exit): (MessageWriter<RequestRedraw>, MessageWriter<AppExit>),
 ) {
     let (mut rig, camera) = view.into_inner();
     let mut wishes = std::mem::take(&mut wishes.bypass_change_detection().0);
     let game = railway.bypass_change_detection();
+    if interface.menu.is_some() {
+        for key in hands.keys.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
+            let is_free = !hands.interface.wants_keyboard_input();
+            let mut is_first = || interface.menu.as_mut().is_some_and(|menu| !menu.go_back());
+            if key.logical_key == Key::Escape && is_free && is_first() {
+                wishes.push(Wish::Menu(MenuWish::Close));
+            }
+        }
+        if !wishes.is_empty() {
+            for wish in wishes {
+                match wish {
+                    Wish::Menu(wish) => {
+                        choose(wish, game, &mut tools, &mut interface, &mut clock, &mut saves, &mut rig, &mut exit);
+                    }
+                    Wish::File(wish) => {
+                        saves.perform(wish, game, &mut tools, &mut interface, &mut rig);
+                        if interface.menu.is_none() {
+                            clock.set_speed(1);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            tools.set_changed();
+            railway.set_changed();
+        }
+        redraw.write(RequestRedraw);
+        return;
+    }
     if film.is_on() {
         direct(&mut film, &mut hands.keys, wishes, &game.fleet, &mut rig);
         redraw.write(RequestRedraw);
@@ -547,7 +581,9 @@ fn act(
     for key in hands.keys.read().filter(|key| key.state == ButtonState::Pressed) {
         match &key.logical_key {
             Key::Escape => {
-                hand.go_back();
+                if !key.repeat && !hand.go_back() && !interface.close_windows() {
+                    wishes.push(Wish::Menu(MenuWish::Open));
+                }
                 has_acted = true;
             }
             Key::Character(text) => {
@@ -570,15 +606,22 @@ fn act(
             Wish::ToggleStations => interface.toggle_stations(),
             Wish::ToggleDiagram(id) => interface.toggle_diagram(id),
             Wish::ShowNextTunnel => {
-                let tunnels = generate_tunnels(game.seed);
-                rig.jump_to(tunnels[hand.next_tunnel % tunnels.len()].portal, None);
-                hand.next_tunnel += 1;
+                let tunnels = game.map().tunnels();
+                if !tunnels.is_empty() {
+                    rig.jump_to(tunnels[hand.next_tunnel % tunnels.len()].portal, None);
+                    hand.next_tunnel += 1;
+                }
             }
             Wish::Film => {
                 if let Selection::Train(id, _) = hand.selection.still_in(&game.fleet) {
                     hand.set_mode(TrackMode::Off);
                     film.start(id);
                 }
+            }
+            Wish::Menu(MenuWish::Open) => {
+                interface.menu = Some(Menu::new(Some(clock.speed())));
+                interface.close_windows();
+                clock.set_speed(0);
             }
             Wish::File(wish) => saves.perform(wish, game, hand, &mut interface, &mut rig),
             wish => perform(wish, hand, game, &mut interface, &mut rig),
@@ -617,6 +660,43 @@ fn act(
         railway.set_changed();
         redraw.write(RequestRedraw);
     }
+}
+
+/// Does what the player has chosen in the main menu.
+fn choose(
+    wish: MenuWish,
+    game: &mut Railway,
+    tools: &mut Tools,
+    interface: &mut Interface,
+    clock: &mut Clock,
+    saves: &mut Saves,
+    rig: &mut CameraRig,
+    exit: &mut MessageWriter<AppExit>,
+) {
+    let (railway, view) = match wish {
+        MenuWish::Open => return,
+        MenuWish::Close => {
+            // There is nothing to go back to before the first game.
+            if let Some(speed) = interface.menu.as_ref().and_then(|menu| menu.speed_before) {
+                interface.menu = None;
+                interface.saves = None;
+                clock.set_speed(speed);
+            }
+            return;
+        }
+        MenuWish::Quit => {
+            exit.write(AppExit::Success);
+            return;
+        }
+        MenuWish::Begin { map, catenary } => (Railway::with_line(map, catenary), None),
+        MenuWish::BeginScenario(i) => SCENARIOS[i].begin(),
+    };
+    *game = railway;
+    tools.reset();
+    interface.begin_anew();
+    saves.forget_name();
+    rig.enter(game.map(), view);
+    clock.set_speed(1);
 }
 
 /// Does what the player wants while a film runs.

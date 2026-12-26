@@ -1,5 +1,5 @@
 //! Measures how fast the game is. Run it alone:
-//! cargo run --release --example benchmark -- [jihlava, station or film]
+//! cargo run --release --example benchmark -- [jihlava, brno, station or film]
 
 #[allow(dead_code, reason = "each example uses other parts of it")]
 mod common;
@@ -23,6 +23,7 @@ fn main() {
     let clock = Instant::now();
     let (railway, steps) = match std::env::args().nth(1).as_deref() {
         None | Some("jihlava") => jihlava(),
+        Some("brno") => brno(),
         Some("station") => station(),
         Some("film") => film(),
         Some(other) => panic!("there is no benchmark called {other}"),
@@ -93,6 +94,32 @@ fn jihlava() -> (Railway, Vec<Step>) {
     }));
     steps.extend([near(), Step::MoveTo(None), speed(1), Wait(0.5)]);
     steps.extend(measure("a train arriving", vec![Wait(6.0)]));
+    steps.push(pace());
+    (railway, steps)
+}
+
+/// The largest scenario, from near to far, with its trains under way.
+fn brno() -> (Railway, Vec<Step>) {
+    let (railway, _) = game::scenarios::SCENARIOS.last().expect("there are scenarios").begin();
+    let mut steps = vec![pace(), headline(), speed(1)];
+    for size in [60.0, 190.0, 420.0, 1000.0, 3000.0] {
+        steps.extend([look(-690.0, -930.0, size), Wait(1.5)]);
+        steps.extend(measure(format!("{size} m high"), vec![Wait(3.0)]));
+    }
+    steps.push(time("one step of the trains", 60, |world, _| {
+        fleet(world).advance(0.02);
+    }));
+    steps.extend(measure(
+        "laying tracks",
+        every_other_frame(10, |world, i| {
+            let z = 200.0 + i as f32 * 20.0;
+            let (from, to) = (Vec2::new(-2500.0, z), Vec2::new(-2400.0, z));
+            let curves = vec![TrackCurve::straight(from, to)];
+            fleet(world).edit(|network| {
+                network.build(TrackAnchor::free(from), TrackAnchor::free(to), curves, TrackEquipment::default());
+            });
+        }),
+    ));
     steps.push(pace());
     (railway, steps)
 }

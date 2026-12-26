@@ -1,6 +1,7 @@
 //! Works out where the masts of all catenary stand. One or two tracks have a mast beside each
 //! track. Three or more side by side, and tracks with no room beside them, share a gantry.
 
+use super::nearby::Surroundings;
 use super::{Catenary, TrackAnchor, TrackCurve, TrackNetwork, TrackPosition, TrackSegment, TrackTravel};
 use crate::math::{Vec2, ceil_to_int, direction, lerp, right_of, round_to_int, sum};
 use crate::stations::Crosswalk;
@@ -68,6 +69,8 @@ const LEAST_GAP: f32 = 3.0;
 const GANTRY_TRACKS: usize = 3;
 const REACH: f32 = 100.0;
 const LONGEST_BEAM: f32 = 32.0;
+// This near to the line across the track something is on it.
+const ON_LINE: f32 = 0.02;
 const SEARCH_STEP: f32 = 0.25;
 const MAX_SPACING: f32 = 60.0;
 // The mast at a free end stands just inside it.
@@ -138,12 +141,6 @@ struct Draft {
     hangs: Vec<(i32, WireHang)>,
 }
 
-struct Track<'a> {
-    segment: &'a TrackSegment,
-    middle: Vec2,
-    half: f32,
-}
-
 /// Something that holds a wire, with the support it belongs to and the segment that owns that.
 struct Held {
     hang: WireHang,
@@ -151,9 +148,15 @@ struct Held {
     owner: i32,
 }
 
+/// Track that may be in the way of a mast, or hang on it.
+#[derive(Clone, Copy)]
+struct Near<'a> {
+    segment: &'a TrackSegment,
+    around: Surroundings,
+}
+
 struct Planner<'a> {
     network: &'a TrackNetwork,
-    tracks: Vec<Track<'a>>,
     supports: HashMap<i32, Vec<WireSupport>>,
     hangs: HashMap<i32, Vec<Held>>,
 }
@@ -164,15 +167,7 @@ fn is_wired(segment: &TrackSegment) -> bool {
 
 impl<'a> Planner<'a> {
     fn new(network: &'a TrackNetwork) -> Self {
-        let tracks = network
-            .segments()
-            .values()
-            .map(|segment| {
-                let half = segment.curve.length / 2.0;
-                Track { segment, middle: segment.curve.point_at(half), half }
-            })
-            .collect();
-        Self { network, tracks, supports: HashMap::new(), hangs: HashMap::new() }
+        Self { network, supports: HashMap::new(), hangs: HashMap::new() }
     }
 
     /// Whether the wire ends here, as no electrified track goes on.
@@ -188,12 +183,12 @@ impl<'a> Planner<'a> {
     }
 
     fn plan_all(mut self) -> BTreeMap<i32, OverheadLine> {
-        let wired: Vec<&TrackSegment> = self.tracks.iter().map(|t| t.segment).filter(|s| is_wired(s)).collect();
+        let wired: Vec<&TrackSegment> = self.network.segments().values().filter(|s| is_wired(s)).collect();
         for segment in &wired {
             self.supports.insert(segment.id, Vec::new());
             self.hangs.insert(segment.id, Vec::new());
         }
-        let near: HashMap<i32, Vec<&TrackSegment>> = wired.iter().map(|s| (s.id, self.near(s))).collect();
+        let near: HashMap<i32, Vec<Near>> = wired.iter().map(|s| (s.id, self.near(s))).collect();
 
         // Signals need masts at exact places, free ends nearly so. The rest makes do with what there is.
         let mut signals: HashMap<i32, Vec<f32>> = HashMap::new();
@@ -484,20 +479,18 @@ impl<'a> Planner<'a> {
     }
 
     /// Everything that may matter for the masts of a segment. The segment itself comes first.
-    fn near(&self, segment: &'a TrackSegment) -> Vec<&'a TrackSegment> {
+    fn near(&self, segment: &TrackSegment) -> Vec<Near<'a>> {
         let half = segment.curve.length / 2.0;
         let middle = segment.curve.point_at(half);
         let range = half + REACH + POLE_OFFSET + OUTER_CLEARANCE;
-        let mut near = vec![segment];
-        near.extend(
-            self.tracks
-                .iter()
-                .filter(|t| {
-                    t.segment.id != segment.id
-                        && t.middle.distance_squared(middle) <= (range + t.half) * (range + t.half)
-                })
-                .map(|t| t.segment),
-        );
+        let mut near: Vec<Near> = self
+            .network
+            .surroundings_near(middle, range)
+            .into_iter()
+            .map(|around| Near { segment: self.network.segment(around.segment_id), around })
+            .collect();
+        let itself = near.iter().position(|n| n.segment.id == segment.id).expect("it is near itself");
+        near[..=itself].rotate_right(1);
         near
     }
 
@@ -506,18 +499,20 @@ impl<'a> Planner<'a> {
         &self,
         segment: &TrackSegment,
         at: f32,
-        near: &[&TrackSegment],
+        near: &[Near],
         signal_sides: &[i32],
         tension: i32,
     ) -> Option<Draft> {
         let centre = segment.curve.point_at(at);
         let heading = segment.curve.heading_at(at);
         let right = right_of(heading);
-        let local: Vec<&TrackSegment> =
-            near.iter().copied().filter(|s| s.curve.may_be_within(centre, REACH + OUTER_CLEARANCE)).collect();
+        let local: Vec<Near> =
+            near.iter().copied().filter(|n| n.around.may_be_within(centre, REACH + OUTER_CLEARANCE)).collect();
         let is_clear = |offset: f32, clearance: f32| {
             let foot = centre + right * offset;
-            !local.iter().any(|s| s.curve.may_be_within(foot, clearance) && s.curve.distance_to(foot) < clearance)
+            !local
+                .iter()
+                .any(|n| n.around.may_be_within(foot, clearance) && n.segment.curve.distance_to(foot) < clearance)
         };
         // Masts stand on platforms only where they have to, and in buildings hardly ever.
         let is_off_platforms = |offset: f32| {
@@ -624,11 +619,13 @@ fn group_around<'a>(
     at: f32,
     centre: Vec2,
     heading: f32,
-    local: &[&'a TrackSegment],
+    local: &[Near<'a>],
 ) -> Vec<Crossing<'a>> {
     let mut across = vec![Crossing { offset: 0.0, segment, along: at }];
-    for other in local {
-        if other.id == segment.id {
+    let ahead = direction(heading);
+    for Near { segment: other, around } in local {
+        // Most lie wholly before or behind.
+        if other.id == segment.id || !around.may_reach_line(centre, ahead, ON_LINE * 2.0) {
             continue;
         }
         // The next segment of a track already found would be the same track again.
@@ -662,7 +659,7 @@ fn crossing_of(track: &TrackSegment, centre: Vec2, heading: f32) -> Option<Cross
         if offset.abs() > REACH {
             return None;
         }
-        if away.dot(ahead).abs() < 0.02 {
+        if away.dot(ahead).abs() < ON_LINE {
             let is_along = ahead.dot(direction(track.curve.heading_at(along))).abs() >= 0.8;
             return is_along.then_some(Crossing { offset, segment: track, along });
         }

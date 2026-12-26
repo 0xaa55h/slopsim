@@ -2,7 +2,6 @@
 
 use super::{TrackAnchor, TrackCurve, TrackJob, TrackNetwork, guides};
 use crate::math::{Vec2, ceil_to_int, direction, least, max_by_key, min_by_key, right_of, sum};
-use crate::tile_grid::TileGrid;
 use std::f32::consts::PI;
 
 pub const MIN_RADIUS: f32 = 190.0;
@@ -263,7 +262,7 @@ fn find_obstacle(
     let total = length_of(curves);
     let samples = sample(curves);
     let any = |is_hit: &dyn Fn(Vec2) -> bool| samples.iter().any(|(point, _)| is_hit(*point));
-    if any(&|p| p.abs().max_element() > TileGrid::HALF_WORLD_SIZE) {
+    if any(&|p| !network.map().has(p, 0.0)) {
         return Some("Mimo mapu");
     }
     if network.obstacles().iter().any(|o| any(&|p| o.contains(p))) {

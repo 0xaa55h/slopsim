@@ -1,19 +1,15 @@
 //! The game being played.
 
 use bevy::prelude::*;
-use sim::map::generate_tunnels;
+use sim::map::{Map, Tunnel};
 use sim::saves::{SaveError, SavedGame, SavedView};
-use sim::tracks::{TrackEquipment, TrackNetwork};
+use sim::tracks::{Catenary, TrackEquipment, TrackNetwork};
 use sim::trains::Fleet;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-/// Decides where the map's tunnels and woods are in a new game.
-const DEFAULT_SEED: i32 = 1;
 
 #[derive(Resource)]
 pub struct Railway {
     pub fleet: Fleet,
-    pub seed: i32,
     /// Tells games apart that are played one after the other.
     number: u64,
 }
@@ -24,33 +20,57 @@ pub type Version = (u64, u64);
 
 impl Default for Railway {
     fn default() -> Self {
-        Self::new(DEFAULT_SEED)
+        Self::new(Map::default())
     }
 }
 
 impl Railway {
     /// An empty map, but for the tunnels at its edges and the track that leads into them.
-    pub fn new(seed: i32) -> Self {
+    pub fn new(map: Map) -> Self {
+        Self::with_tunnels(map, TrackEquipment::default())
+    }
+
+    /// The same with a line of two tracks from one tunnel to the other, for a new game.
+    pub fn with_line(map: Map, catenary: Catenary) -> Self {
+        let equipment = TrackEquipment { catenary, ..TrackEquipment::default() };
+        let mut railway = Self::with_tunnels(map, equipment);
+        railway.fleet.edit(|network| {
+            for curves in map.main_line() {
+                let [start, end] =
+                    [curves[0].start, curves[curves.len() - 1].end()].map(|at| network.anchor_at(at, 0.2));
+                network.build(start, end, curves, equipment);
+            }
+            // The player may change it, but not by undoing what they have not done.
+            network.forget_steps();
+        });
+        railway
+    }
+
+    fn with_tunnels(map: Map, equipment: TrackEquipment) -> Self {
         let mut fleet = Fleet::default();
         fleet.edit(|network| {
-            for tunnel in generate_tunnels(seed) {
-                network.add_obstacle(tunnel.hill());
-                for track in tunnel.tracks() {
-                    network.add_fixed(track, TrackEquipment::default());
-                }
+            network.set_map(map);
+            let tunnels = map.tunnels();
+            tunnels.iter().for_each(|tunnel| network.add_obstacle(tunnel.hill()));
+            for track in tunnels.iter().flat_map(Tunnel::tracks) {
+                network.add_fixed(track, equipment);
             }
         });
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        Self { fleet, seed, number: NEXT.fetch_add(1, Ordering::Relaxed) }
+        Self { fleet, number: NEXT.fetch_add(1, Ordering::Relaxed) }
     }
 
     /// Reads a saved game, and where its player was looking.
     pub fn read(text: &str) -> Result<(Self, Option<SavedView>), SaveError> {
         let saved = SavedGame::read(text)?;
         let view = saved.view;
-        let mut railway = Self::new(saved.seed);
+        let mut railway = Self::new(saved.map());
         saved.play(&mut railway.fleet);
         Ok((railway, view))
+    }
+
+    pub fn map(&self) -> &Map {
+        self.network().map()
     }
 
     pub fn network(&self) -> &TrackNetwork {
@@ -77,6 +97,14 @@ mod tests {
         let railway = Railway::default();
         assert_eq!(railway.network().segments().len(), 4);
         assert_eq!(railway.network().obstacles().len(), 2);
+    }
+
+    #[test]
+    fn a_new_game_has_a_line_between_them() {
+        let mut railway = Railway::with_line(Map::of(5), Catenary::Ac25kV);
+        assert!(railway.network().dead_ends().is_empty());
+        assert!(railway.network().segments().values().all(|s| s.equipment.catenary == Catenary::Ac25kV));
+        assert!(!railway.fleet.edit(TrackNetwork::undo), "there is nothing to undo yet");
     }
 
     #[test]

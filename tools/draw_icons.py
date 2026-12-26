@@ -30,6 +30,7 @@ save('tunnel',fill('M2 21V11a10 9 0 0 1 20 0v10h-4.500V12a5.500 5 0 0 0-11 0v9z'
 save('undo',line('M8 6H14A5.500 5.500 0 0 1 14 18H7',2.4)+fill('M9 .8V11.200L2 6z'))
 save('fleet',''.join(rect(2,y,5,4)+line(f'M9 {y+2}H22') for y in (3,10,17)))
 save('close',line('M5 5L19 19M19 5L5 19',2.8))
+save('menu',line('M3 5H21M3 12H21M3 19H21',3))
 save('uncouple',line('M1 12H7M17 12H23',3)+line('M9 5L15 19',2))
 def eight(x,y): return f'<circle cx="{x}" cy="{y-1.900}" r="1.500" stroke="#111" stroke-width="1.200"/><circle cx="{x}" cy="{y+1.700}" r="1.900" stroke="#111" stroke-width="1.200"/>'
 def zero(x,y): return f'<ellipse cx="{x}" cy="{y}" rx="1.900" ry="3.400" stroke="#111" stroke-width="1.200"/>'

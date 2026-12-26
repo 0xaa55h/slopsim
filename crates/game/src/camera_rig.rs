@@ -3,6 +3,7 @@
 
 use crate::film::Film;
 use crate::mouse::Mouse;
+use crate::ui::Interface;
 use bevy::camera::{Exposure, ScalingMode};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
@@ -10,8 +11,9 @@ use bevy::render::view::{DebandDither, Tonemapping};
 use bevy::window::RequestRedraw;
 use bevy_egui::input::EguiWantsInput;
 use glam::Affine3A;
+use sim::map::Map;
 use sim::math::lerp;
-use sim::tile_grid::TileGrid;
+use sim::saves::SavedView;
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 pub const TILT_DEGREES: f32 = 30.0;
@@ -42,6 +44,8 @@ pub struct CameraRig {
     target_size: f32,
     target_yaw: f32,
     is_settled: bool,
+    /// Metres from the middle of the map to its edges, where it stops.
+    limit: f32,
 }
 
 impl Default for CameraRig {
@@ -54,6 +58,7 @@ impl Default for CameraRig {
             target_size: DEFAULT_SIZE,
             target_yaw: FRAC_PI_4,
             is_settled: false,
+            limit: Map::default().half_size(),
         }
     }
 }
@@ -88,8 +93,15 @@ impl CameraRig {
         // The tilt squashes depth on screen, so cover more ground to match sideways speed.
         let depth_scale = 1.0 / TILT_DEGREES.to_radians().sin();
         let ground = Vec2::from_angle(-self.target_yaw).rotate(direction * Vec2::new(1.0, depth_scale));
-        let limit = Vec2::splat(TileGrid::HALF_WORLD_SIZE);
+        let limit = Vec2::splat(self.limit);
         self.target_focus = (self.target_focus + ground * self.target_size * PAN_SPEED * seconds).clamp(-limit, limit);
+    }
+
+    /// Shows another map, from the place where a player was looking or from its middle.
+    pub fn enter(&mut self, map: &Map, view: Option<SavedView>) {
+        self.limit = map.half_size();
+        let view = view.unwrap_or(SavedView { focus: Vec2::ZERO, size: DEFAULT_SIZE });
+        self.jump_to(view.focus, Some(view.size));
     }
 
     /// Positive steps zoom out.
@@ -227,12 +239,12 @@ fn steer(
     keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
     time: Res<Time<Real>>,
-    (mouse, interface, film): (Res<Mouse>, Res<EguiWantsInput>, Res<Film>),
+    (mouse, interface, film, windows): (Res<Mouse>, Res<EguiWantsInput>, Res<Film>, Res<Interface>),
     mut rig: Single<&mut CameraRig>,
     mut scrolled: Local<f32>,
     mut was_panning: Local<bool>,
 ) {
-    if film.is_on() {
+    if film.is_on() || windows.menu.is_some() {
         wheel.clear();
         return;
     }
@@ -367,7 +379,7 @@ mod tests {
     fn it_stays_on_the_map() {
         let mut rig = CameraRig::default();
         rig.pan(Vec2::ONE, 1000.0);
-        assert!(rig.target_focus.abs().max_element() <= TileGrid::HALF_WORLD_SIZE);
+        assert!(rig.target_focus.abs().max_element() <= rig.limit);
         rig.zoom_by(100);
         assert_eq!(rig.target_size, MAX_SIZE);
         rig.zoom_by(-100);

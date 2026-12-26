@@ -103,7 +103,7 @@ fn braking_goes_on_after_loading() {
     };
     assert!(wait(&mut s, 200.0, is_braking));
     let mut copy = Fleet::default();
-    SavedGame::read(&SavedGame::of(1, None, &s).write()).expect("it is whole").play(&mut copy);
+    SavedGame::read(&SavedGame::of(None, &s).write()).expect("it is whole").play(&mut copy);
     for _ in 0..2700 {
         s.advance(TICK);
         copy.advance(TICK);

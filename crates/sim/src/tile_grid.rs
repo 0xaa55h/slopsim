@@ -1,3 +1,4 @@
+use crate::map::Map;
 use crate::math::floor_to_int;
 use glam::{IVec2, Vec3};
 
@@ -14,50 +15,65 @@ pub enum GroundType {
 /// Tiles describe the ground only. Anything placed on it uses world positions,
 /// and may call [`TileGrid::snap_to_tile`] if it wants to align.
 pub struct TileGrid {
+    /// Along each of its sides.
+    size: i32,
     tiles: Vec<GroundType>,
 }
 
 impl Default for TileGrid {
     fn default() -> Self {
-        Self { tiles: vec![GroundType::Grass; (Self::SIZE * Self::SIZE) as usize] }
+        Self::new(Map::TILES)
     }
 }
 
 impl TileGrid {
-    pub const SIZE: i32 = 1024;
     pub const TILE_SIZE: f32 = 4.0;
-    pub const WORLD_SIZE: f32 = Self::SIZE as f32 * Self::TILE_SIZE;
-    pub const HALF_WORLD_SIZE: f32 = Self::WORLD_SIZE / 2.0;
 
-    pub fn is_inside(tile: IVec2) -> bool {
-        tile.x >= 0 && tile.y >= 0 && tile.x < Self::SIZE && tile.y < Self::SIZE
+    /// Of grass, with so many tiles along each side.
+    pub fn new(size: i32) -> Self {
+        Self { size, tiles: vec![GroundType::Grass; (size * size) as usize] }
+    }
+
+    pub fn size(&self) -> i32 {
+        self.size
+    }
+
+    /// Metres from the middle of the map to its edges.
+    fn half_size(&self) -> f32 {
+        self.size as f32 * Self::TILE_SIZE / 2.0
+    }
+
+    pub fn is_inside(&self, tile: IVec2) -> bool {
+        tile.x >= 0 && tile.y >= 0 && tile.x < self.size && tile.y < self.size
     }
 
     /// May return a tile outside the map; check with [`TileGrid::is_inside`].
-    pub fn world_to_tile(world: Vec3) -> IVec2 {
+    pub fn world_to_tile(&self, world: Vec3) -> IVec2 {
         IVec2::new(
-            floor_to_int((world.x + Self::HALF_WORLD_SIZE) / Self::TILE_SIZE),
-            floor_to_int((world.z + Self::HALF_WORLD_SIZE) / Self::TILE_SIZE),
+            floor_to_int((world.x + self.half_size()) / Self::TILE_SIZE),
+            floor_to_int((world.z + self.half_size()) / Self::TILE_SIZE),
         )
     }
 
     /// Centre of the tile, at ground height.
-    pub fn tile_to_world(tile: IVec2) -> Vec3 {
-        let metres = |tile: i32| (tile as f32 + 0.5) * Self::TILE_SIZE - Self::HALF_WORLD_SIZE;
+    pub fn tile_to_world(&self, tile: IVec2) -> Vec3 {
+        let metres = |tile: i32| (tile as f32 + 0.5) * Self::TILE_SIZE - self.half_size();
         Vec3::new(metres(tile.x), 0.0, metres(tile.y))
     }
 
     /// Moves a position to its tile's centre, keeping its height.
     pub fn snap_to_tile(world: Vec3) -> Vec3 {
-        Vec3 { y: world.y, ..Self::tile_to_world(Self::world_to_tile(world)) }
+        let centre = |metres: f32| ((metres / Self::TILE_SIZE).floor() + 0.5) * Self::TILE_SIZE;
+        Vec3::new(centre(world.x), world.y, centre(world.z))
     }
 
     pub fn tile(&self, tile: IVec2) -> GroundType {
-        self.tiles[Self::index_of(tile)]
+        self.tiles[self.index_of(tile)]
     }
 
     pub fn set_tile(&mut self, tile: IVec2, ground: GroundType) {
-        self.tiles[Self::index_of(tile)] = ground;
+        let at = self.index_of(tile);
+        self.tiles[at] = ground;
     }
 
     /// One byte per tile, row by row.
@@ -65,8 +81,8 @@ impl TileGrid {
         self.tiles.iter().map(|tile| *tile as u8).collect()
     }
 
-    fn index_of(tile: IVec2) -> usize {
-        assert!(Self::is_inside(tile), "Tile {tile} is outside the map.");
-        (tile.y * Self::SIZE + tile.x) as usize
+    fn index_of(&self, tile: IVec2) -> usize {
+        assert!(self.is_inside(tile), "Tile {tile} is outside the map.");
+        (tile.y * self.size + tile.x) as usize
     }
 }

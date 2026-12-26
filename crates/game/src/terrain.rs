@@ -1,6 +1,8 @@
 //! Flat ground. Mirrors a [`TileGrid`] into a texture that the ground shader reads.
 
+use crate::railway::Railway;
 use crate::textures::{self, TextureKind};
+use crate::ui::Interface;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
 use bevy::light::NotShadowCaster;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -78,7 +80,10 @@ impl Terrain {
 }
 
 #[derive(Resource)]
-struct GroundHandle(Handle<GroundMaterial>);
+struct GroundHandle {
+    material: Handle<GroundMaterial>,
+    mesh: Handle<Mesh>,
+}
 
 pub struct TerrainPlugin;
 
@@ -88,7 +93,7 @@ impl Plugin for TerrainPlugin {
         app.add_plugins(MaterialPlugin::<GroundMaterial>::default())
             .init_resource::<Terrain>()
             .add_systems(Startup, spawn)
-            .add_systems(Update, (toggle_grid, update).chain());
+            .add_systems(Update, (toggle_grid, resize, update).chain());
     }
 }
 
@@ -110,7 +115,7 @@ fn spawn(
             settings: GroundSettings {
                 grass_tint: GRASS_TINT.to_linear().to_vec3(),
                 show_grid: terrain.is_grid_visible.into(),
-                map_tiles: TileGrid::SIZE,
+                map_tiles: terrain.grid.size(),
                 tile_size: TileGrid::TILE_SIZE,
             },
             tile_types: images.add(tile_image(&terrain.grid)),
@@ -119,13 +124,37 @@ fn spawn(
             rock,
         },
     });
-    commands.insert_resource(GroundHandle(material.clone()));
-    let plane = Plane3d::default().mesh().size(TileGrid::WORLD_SIZE, TileGrid::WORLD_SIZE).subdivisions(PIECES - 1);
-    commands.spawn((Name::new("Ground"), Mesh3d(meshes.add(plane)), MeshMaterial3d(material), NotShadowCaster));
+    let mesh = meshes.add(plane(&terrain.grid));
+    commands.insert_resource(GroundHandle { material: material.clone(), mesh: mesh.clone() });
+    commands.spawn((Name::new("Ground"), Mesh3d(mesh), MeshMaterial3d(material), NotShadowCaster));
 }
 
-fn toggle_grid(keys: Res<ButtonInput<KeyCode>>, interface: Res<EguiWantsInput>, mut terrain: ResMut<Terrain>) {
-    if keys.just_pressed(KeyCode::KeyG) && !interface.wants_keyboard_input() {
+fn plane(grid: &TileGrid) -> Mesh {
+    let size = grid.size() as f32 * TileGrid::TILE_SIZE;
+    Plane3d::default().mesh().size(size, size).subdivisions(PIECES - 1).build()
+}
+
+/// Another game may be played on a map of another size.
+fn resize(
+    railway: Res<Railway>,
+    mut terrain: ResMut<Terrain>,
+    handle: Res<GroundHandle>,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
+    if terrain.grid.size() != railway.map().tiles {
+        terrain.grid = TileGrid::new(railway.map().tiles);
+        terrain.has_new_tiles = true;
+        let _ = meshes.insert(&handle.mesh, plane(&terrain.grid));
+    }
+}
+
+fn toggle_grid(
+    keys: Res<ButtonInput<KeyCode>>,
+    interface: Res<EguiWantsInput>,
+    windows: Res<Interface>,
+    mut terrain: ResMut<Terrain>,
+) {
+    if keys.just_pressed(KeyCode::KeyG) && !interface.wants_keyboard_input() && windows.menu.is_none() {
         terrain.is_grid_visible = !terrain.is_grid_visible;
     }
 }
@@ -140,16 +169,17 @@ fn update(
     if !terrain.is_changed() || terrain.is_added() {
         return;
     }
-    let Some(mut material) = materials.get_mut(&handle.0) else { return };
+    let Some(mut material) = materials.get_mut(&handle.material) else { return };
     material.extension.settings.show_grid = terrain.is_grid_visible.into();
     if terrain.has_new_tiles {
+        material.extension.settings.map_tiles = terrain.grid.size();
         material.extension.tile_types = images.add(tile_image(&terrain.grid));
         terrain.bypass_change_detection().has_new_tiles = false;
     }
 }
 
 fn tile_image(grid: &TileGrid) -> Image {
-    let size = TileGrid::SIZE as u32;
+    let size = grid.size() as u32;
     Image::new(
         Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         TextureDimension::D2,

@@ -5,6 +5,7 @@ mod curve;
 pub mod electrification;
 mod equipment;
 pub mod guides;
+mod nearby;
 mod network;
 pub mod overhead;
 pub mod path_finder;

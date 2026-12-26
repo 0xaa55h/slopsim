@@ -1,7 +1,7 @@
 //! What the simulated player does.
 
-#[path = "../build_jihlava.rs"]
-mod build_jihlava;
+#[path = "../build_scenarios.rs"]
+mod build_scenarios;
 pub mod checks;
 
 use crate::common::player::Step::{self, Click, Hold, Hover, LetGo, Point, PointAt, Tap, Wait};
@@ -16,6 +16,7 @@ use game::tools::{Hint, Selection, Tools};
 use game::tracks::Overheads;
 use game::ui::Interface;
 use sim::math::right_of;
+use sim::saves::SavedView;
 use sim::signals::SignalType;
 use sim::stations::{BuildingKind, PlatformWish, StationStyle};
 use sim::tracks::{Catenary, Sleepers, TrackEquipment, TrackNetwork};
@@ -513,7 +514,7 @@ pub fn shunting() -> Play {
 
 /// Stations: their list, the window of one, its diagram and its ground.
 pub fn areas() -> Play {
-    let railway = build_jihlava::build(include_str!("../../../../tests/data/jihlava.json"));
+    let railway = build_scenarios::jihlava(include_str!("../../../../tests/data/jihlava.json"));
     let id = *railway.network().stations().keys().next().expect("Jihlava is there");
     let steps = vec![
         with_rig(|rig| rig.jump_to(Vec2::new(-150.0, 0.0), Some(900.0))),
@@ -559,7 +560,7 @@ pub fn areas() -> Play {
 
 /// The names of signals on their plates, in windows and hints, and one that the player changes.
 pub fn names() -> Play {
-    let railway = build_jihlava::build(include_str!("../../../../tests/data/jihlava.json"));
+    let railway = build_scenarios::jihlava(include_str!("../../../../tests/data/jihlava.json"));
     let mut steps = Vec::new();
     // Whatever way they face, one of the four views shows it.
     for (name, x, z) in [("Se10", 25.0, 114.0), ("S10", 28.0, 6.0), ("S", -302.0, -1191.0)] {
@@ -730,4 +731,47 @@ fn send_to_end(fleet: &mut Fleet, train: i32, end: Vec2) {
     let node = fleet.network().anchor_at(end, 1.0).node_id.expect("the track ends there");
     let plan = fleet.send(train, &Destination::joint(node));
     assert!(plan.problem.is_none(), "{:?}", plan.problem);
+}
+
+/// The scenarios that come with the game, from above and from near.
+pub fn scenarios() -> Play {
+    let (railway, _) = game::scenarios::SCENARIOS[0].begin();
+    let mut steps = Vec::new();
+    let views = [
+        (1, vec![("far", 0.0, 0.0, 3000.0), ("town", -640.0, 600.0, 260.0), ("halt", -1676.0, -119.0, 150.0)]),
+        (
+            2,
+            vec![
+                ("far", 0.0, 0.0, 5200.0),
+                ("main", -690.0, -930.0, 420.0),
+                ("throat", -520.0, -1110.0, 160.0),
+                ("lower", -440.0, 0.0, 420.0),
+                ("north", 1070.0, -2500.0, 400.0),
+                ("south", -1070.0, 1620.0, 400.0),
+            ],
+        ),
+    ];
+    for (i, places) in views {
+        steps.push(act(move |world| {
+            let (railway, _) = game::scenarios::SCENARIOS[i].begin();
+            world.insert_resource(railway);
+        }));
+        for (name, x, z, size) in places {
+            steps.extend([
+                act(move |world| {
+                    let view = SavedView { focus: Vec2::new(x, z), size };
+                    let map = *world.resource::<Railway>().map();
+                    world
+                        .query::<&mut CameraRig>()
+                        .single_mut(world)
+                        .expect("there is a camera")
+                        .enter(&map, Some(view));
+                }),
+                Wait(2.0),
+                shoot(&format!("{i}_{name}")),
+            ]);
+        }
+        steps.extend([Tap(KeyCode::KeyZ), Wait(0.5), shoot(&format!("{i}_stations")), Tap(KeyCode::KeyZ)]);
+    }
+    (railway, steps)
 }

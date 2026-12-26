@@ -2,9 +2,10 @@
 
 Requested 2026-12-24: a script for Overpass Turbo, and a demo scene with the main station of Jihlava.
 
-- `tools/osm/jihlava.overpassql` runs in Overpass Turbo as it is. For another station change `railway:ref`.
-- `tools/osm/import_station.py raw.json out.json` turns the answer into arcs, joints and signals.
-- The example `build_jihlava` makes a saved game of `tests/data/jihlava.json`, with trains in it.
+- `tools/osm/*.overpassql` run in Overpass Turbo as they are.
+- `tools/osm/import_station.py <place> raw.json out.json` turns the answer into arcs, joints and signals.
+- The example `build_scenarios` makes the games in `assets/scenarios` of `tests/data/*.json`, with trains in them.
+  See [the menu and the scenarios](2026-12-26-menu-and-scenarios-design.md).
   The data is under ODbL; its source is named in the file.
 
 ## How track is made of it
@@ -18,7 +19,9 @@ Requested 2026-12-24: a script for Overpass Turbo, and a demo scene with the mai
 
 ## Left out
 
-- Heights, bridges, the turntable, level crossings, derailers.
+- Heights: tracks that cross on a bridge have no joint, and trains pass through each other there. There are five such
+  places in Brno and none in Jihlava.
+- The turntable, level crossings, derailers.
 - The buildings around: only the trees in their place are felled. They were plain bodies in a demo of the C# version, never a
   part of the game. The data still has their outlines.
 

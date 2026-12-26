@@ -47,7 +47,7 @@ fn names() {
     assert_eq!((first(&s, entry).name.as_deref(), s.network().station_names().len()), (Some("Dobronín"), 1));
 
     let mut copy = Fleet::default();
-    SavedGame::read(&SavedGame::of(1, None, &s).write()).expect("it is whole").play(&mut copy);
+    SavedGame::read(&SavedGame::of(None, &s).write()).expect("it is whole").play(&mut copy);
     assert_eq!(first(&copy, entry).name.as_deref(), Some("Dobronín"), "also in saved games");
 
     s.name_station(entry, "");

@@ -9,7 +9,7 @@ use game::scenery::Scenery;
 use game::signals::signal_model::SignalLook;
 use game::tracks::to_world;
 use glam::{Quat, Vec2, Vec3};
-use sim::map::{Tunnel, generate_tunnels};
+use sim::map::{Map, Tunnel};
 use sim::math::{direction, right_of, vec2};
 use sim::signals::{Lamp, SignalAspect, SignalType, TrackSignal};
 use sim::stations::{BuildingKind, PlatformWish, StationStyle, plan_building, plan_crosswalk, plan_platform};
@@ -138,7 +138,7 @@ pub fn all() -> Vec<Scene> {
 }
 
 fn landscape_views() -> Vec<(&'static str, View)> {
-    let [first, second] = generate_tunnels(Railway::default().seed);
+    let [first, second] = Map::default().tunnels()[..] else { unreachable!("it has two") };
     // Out of a tunnel, and to the right of the track.
     let before = |tunnel: Tunnel, beside: f32, up: f32| {
         let place = tunnel.portal + direction(tunnel.heading) * 32.0 + right_of(tunnel.heading) * beside;

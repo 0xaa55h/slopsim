@@ -2,7 +2,7 @@
 
 use super::{fleet, look_at, with_rig, zoom};
 use crate::common::player::Step::{self, Click, Drag, Frame, PointAt, RightClick, Tap, TapWith, Wait, Write};
-use crate::common::player::{act, press, then};
+use crate::common::player::{act, press, shoot, then};
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
 use bevy_egui::EguiManagedTextures;
@@ -15,8 +15,8 @@ use game::signals::ElectricSigns;
 use game::terrain::Terrain;
 use game::tools::{Selection, Tools, TrackMode};
 use game::tracks::Overheads;
-use game::ui::Interface;
-use sim::map::PlantKind;
+use game::ui::{Interface, Menu};
+use sim::map::{Map, PlantKind};
 use sim::math::right_of;
 use sim::signals::SignalType;
 use sim::stations::{BuildingKind, StationStyle};
@@ -960,4 +960,102 @@ fn limits() -> Vec<Step> {
         with_rig(|rig| (0..100).for_each(|_| rig.zoom_by(-1))),
         check("and so near", |w| rig(w).target_size() == MIN_SIZE),
     ]
+}
+
+/// Goes through the main menu as at the start of the game, which only the game itself begins with.
+pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
+    let _ = std::fs::remove_dir_all(&folder);
+    let is_open = |w: &World| w.resource::<Interface>().menu.is_some();
+    let map = |w: &World| *w.resource::<Railway>().map();
+    let (railway, _) = game::scenarios::SCENARIOS[0].begin();
+    let steps = vec![
+        act(|w| w.resource_mut::<Interface>().menu = Some(Menu::new(None))),
+        with_rig(|rig| rig.jump_to(Vec2::ZERO, Some(250.0))),
+        Wait(1.0),
+        shoot("home"),
+        check("there is nothing to continue yet", |w| is_seen(w, "MenuNew") && !is_seen(w, "MenuContinue")),
+        note("x", |w| rig(w).target_focus().x),
+        Tap(KeyCode::Escape),
+        Tap(KeyCode::KeyF),
+        Tap(KeyCode::KeyG),
+        Step::Hold(KeyCode::KeyD),
+        Wait(0.3),
+        Step::LetGo(KeyCode::KeyD),
+        Tap(KeyCode::Space),
+        // Beside the menu.
+        click(-80.0, 80.0),
+        check("keys and clicks do nothing to the railway behind it", move |w| {
+            let is_still = rig(w).target_focus().x == noted(w, "x") && time_speed(w) == 1;
+            is_open(w) && is_still && selection(w) == Selection::Nothing && !w.resource::<Terrain>().is_grid_visible
+        }),
+        press("MenuSettings"),
+        shoot("settings"),
+        press("MenuBack"),
+        press("MenuScenarios"),
+        shoot("scenarios"),
+        Tap(KeyCode::Escape),
+        check("Escape leads back", |w| is_seen(w, "MenuNew")),
+        press("MenuNew"),
+        press("MapSeed"),
+        TapWith(KeyCode::ControlLeft, KeyCode::KeyA),
+        Write("12".into()),
+        press("MapSize1"),
+        shoot("new"),
+        press("BeginGame"),
+        check("a new game has the map that was wanted", move |w| {
+            !is_open(w) && map(w) == Map { tiles: 1536, ..Map::of(12) } && time_speed(w) == 1
+        }),
+        check("and a line without gaps", |w| network(w).dead_ends().is_empty() && trains(w).trains().is_empty()),
+        Tap(KeyCode::KeyH),
+        zoom(3),
+        Wait(1.5),
+        shoot("tunnel"),
+        with_rig(|rig| rig.jump_to(Vec2::ZERO, Some(4000.0))),
+        Wait(1.5),
+        shoot("map"),
+        Tap(KeyCode::Digit2),
+        Tap(KeyCode::KeyF),
+        Tap(KeyCode::Escape),
+        check("Escape closes a window first", move |w| !is_open(w) && !is_seen(w, "CloseRoster")),
+        Tap(KeyCode::Escape),
+        check("and then opens the menu, where the time stops", move |w| is_open(w) && time_speed(w) == 0),
+        shoot("paused"),
+        Tap(KeyCode::Escape),
+        check("another one goes on as before", move |w| !is_open(w) && time_speed(w) == 3),
+        press("ShowMenu"),
+        press("MenuSave"),
+        press("SaveName"),
+        TapWith(KeyCode::ControlLeft, KeyCode::KeyA),
+        Write("Tunely".into()),
+        press("SaveGame"),
+        check("it leads to saving", move |w| !is_open(w) && is_seen(w, "Load0")),
+        press("ShowMenu"),
+        press("MenuScenarios"),
+        press("Scenario0"),
+        check("a scenario takes its place", move |w| {
+            !is_open(w) && map(w) == Map::default() && trains(w).trains().len() > 10 && !is_seen(w, "Load0")
+        }),
+        TapWith(KeyCode::ControlLeft, KeyCode::KeyS),
+        check("and is not saved over the game before", |w| is_seen(w, "SaveGame")),
+        Tap(KeyCode::Escape),
+        press("ShowMenu"),
+        press("MenuLoad"),
+        shoot("load"),
+        press("Load0"),
+        check("a saved game of another size can be loaded", move |w| {
+            !is_open(w) && map(w).tiles == 1536 && trains(w).trains().is_empty() && time_speed(w) == 1
+        }),
+        with_rig(|rig| rig.jump_to(Vec2::new(2900.0, 2900.0), Some(500.0))),
+        Wait(1.0),
+        shoot("corner"),
+        press("ShowMenu"),
+        press("MenuLoad"),
+        press("Delete0"),
+        press("Delete0"),
+        check("and deleted in the menu", move |w| is_open(w) && !is_seen(w, "Load0")),
+        Tap(KeyCode::Escape),
+        Tap(KeyCode::Escape),
+        check("nothing is left open", move |w| !is_open(w) && !is_seen(w, "SaveGame")),
+    ];
+    (railway, steps)
 }

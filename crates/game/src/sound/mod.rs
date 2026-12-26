@@ -11,6 +11,7 @@ use crate::clock::Clock;
 use crate::film::{Film, FilmSystems};
 use crate::railway::Railway;
 use crate::tracks::to_world;
+use crate::ui::Interface;
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
 use recording::Recording;
@@ -143,7 +144,7 @@ fn play(
     clock: Res<Clock>,
     time: Res<Time<Real>>,
     rig: Single<&CameraRig>,
-    film: Res<Film>,
+    (film, interface): (Res<Film>, Res<Interface>),
     mut speakers: ResMut<Speakers>,
     mut engines: Local<BTreeMap<i32, Engine>>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -157,7 +158,7 @@ fn play(
         }
         is_there
     });
-    if clock.speed() == 0 {
+    if clock.speed() == 0 || interface.menu.is_some() {
         speakers.set_running(false);
         return;
     }
