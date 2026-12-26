@@ -20,7 +20,7 @@ pub const SCENARIOS: [Scenario; 3] = [
     },
     Scenario {
         name: "Jihlava – obě nádraží",
-        about: "Hlavní nádraží a Jihlava město s tratí mezi nimi. Motorák z města právě jede na hlavní.",
+        about: "Hlavní nádraží a Jihlava město s tratí mezi nimi. Vlaky z obou jedou proti sobě a na jednokolejce na sebe počkají.",
         game: include_str!("../../../assets/scenarios/jihlava_mesto.json"),
     },
     Scenario {

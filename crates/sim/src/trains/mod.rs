@@ -4,6 +4,7 @@ mod destination;
 mod dispatcher;
 mod driver;
 mod fleet;
+mod meeting;
 mod power_supply;
 mod train;
 mod vehicle_type;

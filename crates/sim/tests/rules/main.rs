@@ -10,6 +10,7 @@ mod power;
 mod saves;
 mod shunting;
 mod signals;
+mod single_track;
 mod station;
 mod station_areas;
 mod stations;

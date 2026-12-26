@@ -647,6 +647,11 @@ impl Interlocking {
         self.announce();
     }
 
+    /// The segments beside a train that nothing can pass on because of it.
+    pub(crate) fn fouled_by(&self, train: i32) -> impl Iterator<Item = i32> + '_ {
+        self.fouled.get(&train).into_iter().flatten().map(|fouled| fouled.segment_id)
+    }
+
     /// Forgets what trains are in the way of.
     pub(crate) fn clear_fouled(&mut self) {
         self.fouled.clear();

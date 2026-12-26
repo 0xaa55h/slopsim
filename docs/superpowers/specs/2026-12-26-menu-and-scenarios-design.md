@@ -21,13 +21,28 @@ and settings; a new game whose tunnels are joined by a line of two tracks; Jihla
 | Scenario | Map | Track | Trains |
 |---|---|---|---|
 | Jihlava | 4 km | the main station | 14, one arrives |
-| Jihlava – obě nádraží | 4 km | the main station, Jihlava město, Staré Hory | 17, two under way |
-| Brno | 6 km | Židenice to Horní Heršpice, 115 km of it | 14, four under way |
+| Jihlava – obě nádraží | 4 km | the main station, Jihlava město, Staré Hory | 17, three under way |
+| Brno | 6 km | Židenice to Horní Heršpice, 115 km of it | 14, five under way |
 
 - `crates/game/tests/scenarios.rs` plays each of them until every train is where it was sent.
-- Trains do not wait for each other before a single track, so none are sent towards each other.
+- In both new ones trains come towards each other, see below.
 - Brno's main and lower station and the yards of Heršpice are one station in the game, as no entry signals part them.
 - One platform of Horní Heršpice does not fit beside its track and is left out.
+
+## Trains that come towards each other
+
+Requested 2026-12-26: a train waits before a single track. Two that went towards each other got stuck, as each stood
+where the other one wanted to go.
+
+- Before a train gets a route to its next signal, the rest of all trips is played through (`trains/meeting.rs`). It waits
+  where it is if another one could not arrive any more because of it, or if it could only get in the way itself.
+- It looks for another track first. The window then says "Čeká u S1: naproti jede Vlak 2".
+- Two that are to change places with no station between them both stay in their stations, until the player sends one
+  elsewhere.
+- Shunting, routes set by the player and trains called on are left alone.
+- Of 854 random cases with two to five trains in two or three stations, 660 can be solved, as a search through all
+  orders tells. Trains solve 649 of them. The rest needs a train to wait that nobody comes towards.
+- A train without a trip counts as standing there for good. Who is sent to its track waits at the entry signal, as before.
 
 ## Speed
 

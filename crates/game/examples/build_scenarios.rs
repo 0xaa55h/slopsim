@@ -187,11 +187,12 @@ fn both_of_jihlava(text: &str) -> (Railway, SavedView) {
     let from_town = place.put(town, "1", true, &trains::REGIONOVA_TRIO.unit());
     place.put(town, "7", true, &[&trains::KOCOUR, &trains::OPEN_WAGON, &trains::OPEN_WAGON, &trains::OPEN_WAGON]);
     place.put(town, "9", true, &[&trains::FLAT_WAGON; 5]);
-    place.put(main, "2", true, &[&trains::ESO_CESKE_DRAHY, &trains::BPEE, &trains::BPEE]);
+    let to_town = place.put(main, "2", true, &[&trains::ESO_CESKE_DRAHY, &trains::BPEE, &trains::BPEE]);
     let train = [&trains::VECTRON, coach, coach, coach, coach];
     let express = self::place(&mut place.railway, Vec2::new(246.0, -1898.0), true, &train);
     place.send_to_signal(express, main, "S1");
-    // Trains do not wait for each other before a single track, so only one goes over the line at first.
+    // They pass each other on the way.
+    place.send_to_track(to_town, town, "3");
     place.send_to_track(from_town, main, "5b");
     (place.railway, SavedView { focus: Vec2::new(520.0, -640.0), size: 420.0 })
 }
@@ -219,7 +220,7 @@ fn brno(text: &str) -> (Railway, SavedView) {
     place.put(lower, "14", true, &[open, open, flat, flat, open, open]);
     place.put(lower, "26", true, &[&KOCOUR_REBUILT]);
     let local = place.put(lower, "2", true, &REGIONOVA_814.unit());
-    place.put(north, "2", true, &[&ESO_CESKE_DRAHY, coach, coach, coach]);
+    let from_north = place.put(north, "2", true, &[&ESO_CESKE_DRAHY, coach, coach, coach]);
     place.put(north, "6", true, &[&ESO_ORIGINAL, flat, flat, flat, flat, flat]);
     let from_south = place.put(south, "2", false, &[&VECTRON, fast, fast, fast, fast]);
     place.put(south, "711", true, &[&KOCOUR]);
@@ -227,6 +228,7 @@ fn brno(text: &str) -> (Railway, SavedView) {
     place.send_to_track(local, "Brno-Černovice", "1");
     place.send_to_track(from_south, main, "3");
     // By the line for goods trains, which passes that station.
+    place.send_to_track(from_north, main, "2");
     place.send_to_track(goods, south, "604A");
     (place.railway, SavedView { focus: Vec2::new(-700.0, -920.0), size: 500.0 })
 }

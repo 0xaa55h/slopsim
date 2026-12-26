@@ -1,5 +1,6 @@
 //! Finds ways for trains and sets routes ahead of them.
 
+use super::meeting::{DETOUR_FACTOR, DETOUR_METRES};
 use super::power_supply::Supply;
 use super::{Destination, Fleet, Train, Trip, TripKind, TripPlan};
 use crate::math::sum;
@@ -12,9 +13,6 @@ use std::collections::HashSet;
 /// Routes are set this many metres before the train would have to brake for the signal.
 const FORESIGHT: f32 = 500.0;
 const SECONDS_BETWEEN: f32 = 0.5;
-// How much longer a way around taken track may be: this many times, plus metres.
-const DETOUR_FACTOR: f32 = 1.5;
-const DETOUR_METRES: f32 = 500.0;
 const MOST_DETOURS: usize = 8;
 // Trains on two tracks that meet pass each other if the tracks are this far apart.
 const CLEARANCE: f32 = 3.5;
@@ -307,10 +305,17 @@ impl Fleet {
             trip.path.len() > 1 && self.network().signal_at_end(leg[0]).is_some_and(TrackSignal::is_automatic);
         // On its own piece of track there is nothing to lock, unless it needs the direction of a line.
         if leg.len() > 1 || needs_direction {
-            let replaced = self.shunting_routes_along(&leg);
             let usage = self.use_of(trip, &trip.path, 0, false);
+            if !self.may_meet(train, trip, 0, None, &own) {
+                return false;
+            }
+            let leg = self.leg_from(trip, 0);
+            let replaced = self.shunting_routes_along(&leg);
             let mut plan = self.control_mut().replace_with_train_route(&replaced, &leg, &own, usage);
             if !plan.is_valid() && leg.len() > 1 && self.detour(train, trip, 0, None, &own) {
+                if !self.may_meet(train, trip, 0, None, &own) {
+                    return false;
+                }
                 let leg = self.leg_from(trip, 0);
                 let usage = self.use_of(trip, &trip.path, 0, false);
                 plan = self.control_mut().set_train_route(None, &leg, &own, usage);
@@ -373,10 +378,17 @@ impl Fleet {
             return true;
         }
 
+        if !self.may_meet(train, trip, at, Some(signal), &train.segments().collect()) {
+            return false;
+        }
+        let leg = self.leg_from(trip, at + 1);
         let none = HashSet::new();
         let usage = self.use_of(trip, &trip.path, at + 1, true);
         let mut plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
         if !plan.is_valid() && self.detour(train, trip, at, Some(signal), &train.segments().collect()) {
+            if !self.may_meet(train, trip, at, Some(signal), &train.segments().collect()) {
+                return false;
+            }
             let leg = self.leg_from(trip, at + 1);
             let usage = self.use_of(trip, &trip.path, at + 1, true);
             plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
@@ -394,6 +406,37 @@ impl Fleet {
         trip.routes.extend(plan.routes.iter().map(|r| r.id));
         trip.problem = plan.problem;
         is_set
+    }
+
+    /// Whether a train may go on along its next leg without blocking the way of others that come towards it. If it may
+    /// only on another track, its path is changed. Shunting and what the player has allowed are not looked at.
+    fn may_meet(
+        &self,
+        train: &Train,
+        trip: &mut Trip,
+        at: usize,
+        signal: Option<&TrackSignal>,
+        own: &HashSet<i32>,
+    ) -> bool {
+        let start = if signal.is_some() { at + 1 } else { 0 };
+        let oncoming = |trip: &Trip| {
+            if self.use_of(trip, &trip.path, start, signal.is_some()) != RouteUse::Train
+                || signal.is_some_and(|signal| trip.called_on_at == Some(signal.id))
+            {
+                return None;
+            }
+            self.find_oncoming(train, trip, at, start + self.leg_from(trip, start).len() - 1)
+        };
+        let Some(other) = oncoming(trip) else {
+            return true;
+        };
+        let mut around = trip.clone();
+        if self.detour(train, &mut around, at, signal, own) && oncoming(&around).is_none() {
+            *trip = around;
+            return true;
+        }
+        trip.problem = Some(format!("Naproti jede {}", self.train(other).name()));
+        false
     }
 
     /// Goes along with another route, if the destination can be reached from its end.
@@ -509,7 +552,7 @@ impl Fleet {
         self.search([departure.from], is_end, is_blocked)
     }
 
-    fn search(
+    pub(super) fn search(
         &self,
         first: impl IntoIterator<Item = TrackTravel>,
         is_goal: impl Fn(TrackTravel) -> bool,
@@ -519,7 +562,7 @@ impl Fleet {
     }
 
     /// Whether no locomotive of the train would work there, nor could it coast.
-    fn is_dark(&self, train: &Train, travel: TrackTravel) -> bool {
+    pub(super) fn is_dark(&self, train: &Train, travel: TrackTravel) -> bool {
         !self.may_use(train, travel.segment_id)
     }
 
@@ -536,7 +579,7 @@ impl Fleet {
         !own.contains(&segment_id) && self.control().is_taken(segment_id)
     }
 
-    fn is_goal(&self, travel: TrackTravel, destination: &Destination) -> bool {
+    pub(super) fn is_goal(&self, travel: TrackTravel, destination: &Destination) -> bool {
         self.stop_on(travel, destination, 0.0).is_some()
     }
 
