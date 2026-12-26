@@ -13,7 +13,7 @@ use std::f32::consts::TAU;
 const PACE: f32 = 1.1;
 const FADING: f32 = 0.18;
 /// How much of the braking that ends is felt as a jolt.
-const JOLT: f32 = 0.5;
+const JOLT: f32 = 0.25;
 /// Seconds from one vehicle to the next, as couplers have some play.
 const DELAY: f32 = 0.09;
 /// Metres that the ends of a body rise or sink, and that it slides on its bogies, for every m/s². More
@@ -198,7 +198,7 @@ mod tests {
         let stands = (10.0 / 0.7 / FRAME) as usize;
         assert!(felt[..stands - 1].iter().all(|cars| *cars == [0.0; 2]), "they rest while it brakes");
         let back = felt[stands..].iter().map(|cars| cars[0]).fold(0.0, f32::max);
-        assert!((0.2..0.35).contains(&back), "then they are thrown back ({back})");
+        assert!((0.1..0.18).contains(&back), "then they are thrown back ({back})");
         assert!(felt[felt.len() - 60..].iter().all(|cars| cars[0].abs() < 0.01), "and settle");
     }
 
@@ -225,7 +225,7 @@ mod tests {
         let at = |frame: f32, car: usize| brake_to(0.0, frame)[(14.8 / frame).round() as usize - 1][car];
         for car in [0, 1] {
             let (long, short) = (at(0.4, car), at(FRAME, car));
-            assert!((long - short).abs() < 0.03 && short.abs() > 0.02, "{long} and {short}");
+            assert!((long - short).abs() < 0.015 && short.abs() > 0.01, "{long} and {short}");
         }
     }
 }
