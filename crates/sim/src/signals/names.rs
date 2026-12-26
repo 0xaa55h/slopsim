@@ -5,8 +5,9 @@ use super::lines::{Chain, IN_LINE, Lines};
 use super::{SignalType, TrackSignal};
 use crate::math::{Vec2, right_of};
 use crate::tracks::{TrackNetwork, TrackTravel};
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::PI;
 
 /// A name that somebody gave to a track or a station by a place on it, whatever becomes of it.
@@ -29,7 +30,7 @@ const SIDE_BY_SIDE: f32 = 5.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Names {
     signals: BTreeMap<i32, String>,
-    tracks: HashMap<i32, String>,
+    tracks: FxHashMap<i32, String>,
 }
 
 impl Names {
@@ -241,7 +242,7 @@ impl<'a> Namer<'a> {
     fn tracks_before(&self, post: &Post) -> String {
         let network = self.network;
         let mut found: Vec<(f32, &str)> = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut open = vec![post.arrival];
         let ahead = network.heading_of(post.signal);
         while let Some(way) = open.pop() {
@@ -304,7 +305,7 @@ impl<'a> Namer<'a> {
     /// The first letter of the station that trains come from to an entry signal.
     fn neighbour_of(&self, post: &Post) -> Option<char> {
         let network = self.network;
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut way = post.arrival.reversed();
         while seen.insert(way.segment_id) {
             if self.lines.regions[&way.segment_id] != self.lines.regions[&post.arrival.segment_id]
@@ -339,7 +340,7 @@ impl<'a> Namer<'a> {
                 continue;
             }
             let mut way = network.departures(post.signal).first().copied();
-            let (mut seen, mut away) = (HashSet::new(), 0.0);
+            let (mut seen, mut away) = (FxHashSet::default(), 0.0);
             while let Some(on) = way.filter(|on| seen.insert(on.segment_id)) {
                 away += network.length_of(on);
                 if let Some(main) = network.signal_at_end(on).filter(|signal| signal.is_main()) {

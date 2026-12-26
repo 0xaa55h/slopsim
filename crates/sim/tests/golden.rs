@@ -3,10 +3,13 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sim::map::{Clearing, GRASS_SQUARE, Map, Plant, PlantKind, Vegetation, WOOD_SQUARE};
-use sim::math::{Vec2, vec2};
+use sim::math::{Vec2, right_of, vec2};
 use sim::saves::SavedGame;
 use sim::signals::SignalType;
-use sim::tracks::{TrackPosition, TrackTravel, overhead, path_finder};
+use sim::tracks::overhead::{self, OverheadPlans};
+use sim::tracks::{
+    Catenary, TrackAnchor, TrackCurve, TrackEquipment, TrackNetwork, TrackPosition, TrackTravel, path_finder,
+};
 use sim::trains::{BPEE, BREJLOVEC_CESKE_DRAHY, Destination, Fleet, Train, TripKind};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,6 +161,41 @@ struct Hang {
     along: f32,
     holder: f32,
     from_beam: bool,
+}
+
+#[test]
+fn masts_are_the_same_whether_places_are_remembered_or_not() {
+    let mut fleet = load("jihlava_start");
+    let mut plans = OverheadPlans::default();
+    let mut compare = |fleet: &Fleet, what: &str| {
+        assert!(plans.plan(fleet.network()) == overhead::plan(fleet.network()), "{what}");
+    };
+    compare(&fleet, "at first");
+    let ids: Vec<i32> = fleet.network().segments().values().filter(|s| !s.fixed).map(|s| s.id).collect();
+    let bare = TrackEquipment { catenary: Catenary::None, ..TrackEquipment::default() };
+    for (i, id) in ids.iter().step_by(ids.len() / 12).enumerate() {
+        let curve = *fleet.network().curve(*id);
+        match i % 3 {
+            0 => fleet.edit(|network| network.remove(&[*id])),
+            1 => fleet.edit(|network| network.set_equipment(&[*id], bare)),
+            _ => {
+                let start = curve.point_at(curve.length / 2.0) + right_of(curve.heading) * 7.0;
+                let beside = TrackCurve::new(start, curve.heading, 80.0, 0.0);
+                let [from, to] = [beside.start, beside.end()].map(TrackAnchor::free);
+                fleet.edit(|network| {
+                    network.build(from, to, vec![beside], TrackEquipment::default());
+                });
+            }
+        }
+        compare(&fleet, &format!("after change {i}"));
+        if i % 2 == 0 {
+            fleet.edit(TrackNetwork::undo);
+            compare(&fleet, &format!("after undoing change {i}"));
+        }
+    }
+    let platform = *fleet.network().platforms().keys().next().expect("there is one");
+    fleet.edit(|network| network.remove_platform(platform));
+    compare(&fleet, "without a platform");
 }
 
 #[test]

@@ -6,8 +6,9 @@ use crate::math::{Rect, Vec2, min_by_key};
 use crate::signals::{NamedPlace, SignalType, TrackSignal};
 use crate::stations::{Crosswalk, NamedStation, Platform, StationBuilding, next_station_name};
 use imbl::{OrdMap, OrdSet};
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
@@ -239,9 +240,18 @@ pub struct TrackNetwork {
     changes: Vec<NetworkChange>,
     revision: u64,
     // Made when first needed after a change.
-    segments_at: OnceLock<HashMap<i32, Vec<TrackSegment>>>,
-    signals_at: OnceLock<HashMap<i32, Vec<TrackSignal>>>,
+    segments_at: OnceLock<FxHashMap<i32, Vec<TrackSegment>>>,
+    signals_at: OnceLock<FxHashMap<i32, Vec<TrackSignal>>>,
     squares: OnceLock<SegmentSquares>,
+    ends: OnceLock<FxHashMap<TrackTravel, TravelEnd>>,
+}
+
+/// What a train finds at the end of a segment.
+struct TravelEnd {
+    node: i32,
+    /// On which side of the joint it goes on.
+    ahead: bool,
+    onward: Vec<TrackTravel>,
 }
 
 impl TrackNetwork {
@@ -471,8 +481,26 @@ impl TrackNetwork {
 
     /// Every way a train can go on after leaving the end of a segment. Two at a switch, none at an open end.
     pub fn continuations(&self, travel: TrackTravel) -> Vec<TrackTravel> {
-        let node = self.node_at_end(travel);
-        self.segments_on_side(node, is_ahead(node, self.heading_at_end(travel)))
+        self.end_of(travel).onward.clone()
+    }
+
+    fn end_of(&self, travel: TrackTravel) -> &TravelEnd {
+        let ends = self.ends.get_or_init(|| {
+            let mut ends = FxHashMap::default();
+            ends.reserve(2 * self.state.segments.len());
+            for node in self.state.nodes.values() {
+                let sides = [false, true].map(|ahead| self.segments_on_side(node, ahead));
+                for segment in self.segments_at(node.id) {
+                    for forward in [true, false].into_iter().filter(|forward| segment.node_at(*forward) == node.id) {
+                        let travel = TrackTravel::new(segment.id, forward);
+                        let ahead = is_ahead(node, self.heading_at_end(travel));
+                        ends.insert(travel, TravelEnd { node: node.id, ahead, onward: sides[ahead as usize].clone() });
+                    }
+                }
+            }
+            ends
+        });
+        &ends[&travel]
     }
 
     /// The only way on after the end of a segment, if there is exactly one.
@@ -513,9 +541,8 @@ impl TrackNetwork {
 
     /// The signal a train meets on reaching the end of a segment, if one faces it.
     pub fn signal_at_end(&self, travel: TrackTravel) -> Option<&TrackSignal> {
-        let node = self.node_at_end(travel);
-        let ahead = is_ahead(node, self.heading_at_end(travel));
-        self.signals_at(node.id).iter().find(|s| s.ahead == ahead)
+        let end = self.end_of(travel);
+        self.signals_at(end.node).iter().find(|s| s.ahead == end.ahead)
     }
 
     /// Ways on for a train that passes a signal.
@@ -571,7 +598,7 @@ impl TrackNetwork {
     /// Segments that touch a joint, from an index made anew whenever the track has changed.
     pub fn segments_at(&self, node_id: i32) -> &[TrackSegment] {
         let index = self.segments_at.get_or_init(|| {
-            let mut index: HashMap<i32, Vec<TrackSegment>> = HashMap::with_capacity(self.state.nodes.len());
+            let mut index: FxHashMap<i32, Vec<TrackSegment>> = FxHashMap::default();
             for segment in self.state.segments.values() {
                 index.entry(segment.start_node).or_default().push(*segment);
                 if segment.end_node != segment.start_node {
@@ -586,7 +613,7 @@ impl TrackNetwork {
     /// The signals that stand at a joint, one for each direction at most.
     pub fn signals_at(&self, node_id: i32) -> &[TrackSignal] {
         let index = self.signals_at.get_or_init(|| {
-            let mut index: HashMap<i32, Vec<TrackSignal>> = HashMap::new();
+            let mut index: FxHashMap<i32, Vec<TrackSignal>> = FxHashMap::default();
             for signal in self.state.signals.values() {
                 index.entry(signal.node_id).or_default().push(*signal);
             }
@@ -903,6 +930,7 @@ impl TrackNetwork {
         self.segments_at.take();
         self.signals_at.take();
         self.squares.take();
+        self.ends.take();
         &mut self.state
     }
 

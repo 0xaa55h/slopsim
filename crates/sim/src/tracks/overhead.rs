@@ -4,7 +4,9 @@
 use super::nearby::Surroundings;
 use super::{Catenary, TrackAnchor, TrackCurve, TrackNetwork, TrackPosition, TrackSegment, TrackTravel};
 use crate::math::{Vec2, ceil_to_int, direction, lerp, right_of, round_to_int, sum};
-use crate::stations::Crosswalk;
+use crate::stations::{Crosswalk, Platform, StationBuilding};
+use imbl::OrdMap;
+use imbl::ordmap::DiffItem;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Masts in one line across the track, seen from one place along the segment that owns them.
@@ -88,9 +90,66 @@ const CROSSWALK_MARGIN: f32 = 0.6;
 const BARE_ALONG: f32 = 8.0;
 const BARE_ACROSS: f32 = 1.0;
 
+// With more changes than this at once it is as quick to begin anew.
+const MOST_CHANGES: usize = 200;
+
 /// The catenary of every electrified segment.
 pub fn plan(network: &TrackNetwork) -> BTreeMap<i32, OverheadLine> {
-    Planner::new(network).plan_all()
+    OverheadPlans::default().plan(network)
+}
+
+/// Plans the same catenary as [`plan`], but remembers what it found out about each place, and only
+/// looks again where something near has changed.
+#[derive(Default)]
+pub struct OverheadPlans {
+    segments: OrdMap<i32, TrackSegment>,
+    platforms: OrdMap<i32, Platform>,
+    buildings: OrdMap<i32, StationBuilding>,
+    drafts: HashMap<Place, Drafted>,
+}
+
+impl OverheadPlans {
+    pub fn plan(&mut self, network: &TrackNetwork) -> BTreeMap<i32, OverheadLine> {
+        self.forget_changed(network);
+        let mut planner = Planner::new(network);
+        planner.known = std::mem::take(&mut self.drafts);
+        let lines = planner.plan_all();
+        self.drafts = planner.drafts;
+        (self.segments, self.platforms, self.buildings) =
+            (network.segments().clone(), network.platforms().clone(), network.buildings().clone());
+        lines
+    }
+
+    fn forget_changed(&mut self, network: &TrackNetwork) {
+        // Everything on a platform or in a building may change, but these change rarely.
+        if self.platforms != *network.platforms() || self.buildings != *network.buildings() {
+            self.drafts.clear();
+            return;
+        }
+        let mut changed = Vec::new();
+        for change in self.segments.diff(network.segments()) {
+            match change {
+                DiffItem::Add(_, segment) | DiffItem::Remove(_, segment) => changed.push(Surroundings::of(segment)),
+                DiffItem::Update { old, new } => changed.extend([old.1, new.1].map(Surroundings::of)),
+            }
+            if changed.len() > MOST_CHANGES {
+                self.drafts.clear();
+                return;
+            }
+        }
+        self.drafts.retain(|_, drafted| {
+            !changed.iter().any(|segment| segment.may_be_within(drafted.centre, REACH + OUTER_CLEARANCE))
+        });
+    }
+}
+
+/// All that is asked about a place: the segment, how far along it, the sides where signals need a
+/// mast, and the tension.
+type Place = (i32, u32, Vec<i32>, i32);
+
+struct Drafted {
+    centre: Vec2,
+    draft: Option<Draft>,
 }
 
 /// What a signal hung up here for trains with this heading would be fixed to.
@@ -136,6 +195,7 @@ struct Crossing<'a> {
     along: f32,
 }
 
+#[derive(Clone)]
 struct Draft {
     support: WireSupport,
     hangs: Vec<(i32, WireHang)>,
@@ -159,6 +219,9 @@ struct Planner<'a> {
     network: &'a TrackNetwork,
     supports: HashMap<i32, Vec<WireSupport>>,
     hangs: HashMap<i32, Vec<Held>>,
+    /// What was found out by the plan before, and by this one.
+    known: HashMap<Place, Drafted>,
+    drafts: HashMap<Place, Drafted>,
 }
 
 fn is_wired(segment: &TrackSegment) -> bool {
@@ -167,7 +230,7 @@ fn is_wired(segment: &TrackSegment) -> bool {
 
 impl<'a> Planner<'a> {
     fn new(network: &'a TrackNetwork) -> Self {
-        Self { network, supports: HashMap::new(), hangs: HashMap::new() }
+        Self { network, supports: HashMap::new(), hangs: HashMap::new(), known: HashMap::new(), drafts: HashMap::new() }
     }
 
     /// Whether the wire ends here, as no electrified track goes on.
@@ -182,13 +245,12 @@ impl<'a> Planner<'a> {
             && self.network.segments_at(segment.node_at(end)).iter().any(|s| s.equipment.catenary.is_live())
     }
 
-    fn plan_all(mut self) -> BTreeMap<i32, OverheadLine> {
+    fn plan_all(&mut self) -> BTreeMap<i32, OverheadLine> {
         let wired: Vec<&TrackSegment> = self.network.segments().values().filter(|s| is_wired(s)).collect();
         for segment in &wired {
             self.supports.insert(segment.id, Vec::new());
             self.hangs.insert(segment.id, Vec::new());
         }
-        let near: HashMap<i32, Vec<Near>> = wired.iter().map(|s| (s.id, self.near(s))).collect();
 
         // Signals need masts at exact places, free ends nearly so. The rest makes do with what there is.
         let mut signals: HashMap<i32, Vec<f32>> = HashMap::new();
@@ -215,7 +277,7 @@ impl<'a> Planner<'a> {
                 }
                 let at = if end { segment.curve.length } else { 0.0 };
                 let tension = if self.is_free_end(segment, end) { tension_at(end) } else { 0 };
-                let draft = self.draft_at(segment, at, &near[&segment.id], &sides_of(segment, at, headings), tension);
+                let draft = self.draft_once(segment, at, &sides_of(segment, at, headings), tension);
                 self.set(segment, draft);
             }
         }
@@ -233,7 +295,7 @@ impl<'a> Planner<'a> {
                 if let Some(index) = self.nearest_hang(segment.id, at, SHARED_END_WITHIN) {
                     self.tighten(segment.id, index, tension_at(end));
                 } else {
-                    let draft = self.draft_at(segment, at, &near[&segment.id], &[], tension_at(end));
+                    let draft = self.draft_once(segment, at, &[], tension_at(end));
                     self.set(segment, draft);
                 }
             }
@@ -254,7 +316,7 @@ impl<'a> Planner<'a> {
                     if self.is_hung_near(segment, at, spacing_of(&segment.curve) * SHARED_WITHIN) {
                         continue;
                     }
-                    let draft = self.draft_at(segment, at, &near[&id], &[], 0);
+                    let draft = self.draft_once(segment, at, &[], 0);
                     self.set(segment, draft.filter(|d| d.support.has_beam() || !is_gantry));
                 }
             }
@@ -492,6 +554,21 @@ impl<'a> Planner<'a> {
         let itself = near.iter().position(|n| n.segment.id == segment.id).expect("it is near itself");
         near[..=itself].rotate_right(1);
         near
+    }
+
+    /// The same as [`Self::draft_at`], unless that is known already.
+    fn draft_once(&mut self, segment: &TrackSegment, at: f32, signal_sides: &[i32], tension: i32) -> Option<Draft> {
+        let place = (segment.id, at.to_bits(), signal_sides.to_vec(), tension);
+        if let Some(drafted) = self.drafts.get(&place) {
+            return drafted.draft.clone();
+        }
+        let drafted = self.known.remove(&place).unwrap_or_else(|| Drafted {
+            centre: segment.curve.point_at(at),
+            draft: self.draft_at(segment, at, &self.near(segment), signal_sides, tension),
+        });
+        let draft = drafted.draft.clone();
+        self.drafts.insert(place, drafted);
+        draft
     }
 
     /// `signal_sides` are those where a signal needs a mast beside the track, or a beam above.

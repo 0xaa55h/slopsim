@@ -8,7 +8,7 @@ use bevy::prelude::*;
 use imbl::OrdMap;
 use sim::signals::TrackSignal;
 use sim::stations::{Crosswalk, Platform, StationBuilding};
-use sim::tracks::overhead::{self, OverheadLine, SignalMount};
+use sim::tracks::overhead::{OverheadLine, OverheadPlans, SignalMount};
 use sim::tracks::{TrackNetwork, TrackSegment};
 use std::collections::BTreeMap;
 
@@ -71,6 +71,7 @@ fn refresh(
     mut overheads: ResMut<Overheads>,
     mut models: Local<Models>,
     mut planned_for: Local<Option<MastBase>>,
+    mut plans: Local<OverheadPlans>,
 ) {
     let network = railway.network();
     let version = Some(railway.network_version());
@@ -86,7 +87,7 @@ fn refresh(
         return;
     }
     *planned_for = Some(base);
-    overheads.0 = overhead::plan(network);
+    overheads.0 = plans.plan(network);
     models.overheads.show(&mut scenery, overheads.0.values());
 }
 

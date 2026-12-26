@@ -4,7 +4,7 @@
 use super::{SignalType, TrackSignal};
 use crate::math::{Vec2, max_by_key, right_of};
 use crate::tracks::{TrackNetwork, TrackTravel};
-use std::collections::{HashMap, HashSet};
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::f32::consts::PI;
 
 /// Track between switches is a numbered track from this length, or if a signal ends it.
@@ -35,13 +35,13 @@ pub struct Chain {
 /// Every segment, by its line and by the station or open line it is a part of.
 pub struct Lines<'a> {
     network: &'a TrackNetwork,
-    pub courses: HashMap<i32, Course>,
-    pub regions: HashMap<i32, usize>,
+    pub courses: FxHashMap<i32, Course>,
+    pub regions: FxHashMap<i32, usize>,
 }
 
 impl<'a> Lines<'a> {
     pub fn of(network: &'a TrackNetwork) -> Self {
-        let mut lines = Self { network, courses: HashMap::new(), regions: HashMap::new() };
+        let mut lines = Self { network, courses: FxHashMap::default(), regions: FxHashMap::default() };
         lines.find_courses();
         lines.find_regions();
         lines
@@ -62,7 +62,7 @@ impl<'a> Lines<'a> {
                 continue;
             }
             let mut line: Vec<Course> = Vec::new();
-            let mut seen = HashSet::from([*first]);
+            let mut seen = FxHashSet::from_iter([*first]);
             let mut open = vec![Course { onward: TrackTravel::new(*first, true), from: 0.0 }];
             while let Some(course) = open.pop() {
                 let to = course.from + network.length_of(course.onward);
@@ -127,7 +127,7 @@ impl<'a> Lines<'a> {
     pub fn chains_of(&self, segments: &[i32]) -> Vec<Chain> {
         let network = self.network;
         // The next segment on the same track, unless there is a switch or the station ends.
-        let within: HashSet<i32> = segments.iter().copied().collect();
+        let within: FxHashSet<i32> = segments.iter().copied().collect();
         let next = |way: TrackTravel| {
             let next = network.only_continuation(way).filter(|_| !self.is_border(way))?;
             if !within.contains(&next.segment_id) {
@@ -136,7 +136,7 @@ impl<'a> Lines<'a> {
             network.only_continuation(next.reversed()).map(|_| next)
         };
         let mut chains = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         for segment in segments {
             if !seen.insert(*segment) {
                 continue;
@@ -184,7 +184,7 @@ impl<'a> Lines<'a> {
     /// The track that most trains take which go straight on from the entry signals. The left one of two.
     pub fn main_track<'c>(&self, segments: &[i32], tracks: &[&'c Chain]) -> &'c Chain {
         let network = self.network;
-        let mut passed: HashMap<i32, usize> = HashMap::new();
+        let mut passed: FxHashMap<i32, usize> = FxHashMap::default();
         for segment in segments {
             for first in [TrackTravel::new(*segment, true), TrackTravel::new(*segment, false)] {
                 let behind = network.signals_at(network.node_at_end(first.reversed()).id);
@@ -192,7 +192,7 @@ impl<'a> Lines<'a> {
                 if !behind.iter().any(|s| s.kind == SignalType::Entry && Some(s.id) != facing) {
                     continue;
                 }
-                let (mut seen, mut next) = (HashSet::new(), Some(first));
+                let (mut seen, mut next) = (FxHashSet::default(), Some(first));
                 while let Some(way) = next.filter(|way| seen.insert(way.segment_id)) {
                     *passed.entry(way.segment_id).or_default() += 1;
                     let goes_on = !network.signal_at_end(way).is_some_and(TrackSignal::is_main);

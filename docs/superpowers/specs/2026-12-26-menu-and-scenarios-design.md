@@ -59,5 +59,9 @@ where the other one wanted to go.
 ## Speed
 
 Each change of the track had all of it looked through for every mast, name and platform. `TrackNetwork::segments_near`
-finds track by its place instead. A change in Brno took 475 ms and takes 116 ms; most of that is still the catenary, which
-is planned anew as a whole.
+finds track by its place instead. That cut a change in Brno from 475 ms to 116 ms. Now it takes 41 ms:
+
+- `OverheadPlans` remembers what it found out about each place for a mast, and forgets only places near a change. The
+  order of planning is the same, and so is the result; `golden.rs` compares it.
+- The network keeps a table of the ways on from every segment, which names, routes and trains ask for all the time.
+- Signals get their names one frame later than their models.

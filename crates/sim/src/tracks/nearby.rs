@@ -19,7 +19,7 @@ pub struct Surroundings {
 }
 
 impl Surroundings {
-    fn of(segment: &TrackSegment) -> Self {
+    pub(super) fn of(segment: &TrackSegment) -> Self {
         let half = segment.curve.length / 2.0;
         Self { segment_id: segment.id, middle: segment.curve.point_at(half), half }
     }

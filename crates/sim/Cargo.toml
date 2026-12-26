@@ -7,6 +7,7 @@ edition.workspace = true
 [dependencies]
 glam.workspace = true
 imbl = "7.1"
+rustc-hash = "2"
 indexmap = "2"
 serde.workspace = true
 serde_json.workspace = true

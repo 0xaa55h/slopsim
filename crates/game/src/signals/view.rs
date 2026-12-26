@@ -12,6 +12,7 @@ use crate::tones::linear;
 use crate::tracks::overhead_model::{BEAM_BOTTOM, BEAM_DEPTH};
 use crate::tracks::{Ends, Overheads, TracksSystems, place, sweep};
 use bevy::prelude::*;
+use bevy::window::RequestRedraw;
 use glam::Affine3A;
 use sim::math::{min_by_key, right_of};
 use sim::signals::{
@@ -83,15 +84,24 @@ fn show_signals(
     mut flashing: ResMut<Flashing>,
     mut shown: Local<BTreeMap<i32, Shown>>,
     mut built: Local<Built>,
+    mut are_names_due: Local<bool>,
+    mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let (control, network) = (railway.fleet.control(), railway.network());
     let now = (railway.network_version(), railway.control_version());
+    let is_network_same = built.is_some_and(|built| built.0 == now.0);
+    if is_network_same && std::mem::take(&mut *are_names_due) {
+        show_names(control, &mut scenery, &mut shown);
+    }
     if *built == Some(now) {
         return;
     }
     // Trains change routes all the time, but not what signals stand on.
-    if built.is_none_or(|built| built.0 != now.0) || overheads.is_changed() {
-        show_models(control, &overheads, &mut scenery, &mut shown);
+    if !is_network_same || overheads.is_changed() {
+        show_models(network, &overheads, &mut scenery, &mut shown);
+        // To work out all names takes as long as everything else on a large map, so they have a frame of their own.
+        *are_names_due = true;
+        redraw.write(RequestRedraw);
     }
     *built = Some(now);
 
@@ -113,8 +123,7 @@ fn show_signals(
     *flashing = Flashing { slow: count(Lamp::Slow), fast: count(Lamp::Fast) };
 }
 
-fn show_models(control: &Interlocking, overheads: &Overheads, scenery: &mut Scenery, shown: &mut BTreeMap<i32, Shown>) {
-    let network = control.network();
+fn show_models(network: &TrackNetwork, overheads: &Overheads, scenery: &mut Scenery, shown: &mut BTreeMap<i32, Shown>) {
     let mut before = std::mem::take(shown);
     for signal in network.signals().values() {
         let (on_track, heading) = (network.nodes()[&signal.node_id].position, network.heading_of(signal));
@@ -125,7 +134,7 @@ fn show_models(control: &Interlocking, overheads: &Overheads, scenery: &mut Scen
         let mount = overheads.mount_of(network, signal);
         let look = SignalLook::new(signal.kind, signal.speed, mount, room, is_faced);
         let place = place_for(look.model(), room, on_track, heading, ground_height_at(network, foot));
-        let mut now = match before.remove(&signal.id) {
+        let now = match before.remove(&signal.id) {
             Some(same) if (same.look, same.place) == (look, place) => same,
             other => {
                 if let Some(other) = other {
@@ -143,18 +152,24 @@ fn show_models(control: &Interlocking, overheads: &Overheads, scenery: &mut Scen
                 }
             }
         };
-        let name = control.names().signal(signal.id).unwrap_or_default();
-        if now.name != name {
-            if let Some(lettering) = now.lettering.take() {
-                scenery.remove(lettering);
-            }
-            now.lettering = look.lettering(name).map(|lettering| scenery.dress(now.model, lettering));
-            now.name = name.to_owned();
-        }
         shown.insert(signal.id, now);
     }
     for gone in before.into_values() {
         scenery.remove(gone.model);
+    }
+}
+
+fn show_names(control: &Interlocking, scenery: &mut Scenery, shown: &mut BTreeMap<i32, Shown>) {
+    for (id, shown) in shown {
+        let name = control.names().signal(*id).unwrap_or_default();
+        if shown.name == name {
+            continue;
+        }
+        if let Some(lettering) = shown.lettering.take() {
+            scenery.remove(lettering);
+        }
+        shown.lettering = shown.look.lettering(name).map(|lettering| scenery.dress(shown.model, lettering));
+        shown.name = name.to_owned();
     }
 }
 
