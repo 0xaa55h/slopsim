@@ -23,11 +23,13 @@ pub use view::Hint;
 use crate::camera_rig::{CameraRig, CameraRigSystems};
 use crate::clock::Clock;
 use crate::film::{Film, Shot};
+use crate::keys::{Action, Key as Letter, Keys};
 use crate::landscape::Plants;
 use crate::mouse::Mouse;
 use crate::railway::Railway;
 use crate::saves::{FileWish, Saves};
 use crate::scenarios::SCENARIOS;
+use crate::settings::Settings;
 use crate::signals::{ElectricSigns, LimitSigns, foot_of};
 use crate::tracks::{Overheads, TracksSystems};
 use crate::ui::{Interface, Menu, MenuWish};
@@ -528,6 +530,7 @@ fn act(
     mut wishes: ResMut<Wishes>,
     mut interface: ResMut<Interface>,
     (mut clock, mut saves, mut film): (ResMut<Clock>, ResMut<Saves>, ResMut<Film>),
+    mut settings: ResMut<Settings>,
     view: Single<(&mut CameraRig, &Camera)>,
     land: Land,
     (mut redraw, mut exit): (MessageWriter<RequestRedraw>, MessageWriter<AppExit>),
@@ -538,6 +541,12 @@ fn act(
     if interface.menu.is_some() {
         for key in hands.keys.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
             let is_free = !hands.interface.wants_keyboard_input();
+            if let (Some(menu), Some(letter)) = (&mut interface.menu, Letter::pressed(key))
+                && let Some(action) = menu.take_awaited()
+            {
+                settings.keys.assign(action, letter);
+                continue;
+            }
             let mut is_first = || interface.menu.as_mut().is_some_and(|menu| !menu.go_back());
             if key.logical_key == Key::Escape && is_free && is_first() {
                 wishes.push(Wish::Menu(MenuWish::Close));
@@ -565,7 +574,7 @@ fn act(
         return;
     }
     if film.is_on() {
-        direct(&mut film, &mut hands.keys, wishes, &game.fleet, &mut rig);
+        direct(&mut film, &mut hands.keys, &settings.keys, wishes, &game.fleet, &mut rig);
         redraw.write(RequestRedraw);
         return;
     }
@@ -588,10 +597,16 @@ fn act(
             }
             Key::Character(text) => {
                 let letter = text.chars().next().and_then(|letter| letter.to_uppercase().next()).unwrap_or(' ');
-                if let Some(wish) = wish_of_key(letter, is_ctrl, key.repeat, hand, &game.fleet) {
+                let action = settings.keys.action_of(letter).filter(|_| !is_ctrl && !key.repeat);
+                let wish = match action {
+                    Some(action) => wish_of(action, hand, &game.fleet),
+                    None if is_ctrl => wish_with_ctrl(letter, key.repeat),
+                    None => None,
+                };
+                if let Some(wish) = wish {
                     wishes.push(wish);
                     has_acted = true;
-                } else if letter == 'R' && !is_ctrl && !key.repeat {
+                } else if action == Some(Action::Vary) {
                     hand.vary();
                     has_acted = true;
                 }
@@ -702,20 +717,21 @@ fn choose(
 /// Does what the player wants while a film runs.
 fn direct(
     film: &mut Film,
-    keys: &mut MessageReader<KeyboardInput>,
+    pressed: &mut MessageReader<KeyboardInput>,
+    keys: &Keys,
     wishes: Vec<Wish>,
     fleet: &Fleet,
     rig: &mut CameraRig,
 ) {
     let mut is_over = false;
-    for key in keys.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
+    for key in pressed.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
         // By place, as the number row gives letters on a Czech keyboard.
         if let Some(shot) = SHOT_KEYS.iter().position(|code| *code == key.key_code) {
             film.show(Shot::ALL[shot]);
         }
         is_over |= match &key.logical_key {
             Key::Escape => true,
-            Key::Character(text) => text.eq_ignore_ascii_case("k"),
+            Key::Character(text) => text.eq_ignore_ascii_case(&keys.letter(Action::Film).to_string()),
             _ => false,
         };
     }
@@ -734,27 +750,24 @@ fn direct(
     }
 }
 
-fn wish_of_key(letter: char, is_ctrl: bool, is_repeated: bool, tools: &Tools, fleet: &Fleet) -> Option<Wish> {
-    if is_ctrl {
-        return match letter {
-            'Z' => Some(Wish::Undo),
-            'S' if !is_repeated => Some(Wish::File(FileWish::SaveAgain)),
-            _ => None,
-        };
-    }
-    if is_repeated {
-        return None;
-    }
-    let has_engine = matches!(tools.selection.still_in(fleet), Selection::Train(id, _) if fleet.train(id).is_powered());
+/// These are the same whatever keys the player has chosen.
+fn wish_with_ctrl(letter: char, is_repeated: bool) -> Option<Wish> {
     match letter {
-        'F' => Some(Wish::ToggleRoster),
-        'Z' => Some(Wish::ToggleStations),
-        'H' => Some(Wish::ShowNextTunnel),
-        'K' => Some(Wish::Film),
-        _ => {
-            let tool = mode::every_tool().find(|tool| tool.key == letter)?;
-            (!tool.mode.is_errand() || has_engine).then_some(Wish::Toggle(tool.mode))
-        }
+        'Z' => Some(Wish::Undo),
+        'S' if !is_repeated => Some(Wish::File(FileWish::SaveAgain)),
+        _ => None,
+    }
+}
+
+fn wish_of(action: Action, tools: &Tools, fleet: &Fleet) -> Option<Wish> {
+    let has_engine = matches!(tools.selection.still_in(fleet), Selection::Train(id, _) if fleet.train(id).is_powered());
+    match action {
+        Action::ShowRoster => Some(Wish::ToggleRoster),
+        Action::ShowStations => Some(Wish::ToggleStations),
+        Action::ShowNextTunnel => Some(Wish::ShowNextTunnel),
+        Action::Film => Some(Wish::Film),
+        Action::Tool(mode) => (!mode.is_errand() || has_engine).then_some(Wish::Toggle(mode)),
+        _ => None,
     }
 }
 

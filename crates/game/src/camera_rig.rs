@@ -2,7 +2,9 @@
 //! WASD pans, the scroll wheel zooms, Q and E turn the view by 90 degrees.
 
 use crate::film::Film;
+use crate::keys::Action;
 use crate::mouse::Mouse;
+use crate::settings::Settings;
 use crate::ui::Interface;
 use bevy::camera::{Exposure, ScalingMode};
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
@@ -240,6 +242,7 @@ fn steer(
     mut wheel: MessageReader<MouseWheel>,
     time: Res<Time<Real>>,
     (mouse, interface, film, windows): (Res<Mouse>, Res<EguiWantsInput>, Res<Film>, Res<Interface>),
+    settings: Res<Settings>,
     mut rig: Single<&mut CameraRig>,
     mut scrolled: Local<f32>,
     mut was_panning: Local<bool>,
@@ -249,8 +252,9 @@ fn steer(
         return;
     }
     let is_writing = interface.wants_keyboard_input();
-    let axis = |negative, positive| f32::from(keys.pressed(positive)) - f32::from(keys.pressed(negative));
-    let direction = Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyW, KeyCode::KeyS));
+    let hold = |action| f32::from(settings.keys.is_held(action, &keys));
+    let axis = |negative, positive| hold(positive) - hold(negative);
+    let direction = Vec2::new(axis(Action::MoveLeft, Action::MoveRight), axis(Action::MoveUp, Action::MoveDown));
     let is_panning = direction != Vec2::ZERO && !keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     let is_panning = is_panning && !is_writing;
     if is_panning {
@@ -277,10 +281,10 @@ fn steer(
     if is_writing {
         return;
     }
-    if keys.just_pressed(KeyCode::KeyQ) {
+    if settings.keys.is_tapped(Action::TurnLeft, &keys) {
         rig.rotate_quarter(-1);
     }
-    if keys.just_pressed(KeyCode::KeyE) {
+    if settings.keys.is_tapped(Action::TurnRight, &keys) {
         rig.rotate_quarter(1);
     }
 }

@@ -83,7 +83,7 @@ impl SignalTool {
         } else if wish.is_hung && mount == SignalMount::Ground {
             "Kolej nemá trolej, návěstidlo bude stát na zemi"
         } else {
-            "Klepnutím postavíš, R otočí směr"
+            "Klepnutím postavíš, {R} otočí směr"
         };
         hint.into()
     }

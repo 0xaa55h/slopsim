@@ -36,7 +36,7 @@ impl Default for Saves {
 }
 
 /// Where programs of this system keep what belongs to the player.
-fn home_of_data() -> PathBuf {
+pub(crate) fn home_of_data() -> PathBuf {
     let folder = |name: &str| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let known = if cfg!(windows) {
         folder("APPDATA")

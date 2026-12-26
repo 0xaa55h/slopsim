@@ -1,5 +1,7 @@
 //! The tools there are, what they are called and which keys choose them.
 
+use crate::keys::{Action, Keys};
+
 /// What a click on the map does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TrackMode {
@@ -30,12 +32,20 @@ pub struct Tool {
     pub name: &'static str,
     /// As written on the keyboard, not by its place: Z and Y trade places on Czech keyboards.
     pub key: char,
-    pub help: &'static str,
+    help: &'static str,
 }
 
 impl Tool {
-    pub fn tooltip(&self) -> String {
-        format!("{} ({})\n{}", self.name, self.key, self.help)
+    pub fn tooltip(&self, keys: &Keys) -> String {
+        format!("{} ({})\n{}", self.name, self.letter(keys), self.help(keys))
+    }
+
+    pub fn letter(&self, keys: &Keys) -> char {
+        keys.letter(Action::Tool(self.mode))
+    }
+
+    pub fn help(&self, keys: &Keys) -> String {
+        keys.fill_in(self.help)
     }
 }
 
@@ -61,14 +71,14 @@ pub static GROUPS: [Group; 6] = [
                 "lay",
                 "Kolej",
                 'T',
-                "Klepni na začátek a konec, nebo táhni. R změní stranu souběžných kolejí, Ctrl vypne přichytávání.",
+                "Klepni na začátek a konec, nebo táhni. {R} změní stranu souběžných kolejí, Ctrl vypne přichytávání.",
             ),
             tool(
                 TrackMode::Crossover,
                 "crossover",
                 "Spojka",
                 'V',
-                "Klepni mezi dvě rovnoběžné koleje. R zvolí druhou úhlopříčku.",
+                "Klepni mezi dvě rovnoběžné koleje. {R} zvolí druhou úhlopříčku.",
             ),
             tool(TrackMode::Paint, "refit", "Vybavení", 'P', "Klepni na kolej, kterou chceš přestavět."),
         ],
@@ -76,7 +86,7 @@ pub static GROUPS: [Group; 6] = [
     Group {
         icon: "signal",
         caption: "Návěstidla",
-        tools: &[tool(TrackMode::Signal, "signal", "Návěstidla", 'N', "Klepni vedle koleje. R zvolí opačný směr.")],
+        tools: &[tool(TrackMode::Signal, "signal", "Návěstidla", 'N', "Klepni vedle koleje. {R} zvolí opačný směr.")],
     },
     Group {
         icon: "route",
@@ -95,7 +105,7 @@ pub static GROUPS: [Group; 6] = [
     Group {
         icon: "train",
         caption: "Vlaky",
-        tools: &[tool(TrackMode::Train, "train", "Vlaky", 'L', "Slož vlak a klepni na kolej. R ho otočí.")],
+        tools: &[tool(TrackMode::Train, "train", "Vlaky", 'L', "Slož vlak a klepni na kolej. {R} ho otočí.")],
     },
     Group {
         icon: "scenery",
@@ -115,8 +125,14 @@ pub static GROUPS: [Group; 6] = [
                 'M',
                 "Klepni před koleje a za ně, nebo táhni. Nástupiště se u něj samo sníží.",
             ),
-            tool(TrackMode::Building, "building", "Budova", 'I', "Klepni za nástupiště nebo vedle koleje. R ji otočí."),
-            tool(TrackMode::Plant, "tree", "Stromy", 'Y', "Klepni nebo táhni, kde mají růst. R vybere jiný strom."),
+            tool(
+                TrackMode::Building,
+                "building",
+                "Budova",
+                'I',
+                "Klepni za nástupiště nebo vedle koleje. {R} ji otočí.",
+            ),
+            tool(TrackMode::Plant, "tree", "Stromy", 'Y', "Klepni nebo táhni, kde mají růst. {R} vybere jiný strom."),
         ],
     },
     Group {

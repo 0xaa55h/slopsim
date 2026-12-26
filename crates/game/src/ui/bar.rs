@@ -11,6 +11,7 @@ use super::theme::{Face, IVORY, PLATE, SUNKEN, bold_font, text_font};
 use super::widgets::{Button, ROW_HEIGHT, choice, choice_width, column, cut_text, framed, note, row, title, write};
 use super::window::{BAR_HEIGHT, GAP};
 use crate::clock::{Clock, TIME_SPEEDS};
+use crate::keys::{Action, Keys};
 use crate::saves::FileWish;
 use crate::tools::mode::{GROUPS, Tool, every_tool};
 use crate::tools::{Options, Tools, TrackMode, Wish};
@@ -33,6 +34,7 @@ pub struct Bar<'a> {
     pub tools: &'a Tools,
     pub fleet: &'a Fleet,
     pub clock: &'a Clock,
+    pub keys: &'a Keys,
     pub wishes: &'a mut Vec<Wish>,
 }
 
@@ -60,9 +62,9 @@ impl Bar<'_> {
             }
             let (name, tooltip) = match group.tools {
                 // A group of one is that tool.
-                [tool] => (format!("{:?}", tool.mode), tool.tooltip()),
+                [tool] => (format!("{:?}", tool.mode), tool.tooltip(self.keys)),
                 tools => {
-                    let keys: Vec<_> = tools.iter().map(|tool| tool.key.to_string()).collect();
+                    let keys: Vec<_> = tools.iter().map(|tool| tool.letter(self.keys).to_string()).collect();
                     (format!("Open{:?}", tools[0].mode), format!("{} ({})", group.caption, keys.join(", ")))
                 }
             };
@@ -75,25 +77,17 @@ impl Bar<'_> {
 
         let mut right = rect.max.x;
         let is_saving = interface.is_saving();
+        let letter = |action| self.keys.letter(action);
+        let tunnel = format!("Další tunel ({})\nUkáže další tunel na okraji mapy", letter(Action::ShowNextTunnel));
+        let roster = format!("Správce vozů ({})\nVšechny hnací vozy a vagony na mapě", letter(Action::ShowRoster));
+        let stations = format!("Správce stanic ({})\nVšechny stanice a zastávky na mapě", letter(Action::ShowStations));
         for (name, icon, tooltip, is_pressed, wish) in [
             ("ShowMenu", "menu", "Hlavní menu (Esc)", false, Wish::Menu(MenuWish::Open)),
             ("ShowSaves", "save", "Uložit a načíst hru (Ctrl+S)", is_saving, Wish::File(FileWish::ToggleWindow)),
             ("Undo", "undo", "Zpět (Ctrl+Z)", false, Wish::Undo),
-            ("Tunnel", "tunnel", "Další tunel (H)\nUkáže další tunel na okraji mapy", false, Wish::ShowNextTunnel),
-            (
-                "ShowRoster",
-                "fleet",
-                "Správce vozů (F)\nVšechny hnací vozy a vagony na mapě",
-                interface.is_roster_open,
-                Wish::ToggleRoster,
-            ),
-            (
-                "ShowStations",
-                "stations",
-                "Správce stanic (Z)\nVšechny stanice a zastávky na mapě",
-                interface.is_list_of_stations_open,
-                Wish::ToggleStations,
-            ),
+            ("Tunnel", "tunnel", &tunnel, false, Wish::ShowNextTunnel),
+            ("ShowRoster", "fleet", &roster, interface.is_roster_open, Wish::ToggleRoster),
+            ("ShowStations", "stations", &stations, interface.is_list_of_stations_open, Wish::ToggleStations),
         ] {
             let button = Button::icon(name, self.pictures.icon(icon), BUTTON, tooltip).pressed(is_pressed);
             let place = Rect::from_min_size(bevy_egui::egui::pos2(right - full.x, rect.min.y), full);
@@ -140,7 +134,7 @@ impl Bar<'_> {
                 ui.ctx().request_repaint_after(left);
                 news.to_owned()
             }
-            (None, Some(tool)) => tool.help.into(),
+            (None, Some(tool)) => tool.help(self.keys),
             (None, None) => sum_up(self.fleet),
         };
         let galley = cut_text(ui, &text, text_font(), IVORY, room.width());
@@ -171,6 +165,7 @@ fn sum_up(fleet: &Fleet) -> String {
 pub fn show_tray(
     ctx: &Context,
     pictures: &Pictures,
+    keys: &Keys,
     mode: TrackMode,
     options: &mut Options,
     interface: &mut Interface,
@@ -186,7 +181,7 @@ pub fn show_tray(
         framed(ui, Face::raised(PLATE), Margin::same(6), |ui| {
             column(ui, GAP, |ui| {
                 if group.tools.len() > 1 {
-                    show_tabs(ui, pictures, group.tools, mode, wishes);
+                    show_tabs(ui, pictures, keys, group.tools, mode, wishes);
                 }
                 show_offers(ui, mode, options);
                 match mode {
@@ -200,10 +195,10 @@ pub fn show_tray(
     *options != before
 }
 
-fn show_tabs(ui: &mut Ui, pictures: &Pictures, tools: &[Tool], mode: TrackMode, wishes: &mut Vec<Wish>) {
+fn show_tabs(ui: &mut Ui, pictures: &Pictures, keys: &Keys, tools: &[Tool], mode: TrackMode, wishes: &mut Vec<Wish>) {
     row(ui, 1.0, SMALL_BUTTON, |ui| {
         for tool in tools {
-            let (name, tooltip) = (format!("{:?}", tool.mode), tool.tooltip());
+            let (name, tooltip) = (format!("{:?}", tool.mode), tool.tooltip(keys));
             let tab = Button::icon(&name, pictures.icon(tool.icon), SMALL_BUTTON, &tooltip).beside(tool.name);
             if tab.pressed(tool.mode == mode).show(ui).clicked() {
                 wishes.push(Wish::Toggle(tool.mode));

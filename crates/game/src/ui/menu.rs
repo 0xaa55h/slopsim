@@ -5,8 +5,10 @@ use super::pictures::Pictures;
 use super::saves::SavesWindow;
 use super::theme::{Face, INK, IVORY, MUTED, PLATE, WAITING, WINE, bold_font, headline_font, small_font, text_font};
 use super::widgets::{Button, ROW_HEIGHT, Style, column, entry, paragraph, row, title, well, write};
+use crate::keys::{Action, Keys};
 use crate::saves::FileWish;
 use crate::scenarios::{SCENARIOS, SOURCE};
+use crate::settings::{Settings, Shadows};
 use crate::tools::Wish;
 use bevy_egui::egui::{Align2, Area, Context, Id, Margin, Order, Rect, ScrollArea, Sense, Ui, UiBuilder, pos2, vec2};
 use sim::map::Map;
@@ -25,6 +27,12 @@ const LONGEST_SEED: usize = 9;
 const SIZES: [(&str, i32); 3] = [("4 × 4 km", 1024), ("6 × 6 km", 1536), ("8 × 8 km", 2048)];
 const WIRES: [(&str, Catenary); 3] =
     [("25 kV ~", Catenary::Ac25kV), ("3 kV =", Catenary::Dc3kV), ("Bez trolejí", Catenary::None)];
+
+const VOLUMES: [(&str, u32); 5] = [("Vypnuto", 0), ("25 %", 25), ("50 %", 50), ("75 %", 75), ("100 %", 100)];
+const SCREENS: [(&str, bool); 2] = [("Okno", false), ("Celá obrazovka", true)];
+const EDGES: [(&str, bool); 2] = [("Hrubé", false), ("Vyhlazené", true)];
+const SHADOWS: [(&str, Shadows); 3] = [("Žádné", Shadows::None), ("Běžné", Shadows::Usual), ("Jemné", Shadows::Fine)];
+const JOLTS: [(&str, u32); 4] = [("Žádné", 0), ("Slabší", 50), ("Běžné", 100), ("Silnější", 200)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuWish {
@@ -48,6 +56,7 @@ enum Page {
     Load,
     Scenarios,
     Settings,
+    Keys,
 }
 
 impl Page {
@@ -58,6 +67,7 @@ impl Page {
             Self::Load => "Načíst hru",
             Self::Scenarios => "Scénáře",
             Self::Settings => "Nastavení",
+            Self::Keys => "Klávesy",
         }
     }
 }
@@ -70,22 +80,34 @@ pub struct Menu {
     seed: String,
     size: usize,
     wire: usize,
+    /// What the next key is to be for.
+    awaited: Option<Action>,
 }
 
 impl Menu {
     pub fn new(speed_before: Option<u32>) -> Self {
-        Self { page: Page::Home, speed_before, seed: any_seed(), size: 0, wire: 0 }
+        Self { page: Page::Home, speed_before, seed: any_seed(), size: 0, wire: 0, awaited: None }
     }
 
-    /// Returns to the first page, or tells that this is it.
+    /// Leaves a page, or tells that this is the first one.
     pub fn go_back(&mut self) -> bool {
-        std::mem::take(&mut self.page) != Page::Home
+        if self.awaited.take().is_some() {
+            return true;
+        }
+        let before = if self.page == Page::Keys { Page::Settings } else { Page::Home };
+        std::mem::replace(&mut self.page, before) != Page::Home
+    }
+
+    /// What the player wants to press a key for, if there is something. It is only told once.
+    pub fn take_awaited(&mut self) -> Option<Action> {
+        self.awaited.take()
     }
 
     pub(super) fn show(
         &mut self,
         ctx: &Context,
         pictures: &Pictures,
+        settings: &mut Settings,
         saves: &mut Option<SavesWindow>,
         wishes: &mut Vec<Wish>,
     ) {
@@ -112,9 +134,8 @@ impl Menu {
                             Page::New => self.show_new(ui, wishes),
                             Page::Load => show_saved(ui, saves, wishes),
                             Page::Scenarios => show_scenarios(ui, pictures, wishes),
-                            Page::Settings => {
-                                paragraph(ui, "Zatím tu není co nastavit.", text_font(), MUTED, width - 16.0);
-                            }
+                            Page::Settings => self.show_settings(ui, settings),
+                            Page::Keys => self.show_keys(ui, &mut settings.keys),
                         }
                         if self.page != Page::Home {
                             self.show_end(ui);
@@ -183,14 +204,75 @@ impl Menu {
 
     /// What leaving the game would cost, and the way back.
     fn show_end(&mut self, ui: &mut Ui) {
-        if self.speed_before.is_some() && self.page != Page::Settings {
+        if self.speed_before.is_some() && !matches!(self.page, Page::Settings | Page::Keys) {
             let warning = "Rozehraná hra se zahodí, pokud není uložená.";
             paragraph(ui, warning, small_font(), WAITING, ui.available_width());
         }
         if Button::text("MenuBack", "Zpět").tooltip("Zpět (Esc)").show(ui).clicked() {
-            self.page = Page::Home;
+            self.awaited = None;
+            self.go_back();
         }
     }
+
+    fn show_settings(&mut self, ui: &mut Ui, settings: &mut Settings) {
+        choose(ui, "Volume", "Hlasitost", &VOLUMES, &mut settings.volume);
+        choose(ui, "Screen", "Obraz", &SCREENS, &mut settings.is_fullscreen);
+        choose(ui, "Smooth", "Hrany", &EDGES, &mut settings.is_smooth);
+        choose(ui, "Shadows", "Stíny ve filmu", &SHADOWS, &mut settings.shadows);
+        choose(ui, "Jolt", "Cuknutí ve filmu", &JOLTS, &mut settings.jolt);
+        let about =
+            "Vyhlazené hrany a jemné stíny zatěžují grafickou kartu. Vlak při zastavení cukne jen ve filmovém pohledu.";
+        paragraph(ui, about, small_font(), MUTED, ui.available_width());
+        if line(ui, "SettingsKeys", "Klávesy") {
+            self.page = Page::Keys;
+        }
+    }
+
+    /// In two columns.
+    fn show_keys(&mut self, ui: &mut Ui, keys: &mut Keys) {
+        const CAPTION: f32 = 160.0;
+        const KEY: f32 = 36.0;
+        let actions: Vec<_> = Action::all().collect();
+        let rows = actions.len().div_ceil(2);
+        column(ui, 1.0, |ui| {
+            for i in 0..rows {
+                row(ui, 0.0, ROW_HEIGHT, |ui| {
+                    for action in [i, i + rows].into_iter().filter_map(|i| actions.get(i)) {
+                        title(ui, action.name(), CAPTION);
+                        let is_awaited = self.awaited == Some(*action);
+                        let letter = if is_awaited { "?".into() } else { keys.letter(*action).to_string() };
+                        let name = format!("Key{action:?}");
+                        let (_, rect) = ui.allocate_space(vec2(KEY, ROW_HEIGHT));
+                        if Button::text(&name, &letter).pressed(is_awaited).show_at(ui, rect).clicked() {
+                            self.awaited = if is_awaited { None } else { Some(*action) };
+                        }
+                        ui.add_space(16.0);
+                    }
+                });
+            }
+        });
+        let help = if self.awaited.is_some() {
+            "Stiskni písmeno. Esc nechá to dosavadní."
+        } else {
+            "Klepni na písmeno a stiskni jiné. Co ho mělo dosud, dostane to původní."
+        };
+        paragraph(ui, help, small_font(), MUTED, ui.available_width());
+        if Button::text("UsualKeys", "Obnovit výchozí").enabled(*keys != Keys::default()).show(ui).clicked() {
+            (*keys, self.awaited) = (Keys::default(), None);
+        }
+    }
+}
+
+/// Lets the player choose one of these.
+fn choose<T: Copy + PartialEq>(ui: &mut Ui, name: &str, caption: &str, values: &[(&str, T)], chosen: &mut T) {
+    row(ui, GAP, ROW_HEIGHT, |ui| {
+        title(ui, caption, CAPTION_WIDTH);
+        let captions: Vec<_> = values.iter().map(|(caption, _)| *caption).collect();
+        let current = values.iter().position(|(_, value)| value == chosen);
+        if let Some(i) = super::widgets::choice(ui, name, &captions, current, &[]) {
+            *chosen = values[i].1;
+        }
+    });
 }
 
 /// The name of the game, above the first page.
@@ -263,6 +345,10 @@ mod tests {
         menu.page = Page::Scenarios;
         assert!(menu.go_back());
         assert!(!menu.go_back() && menu.page == Page::Home);
+        menu.page = Page::Keys;
+        menu.awaited = Some(Action::Film);
+        assert!(menu.go_back() && menu.page == Page::Keys, "only the key is given up");
+        assert!(menu.go_back() && menu.page == Page::Settings);
     }
 
     #[test]

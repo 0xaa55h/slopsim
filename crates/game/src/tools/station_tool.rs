@@ -130,7 +130,7 @@ impl StationTool {
         let kind = if station.is_some() { "Stanice" } else { "Nová stanice" };
         let name = station.map_or_else(|| next_station_name(network.stations().values()), |s| s.name.clone());
         mark_building(&building, plan.is_valid(), preview);
-        let hint = plan.problem.unwrap_or_else(|| format!("{kind} {name}. Klepnutím postavíš, R otočí"));
+        let hint = plan.problem.unwrap_or_else(|| format!("{kind} {name}. Klepnutím postavíš, {{R}} otočí"));
         preview.ghost = Some(Ghost::Building(building, building.floor(network), name));
         hint
     }

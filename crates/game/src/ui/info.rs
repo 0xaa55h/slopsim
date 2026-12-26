@@ -8,6 +8,7 @@ use super::stations;
 use super::theme::{GOING, IVORY, MUTED, STANDING, WAITING, small_font, text_font};
 use super::widgets::{Button, ROW_HEIGHT, Written, column, cut_text, entry, explain, note, paragraph, row};
 use super::window::Window;
+use crate::keys::{Action, Keys};
 use crate::tools::{Selection, SignalWish, Tools, TrackMode, Wish, distance, metres};
 use bevy_egui::egui::{Color32, Context, Id, Sense, Ui, vec2};
 use sim::math::sum;
@@ -29,6 +30,7 @@ pub struct Info<'a> {
     pub pictures: &'a Pictures,
     pub tools: &'a Tools,
     pub fleet: &'a Fleet,
+    pub keys: &'a Keys,
     pub wishes: &'a mut Vec<Wish>,
 }
 
@@ -215,6 +217,12 @@ impl Info<'_> {
             let button = Button::text("CallOnTrain", "Vjezd na přivolávací návěst").tooltip(&tooltip);
             self.buttons(ui, [(button, Wish::CallOn)]);
         }
+        let with_letter = |text: &str, action| format!("{text} ({})", self.keys.letter(action));
+        let how_to_send =
+            with_letter("Pak klepni na kolej, návěstidlo nebo nástupiště", Action::Tool(TrackMode::Destination));
+        let how_to_couple =
+            with_letter("Pak klepni na stojící vozy. Vlak k nim dojede a zapřáhne je", Action::Tool(TrackMode::Couple));
+        let how_to_film = with_letter("Sleduj vlak kamerou", Action::Film);
         let errand = |name, text, tooltip, mode| {
             let button = Button::text(name, text).tooltip(tooltip);
             (button.pressed(self.tools.mode() == mode).enabled(train.is_powered()), Wish::Toggle(mode))
@@ -222,18 +230,8 @@ impl Info<'_> {
         let can_stop = train.trip().is_some_and(|trip| !trip.is_cancelled);
         let stop = Button::text("StopTrain", "Zrušit cestu").tooltip("Vlak zastaví a uvolní postavené cesty");
         let buttons = [
-            errand(
-                "SendTrain",
-                "Naplánovat cestu",
-                "Pak klepni na kolej, návěstidlo nebo nástupiště (J)",
-                TrackMode::Destination,
-            ),
-            errand(
-                "CoupleTrain",
-                "Zapřáhnout",
-                "Pak klepni na stojící vozy. Vlak k nim dojede a zapřáhne je (U)",
-                TrackMode::Couple,
-            ),
+            errand("SendTrain", "Naplánovat cestu", &how_to_send, TrackMode::Destination),
+            errand("CoupleTrain", "Zapřáhnout", &how_to_couple, TrackMode::Couple),
             (stop.enabled(can_stop), Wish::StopTrain),
         ];
         self.buttons(ui, buttons);
@@ -241,7 +239,7 @@ impl Info<'_> {
             ui,
             [
                 self.magnifier(if car.is_some() { "Ukázat vůz na mapě" } else { "Ukázat vlak na mapě" }),
-                (Button::text("FilmTrain", "Filmový pohled").tooltip("Sleduj vlak kamerou (K)"), Wish::Film),
+                (Button::text("FilmTrain", "Filmový pohled").tooltip(&how_to_film), Wish::Film),
                 (Button::text("RemoveTrain", "Odstranit"), Wish::RemoveSelected),
             ],
         );

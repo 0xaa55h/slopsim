@@ -10,6 +10,7 @@ use crate::camera_rig::{CameraRig, CameraRigSystems};
 use crate::clock::Clock;
 use crate::film::{Film, FilmSystems};
 use crate::railway::Railway;
+use crate::settings::Settings;
 use crate::tracks::to_world;
 use crate::ui::Interface;
 use bevy::prelude::*;
@@ -144,7 +145,7 @@ fn play(
     clock: Res<Clock>,
     time: Res<Time<Real>>,
     rig: Single<&CameraRig>,
-    (film, interface): (Res<Film>, Res<Interface>),
+    (film, interface, settings): (Res<Film>, Res<Interface>, Res<Settings>),
     mut speakers: ResMut<Speakers>,
     mut engines: Local<BTreeMap<i32, Engine>>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -175,7 +176,7 @@ fn play(
         }
         if engine.is_heard {
             // Quieter when the time runs faster, as many trains set off one after another.
-            let gain = ears.hear(place_of(fleet, train), engine.loudness / time_speed.sqrt());
+            let gain = ears.hear(place_of(fleet, train), settings.loudness() * engine.loudness / time_speed.sqrt());
             speakers.change(train.id(), engine.pitch, gain);
             redraw.write(RequestRedraw);
         } else if was_heard {

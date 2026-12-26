@@ -4,6 +4,7 @@ use super::info::describe;
 use super::theme::{IVORY, text_font};
 use super::widgets::{Button, choice, choice_width, cut_text};
 use crate::film::{Film, Shot};
+use crate::keys::{Action, Keys};
 use crate::tools::Wish;
 use bevy_egui::egui::{Align, Area, Color32, Context, Id, LayerId, Layout, Order, Rect, UiBuilder, pos2, vec2};
 use sim::trains::Fleet;
@@ -21,7 +22,7 @@ const SHOTS: [(&str, &str); Shot::ALL.len()] = [
     ("Dron", "Krouží kolem vlaku (6)"),
 ];
 
-pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, wishes: &mut Vec<Wish>) {
+pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, keys: &Keys, wishes: &mut Vec<Wish>) {
     let screen = ctx.content_rect();
     let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("FilmBars")));
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), BAR_HEIGHT));
@@ -40,7 +41,8 @@ pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, wishes: &mut Vec<Wis
         ui.set_min_size(bottom.size());
         let mut ui = ui.new_child(UiBuilder::new().max_rect(row).layout(Layout::left_to_right(Align::Center)));
         ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
-        let leave = Button::text("LeaveFilm", "Zpět do hry").tooltip("Esc nebo K");
+        let tooltip = format!("Esc nebo {}", keys.letter(Action::Film));
+        let leave = Button::text("LeaveFilm", "Zpět do hry").tooltip(&tooltip);
         let room = row.width() - choice_width(&ui, &captions) - leave.width(&ui) - 2.0 * GAP;
         if let Some(train) = film.train().and_then(|id| fleet.trains().get(&id)) {
             let news = format!("{}: {}", train.name(), describe(fleet, train, fleet.distance_left(train)));

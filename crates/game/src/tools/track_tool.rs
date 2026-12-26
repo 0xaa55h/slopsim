@@ -145,7 +145,7 @@ impl TrackTool {
             preview.highlight(*curve, Glow::of(plan.is_valid()));
         }
         let (length, speed) = (plan.length(), plan.speed());
-        plan.problem.unwrap_or_else(|| format!("Spojka {length:.0} m, {speed} km/h. Klepnutím postavíš, R otočí"))
+        plan.problem.unwrap_or_else(|| format!("Spojka {length:.0} m, {speed} km/h. Klepnutím postavíš, {{R}} otočí"))
     }
 }
 

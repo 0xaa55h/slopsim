@@ -8,7 +8,8 @@ use super::widgets::{
     write,
 };
 use super::window::Window;
-use crate::tools::Wish;
+use crate::keys::{Action, Keys};
+use crate::tools::{TrackMode, Wish};
 use bevy_egui::egui::{Align2, Context, Rect, ScrollArea, Ui, vec2};
 use sim::math::sum;
 use sim::trains::{Car, Fleet, Train};
@@ -33,6 +34,7 @@ pub fn show_roster(
     ctx: &Context,
     pictures: &Pictures,
     fleet: &Fleet,
+    keys: &Keys,
     marked: Option<i32>,
     filter: &mut usize,
     wishes: &mut Vec<Wish>,
@@ -49,7 +51,7 @@ pub fn show_roster(
             area.max_height(LIST_HEIGHT).max_width(LIST_WIDTH).show(ui, |ui| {
                 let width = ui.available_width() - 6.0;
                 ui.set_max_width(width);
-                column(ui, 1.0, |ui| list(ui, pictures, fleet, &trains, marked, FILTERS[*filter].1, wishes));
+                column(ui, 1.0, |ui| list(ui, pictures, fleet, keys, &trains, marked, FILTERS[*filter].1, wishes));
             });
         });
         let cars = || trains.iter().flat_map(|train| train.cars());
@@ -64,6 +66,7 @@ fn list(
     ui: &mut Ui,
     pictures: &Pictures,
     fleet: &Fleet,
+    keys: &Keys,
     trains: &[&Train],
     marked: Option<i32>,
     shows: Filter,
@@ -88,8 +91,9 @@ fn list(
     }
     if is_empty {
         let is_any = !trains.is_empty();
-        let hint = "Na mapě zatím nic nestojí. Vlak postavíš nástrojem Vlaky (L).";
-        note(ui, if is_any { "Takové vozy na mapě nejsou." } else { hint });
+        let letter = keys.letter(Action::Tool(TrackMode::Train));
+        let hint = format!("Na mapě zatím nic nestojí. Vlak postavíš nástrojem Vlaky ({letter}).");
+        note(ui, if is_any { "Takové vozy na mapě nejsou." } else { &hint });
     }
 }
 

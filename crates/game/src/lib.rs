@@ -5,6 +5,7 @@ pub mod clock;
 mod daylight;
 pub mod detail;
 pub mod film;
+pub mod keys;
 pub mod landscape;
 pub mod lettering;
 mod lights;
@@ -18,6 +19,7 @@ mod repeated;
 pub mod saves;
 pub mod scenarios;
 pub mod scenery;
+pub mod settings;
 pub mod signals;
 pub mod sound;
 pub mod stations;
@@ -58,7 +60,7 @@ impl Plugin for GamePlugin {
             .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
             .init_resource::<railway::Railway>()
             .init_resource::<scenery::Library>()
-            .add_plugins((repeated::RepeatedPlugin, lights::LightsPlugin))
+            .add_plugins((settings::SettingsPlugin, repeated::RepeatedPlugin, lights::LightsPlugin))
             .init_resource::<paint::Paints>()
             .add_plugins((
                 redraw::RedrawPlugin,

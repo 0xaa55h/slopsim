@@ -12,6 +12,7 @@ use crate::landscape::ghosts_of;
 use crate::model::Part;
 use crate::railway::{Railway, Version};
 use crate::scenery::Scenery;
+use crate::settings::Settings;
 use crate::stations::build_building;
 use crate::tracks::overhead_model::POLE_HEIGHT;
 use crate::tracks::{Ends, TracksSystems, sweep, to_world};
@@ -76,6 +77,7 @@ fn plan(
     (land, film): (Land, Res<Film>),
     mut preview: ResMut<Preview>,
     mut hint: ResMut<Hint>,
+    settings: Res<Settings>,
     mut seen: Local<Option<Seen>>,
 ) {
     if film.is_on() {
@@ -105,7 +107,7 @@ fn plan(
     let mut next = Preview::default();
     let text = mouse.map(|at| tools.preview(fleet, &hands.scene(at, rig, screen, &land), &mut next));
     preview.set_if_neq(next);
-    hint.set_if_neq(Hint { text: text.unwrap_or_default(), mouse: mouse.unwrap_or_default() });
+    hint.set_if_neq(Hint { text: settings.keys.fill_in(&text.unwrap_or_default()), mouse: mouse.unwrap_or_default() });
 }
 
 /// What stands for the ghost in the world.

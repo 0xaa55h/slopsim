@@ -1,6 +1,8 @@
 //! Flat ground. Mirrors a [`TileGrid`] into a texture that the ground shader reads.
 
+use crate::keys::Action;
 use crate::railway::Railway;
+use crate::settings::Settings;
 use crate::textures::{self, TextureKind};
 use crate::ui::Interface;
 use bevy::asset::{RenderAssetUsages, embedded_asset};
@@ -152,9 +154,10 @@ fn toggle_grid(
     keys: Res<ButtonInput<KeyCode>>,
     interface: Res<EguiWantsInput>,
     windows: Res<Interface>,
+    settings: Res<Settings>,
     mut terrain: ResMut<Terrain>,
 ) {
-    if keys.just_pressed(KeyCode::KeyG) && !interface.wants_keyboard_input() && windows.menu.is_none() {
+    if settings.keys.is_tapped(Action::ShowGrid, &keys) && !interface.wants_keyboard_input() && windows.menu.is_none() {
         terrain.is_grid_visible = !terrain.is_grid_visible;
     }
 }

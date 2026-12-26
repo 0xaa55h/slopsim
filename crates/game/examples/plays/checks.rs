@@ -9,8 +9,10 @@ use bevy_egui::EguiManagedTextures;
 use game::camera_rig::{CameraRig, MAX_SIZE, MIN_SIZE};
 use game::clock::Clock;
 use game::film::{Film, Shot};
+use game::keys::Action;
 use game::landscape::Plants;
 use game::railway::Railway;
+use game::settings::{Settings, SettingsFile};
 use game::signals::ElectricSigns;
 use game::terrain::Terrain;
 use game::tools::{Selection, Tools, TrackMode};
@@ -968,8 +970,12 @@ pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
     let is_open = |w: &World| w.resource::<Interface>().menu.is_some();
     let map = |w: &World| *w.resource::<Railway>().map();
     let (railway, _) = game::scenarios::SCENARIOS[0].begin();
+    let file = SettingsFile::at(folder.join("beside").join("settings.json"));
+    let kept = file.clone();
+    let letter = |w: &World, action| w.resource::<Settings>().keys.letter(action);
     let steps = vec![
         act(|w| w.resource_mut::<Interface>().menu = Some(Menu::new(None))),
+        act(|w| w.insert_resource(file)),
         with_rig(|rig| rig.jump_to(Vec2::ZERO, Some(250.0))),
         Wait(1.0),
         shoot("home"),
@@ -990,6 +996,32 @@ pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
         }),
         press("MenuSettings"),
         shoot("settings"),
+        press("Volume2"),
+        press("Smooth0"),
+        press("Jolt0"),
+        press("Shadows2"),
+        shoot("settings_changed"),
+        check("settings are kept at once", move |w| {
+            let settings = w.resource::<Settings>();
+            (settings.volume, settings.jolt, settings.is_smooth) == (50, 0, false) && kept.read() == *settings
+        }),
+        check("and followed", |w| {
+            w.query_filtered::<&Msaa, With<CameraRig>>().single(w).is_ok_and(|msaa| *msaa == Msaa::Off)
+        }),
+        press("SettingsKeys"),
+        press("KeyTool(Lay)"),
+        shoot("keys"),
+        Tap(KeyCode::Escape),
+        check("Escape keeps the key", move |w| {
+            is_seen(w, "UsualKeys") && letter(w, Action::Tool(TrackMode::Lay)) == 'T'
+        }),
+        press("KeyTool(Lay)"),
+        Tap(KeyCode::KeyK),
+        check("another key can be chosen, and swaps with the one that had it", move |w| {
+            letter(w, Action::Tool(TrackMode::Lay)) == 'K' && letter(w, Action::Film) == 'T'
+        }),
+        Tap(KeyCode::Escape),
+        check("from the keys it goes back to the settings", |w| is_seen(w, "SettingsKeys")),
         press("MenuBack"),
         press("MenuScenarios"),
         shoot("scenarios"),
@@ -1006,6 +1038,11 @@ pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
             !is_open(w) && map(w) == Map { tiles: 1536, ..Map::of(12) } && time_speed(w) == 1
         }),
         check("and a line without gaps", |w| network(w).dead_ends().is_empty() && trains(w).trains().is_empty()),
+        Tap(KeyCode::KeyK),
+        check("the chosen key chooses the tool", |w| w.resource::<Tools>().mode() == TrackMode::Lay),
+        shoot("chosen_key"),
+        Tap(KeyCode::KeyK),
+        act(|w| *w.resource_mut::<Settings>() = Settings::default()),
         Tap(KeyCode::KeyH),
         zoom(3),
         Wait(1.5),

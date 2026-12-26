@@ -5,6 +5,7 @@ use game::GamePlugin;
 use game::camera_rig::CameraRig;
 use game::railway::Railway;
 use game::scenarios::SCENARIOS;
+use game::settings::SettingsFile;
 use game::ui::{Interface, Menu};
 use std::process::ExitCode;
 
@@ -44,6 +45,8 @@ fn main() -> ExitCode {
             rig.into_inner().enter(railway.map(), view)
         });
     }
+    let file = SettingsFile::default();
+    app.insert_resource(file.read()).insert_resource(file);
     app.add_plugins(GamePlugin::default()).run();
     ExitCode::SUCCESS
 }

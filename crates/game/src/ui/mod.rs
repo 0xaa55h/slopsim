@@ -28,6 +28,7 @@ use crate::clock::Clock;
 use crate::film::Film;
 use crate::railway::Railway;
 use crate::redraw::{NextFrame, set_alarm};
+use crate::settings::Settings;
 use crate::tools::mode::GROUPS;
 use crate::tools::{Hint, Selection, SignalWish, Tools, TrackMode, Wish, Wishes};
 use bar::Bar;
@@ -189,6 +190,7 @@ fn draw(
     clock: Res<Clock>,
     (hint, film): (Res<Hint>, Res<Film>),
     alarm: Res<Alarm>,
+    mut settings: ResMut<Settings>,
     mut tools: ResMut<Tools>,
     mut interface: ResMut<Interface>,
     mut wishes: ResMut<Wishes>,
@@ -209,15 +211,20 @@ fn draw(
     let fleet = &railway.fleet;
     let mut wanted = Vec::new();
     if let Some(menu) = &mut interface.menu {
-        menu.show(ctx, &pictures, &mut interface.saves, &mut wanted);
+        let mut chosen = settings.clone();
+        menu.show(ctx, &pictures, &mut chosen, &mut interface.saves, &mut wanted);
+        if settings.set_if_neq(chosen) {
+            redraw.write(RequestRedraw);
+        }
         if !wanted.is_empty() {
             wishes.0.append(&mut wanted);
             redraw.write(RequestRedraw);
         }
         return;
     }
+    let keys = &settings.keys;
     if film.is_on() {
-        film::show_film(ctx, &film, fleet, &mut wanted);
+        film::show_film(ctx, &film, fleet, keys, &mut wanted);
         if !wanted.is_empty() {
             wishes.0.append(&mut wanted);
             redraw.write(RequestRedraw);
@@ -226,15 +233,15 @@ fn draw(
     }
     let mode = tools.mode();
     let options = &mut tools.bypass_change_detection().options;
-    if bar::show_tray(ctx, &pictures, mode, options, interface, &mut wanted) {
+    if bar::show_tray(ctx, &pictures, keys, mode, options, interface, &mut wanted) {
         tools.set_changed();
         redraw.write(RequestRedraw);
     }
     let tools = &*tools;
-    Bar { pictures: &pictures, tools, fleet, clock: &clock, wishes: &mut wanted }.show(ctx, interface);
+    Bar { pictures: &pictures, tools, fleet, clock: &clock, keys, wishes: &mut wanted }.show(ctx, interface);
     if interface.is_roster_open {
         let filter = &mut interface.filter;
-        if roster::show_roster(ctx, &pictures, fleet, tools.selected_car(), filter, &mut wanted) {
+        if roster::show_roster(ctx, &pictures, fleet, keys, tools.selected_car(), filter, &mut wanted) {
             interface.is_roster_open = false;
         }
     }
@@ -252,7 +259,7 @@ fn draw(
     } else {
         ctx.data_mut(|data| data.remove::<i32>(Id::new("DiagramOf")));
     }
-    Info { pictures: &pictures, tools, fleet, wishes: &mut wanted }.show(ctx, interface);
+    Info { pictures: &pictures, tools, fleet, keys, wishes: &mut wanted }.show(ctx, interface);
     if tools.selection() == Selection::Nothing {
         interface.shown = None;
     }

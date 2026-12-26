@@ -109,7 +109,7 @@ impl PlantTool {
             (true, 0) => "Tady už není místo".into(),
             (false, 0) => "Překáží kolej, stavba nebo jiný strom".into(),
             (true, _) => format!("Klepnutím nebo tažením zasadíš: {count}"),
-            (false, _) => "Klepnutím zasadíš, R vybere jiný".into(),
+            (false, _) => "Klepnutím zasadíš, {R} vybere jiný".into(),
         }
     }
 }

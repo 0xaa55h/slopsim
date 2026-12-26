@@ -7,8 +7,20 @@ and settings; a new game whose tunnels are joined by a line of two tracks; Jihla
 
 - The game begins with it, over the scenario Jihlava. With a file as argument the game plays that at once.
 - Esc puts away the tool or the selection first, then closes windows, then opens the menu. The game stands still behind it.
-- Settings are an empty page until there is something to set.
 - What was not saved is lost with a new game. The menu says so before.
+
+## Settings
+
+Requested 2026-12-26: volume, quality of the picture, full screen, strength of the jolt, and keys.
+
+- They hold for every game and are kept in `slopsim/settings.json`, beside the folder of saved games. What is missing in
+  the file is as usual; a file that cannot be read counts as none.
+- Everything is followed at once. The first time that edges are changed the ground is gone for 0.7 s, until the shaders
+  are made.
+- Quality is two things: smooth edges, and the shadows, which only films have.
+- `keys.rs` knows which letter does what. All 26 are in use, so a key that is given to something else is swapped. Digits,
+  the space bar, Esc and what is pressed with Ctrl stay as they are.
+- Tools go by the letter. The camera and the grid go by the place of the key, as it is not the same on every keyboard.
 
 ## A new game
 

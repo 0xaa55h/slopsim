@@ -3,7 +3,8 @@
 use super::{Film, FilmSystems, sky::Skies};
 use crate::camera_rig::CameraRig;
 use crate::daylight::{SKY_STRENGTH, Sun};
-use bevy::light::{CascadeShadowConfigBuilder, DirectionalLightShadowMap};
+use crate::settings::{Settings, Shadows};
+use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 
 /// The sky just above the horizon, and far things in the haze.
@@ -15,21 +16,19 @@ const MORE_SKY: f32 = 0.5 / 0.45;
 /// Metres up to which there are shadows, and up to which they are finer.
 const SHADOWS_UP_TO: f32 = 220.0;
 const FINE_UP_TO: f32 = 22.0;
-/// Pixels along each side of the pictures the sun takes of what throws shadows.
-const SHADOW_PIXELS: usize = 2048;
 
 pub struct StagePlugin;
 
 impl Plugin for StagePlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(DirectionalLightShadowMap { size: SHADOW_PIXELS })
-            .add_systems(Update, set_stage.after(FilmSystems));
+        app.add_systems(Update, set_stage.after(FilmSystems));
     }
 }
 
 fn set_stage(
     film: Res<Film>,
     skies: Res<Skies>,
+    settings: Res<Settings>,
     camera: Single<Entity, With<CameraRig>>,
     sun: Single<(Entity, &mut DirectionalLight), With<Sun>>,
     mut ambient: ResMut<GlobalAmbientLight>,
@@ -41,7 +40,7 @@ fn set_stage(
     }
     let (sun, mut light) = sun.into_inner();
     // Seen from this near, things look afloat without shadows.
-    light.shadow_maps_enabled = film.is_on();
+    light.shadow_maps_enabled = film.is_on() && settings.shadows != Shadows::None;
     if let Some(sky) = sky.take() {
         commands.entity(sky).despawn();
         commands.entity(*camera).remove::<DistanceFog>();

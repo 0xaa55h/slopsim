@@ -4,6 +4,7 @@
 use crate::clock::Clock;
 use crate::film::Film;
 use crate::railway::Railway;
+use crate::settings::Settings;
 use bevy::prelude::*;
 use sim::trains::{Car, Train};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -128,7 +129,8 @@ impl Sway {
         self.cars.get(&car.id).map_or(0.0, |spring| spring.felt)
     }
 
-    fn pass<'a>(&mut self, trains: impl Iterator<Item = &'a Train>, seconds: f32) {
+    /// `strength` is how much of the usual jolt is felt.
+    fn pass<'a>(&mut self, trains: impl Iterator<Item = &'a Train>, seconds: f32, strength: f32) {
         let mut present = (HashSet::new(), HashSet::new());
         for train in trains {
             let pull = self.trains.entry(train.id()).or_insert_with(|| Pull::new(train.speed()));
@@ -137,7 +139,8 @@ impl Sway {
             for (i, car) in train.cars().iter().enumerate() {
                 let behind = if train.is_reversed() { train.cars().len() - 1 - i } else { i };
                 let delay = behind as f32 * DELAY;
-                self.cars.entry(car.id).or_default().pass(seconds, pull.jolt(delay, seconds));
+                let jolt = pull.jolt(delay, seconds).map(|(ago, braking)| (ago, braking * strength));
+                self.cars.entry(car.id).or_default().pass(seconds, jolt);
                 present.1.insert(car.id);
             }
         }
@@ -150,6 +153,7 @@ pub fn feel(
     railway: Res<Railway>,
     clock: Res<Clock>,
     film: Res<Film>,
+    settings: Res<Settings>,
     time: Res<Time<Real>>,
     mut game: Local<Option<u64>>,
     mut sway: ResMut<Sway>,
@@ -164,7 +168,7 @@ pub fn feel(
     }
     let seconds = time.delta_secs().min(crate::clock::LONGEST_FRAME) * clock.speed() as f32;
     if seconds > 0.0 {
-        sway.pass(railway.fleet.trains().values(), seconds);
+        sway.pass(railway.fleet.trains().values(), seconds, settings.jolt());
     }
 }
 

@@ -54,9 +54,9 @@ impl TrainTool {
         }
         match fleet.find_missing_supply(place, vehicles) {
             Some(supply) => {
-                format!("Klepnutím postavíš, R otočí. Bez proudu nepojede, potřebuje trolej {supply}")
+                format!("Klepnutím postavíš, {{R}} otočí. Bez proudu nepojede, potřebuje trolej {supply}")
             }
-            None => "Klepnutím postavíš, R otočí".into(),
+            None => "Klepnutím postavíš, {R} otočí".into(),
         }
     }
 }
