@@ -235,3 +235,22 @@ fn saved_games_remember_it() {
     let older: SavedTrip = serde_json::from_value(text).expect("games from before still load");
     assert!(older.kind.is_none() && !older.is_shunting);
 }
+
+/// Once it was past the entry signal, it used to take itself for shunting again, and waited at the shunting signal
+/// for the route it had set past it.
+#[test]
+fn out_of_the_station_it_stays_a_train() {
+    let (mut s, _) = closed();
+    for (x, kind) in [(-750.0, SignalType::Route), (-850.0, SignalType::Shunting), (-980.0, SignalType::Route)] {
+        s.signal(x, 0.0, WEST, kind);
+    }
+    let train = s.put(-450.0, false, &[&ESO]);
+    let there = s.spot(-950.0);
+    let plan = s.send_as(train, &there, TripKind::Shunting);
+    assert!(plan.is_valid(), "{:?}", plan.problem);
+    pass_time(&mut s, 20.0);
+    assert!(x(&s, train) < -600.0 && x(&s, train) > -850.0, "it is at {}", x(&s, train));
+    let text = serde_json::to_string(&s.save()).unwrap();
+    assert!(arrive(&mut s, train, 200.0), "{:?}", problem(&s, train));
+    assert!(text.contains("IsOutside"), "saved games remember it");
+}

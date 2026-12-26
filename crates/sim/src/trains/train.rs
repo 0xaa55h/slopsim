@@ -107,6 +107,8 @@ pub struct Trip {
     pub kind: TripKind,
     /// It has come to the part of its way where it is shunting.
     pub is_shunting: bool,
+    /// It has left a station and not come into another one yet, so it is no shunting there.
+    pub(super) is_outside: bool,
     /// What is left of it, from the segment under the leading end.
     pub path: Vec<TrackTravel>,
     /// Metres along the last segment of the path to where the leading end stops.
@@ -131,6 +133,7 @@ impl Trip {
             destination,
             kind,
             is_shunting: false,
+            is_outside: false,
             path,
             stop,
             problem: None,

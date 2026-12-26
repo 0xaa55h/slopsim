@@ -68,6 +68,8 @@ pub struct SavedTrip {
     pub kind: Option<TripKind>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_shunting: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_outside: bool,
     pub path: Vec<TrackTravel>,
     pub stop: f32,
     pub problem: Option<String>,
@@ -196,6 +198,7 @@ impl Fleet {
             destination: trip.destination.clone(),
             kind: Some(trip.kind).filter(|kind| *kind != known_kind(&trip.destination)),
             is_shunting: trip.is_shunting,
+            is_outside: trip.is_outside,
             path: trip.path.clone(),
             stop: trip.stop,
             problem: trip.problem.clone(),
@@ -246,6 +249,7 @@ impl Fleet {
             };
             let trip = known.trip.map(|trip| Trip {
                 is_shunting: trip.is_shunting,
+                is_outside: trip.is_outside,
                 problem: trip.problem,
                 is_started: trip.is_started,
                 is_cancelled: trip.is_cancelled,

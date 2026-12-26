@@ -106,7 +106,7 @@ impl Fleet {
             return Some("Na trať se neposunuje");
         }
         // Before that it may leave a station, as a train.
-        let from = self.shunting_from(TripKind::Shunting, true, path).unwrap_or(path.len());
+        let from = self.shunting_from(TripKind::Shunting, true, false, path).unwrap_or(path.len());
         let is_passed = borders(network).any(|border| {
             let at = path.iter().skip(from).position(|t| *t == border.travel).map(|i| from + i);
             at.is_some_and(|at| at < last || stop > border.along)
@@ -115,32 +115,43 @@ impl Fleet {
     }
 
     /// The index in a way of the first segment on which a trip is shunting, or none if it is not up to
-    /// the end. `is_shunting` tells whether it is already.
-    fn shunting_from(&self, kind: TripKind, is_shunting: bool, path: &[TrackTravel]) -> Option<usize> {
+    /// the end. `is_shunting` tells whether it is already, `is_outside` whether it has left the station.
+    fn shunting_from(
+        &self,
+        kind: TripKind,
+        is_shunting: bool,
+        mut is_outside: bool,
+        path: &[TrackTravel],
+    ) -> Option<usize> {
         if kind == TripKind::Train {
             return None;
         }
-        let network = self.network();
         let mut from = is_shunting.then_some(0);
-        let mut is_inside = true;
         for (i, pair) in path.windows(2).enumerate() {
-            let facing = network.signal_at_end(pair[0]);
-            let passed = network.signal_at_end(pair[1].reversed());
-            let is_line = |s: &TrackSignal| s.is_automatic();
-            if passed.is_some_and(|s| s.kind == SignalType::Entry || is_line(s)) || facing.is_some_and(is_line) {
-                (from, is_inside) = (None, false);
-            } else if facing.is_some_and(|s| s.kind == SignalType::Entry) {
-                (from, is_inside) = (None, true);
-            } else if is_inside && facing.is_some_and(TrackSignal::is_main) {
+            if let Some(leaves) = self.leaves(pair[0], pair[1]) {
+                (from, is_outside) = (None, leaves);
+            } else if !is_outside && self.network().signal_at_end(pair[0]).is_some_and(TrackSignal::is_main) {
                 from = from.or(Some(i + 1));
             }
         }
         from
     }
 
+    /// Whether going on from one segment to the next leads out of a station, or into one. None if it does neither.
+    pub(super) fn leaves(&self, from: TrackTravel, to: TrackTravel) -> Option<bool> {
+        let facing = self.network().signal_at_end(from);
+        let passed = self.network().signal_at_end(to.reversed());
+        let is_line = |s: &TrackSignal| s.is_automatic();
+        if passed.is_some_and(|s| s.kind == SignalType::Entry || is_line(s)) || facing.is_some_and(is_line) {
+            Some(true)
+        } else {
+            facing.is_some_and(|s| s.kind == SignalType::Entry).then_some(false)
+        }
+    }
+
     /// The same for what is left of a trip.
     pub(super) fn shunting_part(&self, trip: &Trip) -> Option<usize> {
-        self.shunting_from(trip.kind, trip.is_shunting, &trip.path)
+        self.shunting_from(trip.kind, trip.is_shunting, trip.is_outside, &trip.path)
     }
 
     /// Why there is no way to a destination.
@@ -298,8 +309,8 @@ impl Fleet {
     /// Locks the way from where the train stands to the first main signal.
     fn set_off(&mut self, train: &Train, trip: &mut Trip) -> bool {
         let own: HashSet<i32> = train.segments().collect();
-        trip.is_shunting =
-            self.shunting_from(trip.kind, true, &trip.path) == Some(0) && !is_on_line(self.network(), trip.path[0]);
+        trip.is_shunting = self.shunting_from(trip.kind, true, trip.is_outside, &trip.path) == Some(0)
+            && !is_on_line(self.network(), trip.path[0]);
         let leg = self.leg_from(trip, 0);
         let needs_direction =
             trip.path.len() > 1 && self.network().signal_at_end(leg[0]).is_some_and(TrackSignal::is_automatic);
@@ -496,7 +507,7 @@ impl Fleet {
                 return false;
             };
             let path = [kept, &found.travels].concat();
-            let shunting = self.shunting_from(trip.kind, trip.is_shunting, &path);
+            let shunting = self.shunting_from(trip.kind, trip.is_shunting, trip.is_outside, &path);
             leg = leg_from(self.network(), &path, at + 1, shunting).to_vec();
             let usage = self.use_of(trip, &path, if signal.is_some() { at + 1 } else { 0 }, signal.is_some());
             let plan = match signal {
@@ -644,7 +655,7 @@ impl Fleet {
 
     /// How the leg of a way that starts there is to be set, behind a signal or from under the train.
     fn use_of(&self, trip: &Trip, path: &[TrackTravel], start: usize, has_signal: bool) -> RouteUse {
-        let shunting = self.shunting_from(trip.kind, trip.is_shunting, path);
+        let shunting = self.shunting_from(trip.kind, trip.is_shunting, trip.is_outside, path);
         let is_last = start + leg_from(self.network(), path, start, shunting).len() == path.len();
         if shunting.is_some_and(|from| start >= from) {
             return if is_last { RouteUse::Shunting } else { RouteUse::ShuntingThrough };

@@ -258,6 +258,7 @@ impl Fleet {
         while trip.path.len() > 1 && train.front > self.length_of(trip.path[0]) {
             train.front -= self.length_of(trip.path[0]);
             trip.is_shunting = matches!(self.shunting_part(trip), Some(0 | 1));
+            trip.is_outside = self.leaves(trip.path[0], trip.path[1]).unwrap_or(trip.is_outside);
             let signal = self.network().signal_at_end(trip.path[0]);
             trip.path.remove(0);
             match signal {
