@@ -2,8 +2,8 @@ use super::dispatcher::{end_trip, stops};
 use super::driver::Progress;
 use super::train::SwitchLimit;
 use super::{
-    Car, Categories, Destination, GameTime, Order, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan,
-    Vehicle, vehicle_named,
+    Car, Categories, Destination, GameTime, Order, Run, Stance, StopPoint, Timetable, Train, TrainStep, Trip, TripKind,
+    TripPlan, Vehicle, vehicle_named,
 };
 use crate::math::{Vec2, normalized, sum};
 use crate::signals::{Fouled, Interlocking, NamedPlace, TrackSignal};
@@ -26,6 +26,8 @@ pub struct SavedFleet {
     /// Left out as long as it is that of a new game.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time: Option<GameTime>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timetables: Vec<Timetable>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -64,6 +66,8 @@ pub struct SavedTrain {
     pub orders: Vec<Order>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<Run>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,6 +131,7 @@ pub struct Fleet {
     control: Interlocking,
     trains: BTreeMap<i32, Train>,
     pub(super) categories: Categories,
+    pub(super) timetables: BTreeMap<i32, Timetable>,
     time: GameTime,
     next_id: i32,
     next_car: i32,
@@ -146,6 +151,7 @@ impl Fleet {
             control: Interlocking::new(network),
             trains: BTreeMap::new(),
             categories: Categories::default(),
+            timetables: BTreeMap::new(),
             time: GameTime::default(),
             next_id: 1,
             next_car: 1,
@@ -260,6 +266,7 @@ impl Fleet {
             trip: t.trip.as_ref().map(saved_trip),
             orders: t.orders.clone(),
             category: t.category,
+            run: t.run.clone(),
         };
         SavedFleet {
             trains: self.trains.values().map(saved).collect(),
@@ -267,6 +274,7 @@ impl Fleet {
             next_car: self.next_car,
             categories: Some(&self.categories).filter(|list| **list != Categories::default()).cloned(),
             time: Some(self.time).filter(|time| *time != GameTime::default()),
+            timetables: self.timetables.values().cloned().collect(),
         }
     }
 
@@ -282,6 +290,7 @@ impl Fleet {
         self.trains.clear();
         self.categories = saved.categories.unwrap_or_default();
         self.time = saved.time.unwrap_or_default();
+        self.timetables = saved.timetables.into_iter().map(|timetable| (timetable.id, timetable)).collect();
         for known in saved.trains {
             let car = |c: SavedCar| Car {
                 id: c.id,
@@ -322,11 +331,15 @@ impl Fleet {
             train.switches = known.limits.iter().map(|l| SwitchLimit { speed: l.speed, end: l.end }).collect();
             train.trip = trip;
             train.orders = known.orders;
+            train.run = known.run.filter(|run| self.timetables.contains_key(&run.timetable));
             train.category = known.category.filter(|id| self.categories.get(*id).is_some());
             self.trains.insert(train.id, train);
         }
         (self.next_id, self.next_car) = (saved.next_id, saved.next_car);
         self.report();
+        for id in self.trains.keys().copied().collect::<Vec<_>>() {
+            self.plan_legs(id);
+        }
     }
 
     /// Why this train cannot be put here, with its middle at the position, or none if it can.
@@ -593,6 +606,7 @@ impl Fleet {
         if plan.is_valid() {
             self.train_mut(id).orders.clear();
             self.set_out(id, &plan);
+            self.put_aside(id);
         }
         plan
     }
@@ -625,7 +639,9 @@ impl Fleet {
         };
         trip.is_cancelled = true;
         train.orders.clear();
-        if train.speed == 0.0 {
+        let is_standing = train.speed == 0.0;
+        self.put_aside(id);
+        if is_standing {
             self.end(id, None);
         }
     }
@@ -723,12 +739,15 @@ impl Fleet {
             let is_idle = self.trains.values().all(|train| train.trip.is_none());
             let tick = seconds.min(if is_idle { IDLE_TICK } else { LONGEST_TICK });
             seconds -= tick;
-            self.time.pass(tick);
+            let is_next_second = self.time.pass(tick);
             self.control.pass_time(tick);
             for id in self.in_order() {
                 if self.advance_one(id, tick) {
                     moved.insert(id);
                 }
+            }
+            if is_next_second {
+                self.follow_timetables();
             }
         }
         moved.retain(|id| self.trains.contains_key(id));
@@ -740,7 +759,7 @@ impl Fleet {
     }
 
     /// All trains, those that go first before the others.
-    fn in_order(&self) -> Vec<i32> {
+    pub(super) fn in_order(&self) -> Vec<i32> {
         let is_shunting = |train: &Train| train.trip.as_ref().is_some_and(|trip| trip.is_shunting);
         let mut trains: Vec<&Train> = self.trains.values().collect();
         trains.sort_by_cached_key(|train| self.importance(train, is_shunting(train)));
@@ -792,6 +811,7 @@ impl Fleet {
             } else {
                 self.train_mut(id).orders.clear();
             }
+            self.note_end(id, is_there);
         }
         if let Some(target) = target {
             self.couple(id, target);
@@ -899,6 +919,10 @@ impl Fleet {
                 end_trip(&mut self.control, &mut train, None);
                 train.orders.clear();
                 continue;
+            }
+            // Its way may be another one now.
+            if let Some(run) = &mut train.run {
+                run.ahead.clear();
             }
             if let Some(mut trip) = train.trip.take() {
                 self.repair(&train, &mut trip);

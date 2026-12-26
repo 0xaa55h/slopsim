@@ -1,6 +1,6 @@
 //! Lets trains wait for more important ones that need the same track soon.
 
-use super::{Categories, Fleet, Role, Train, Trip, VehicleKind};
+use super::{Categories, Fleet, Role, Timetable, Train, Trip, VehicleKind};
 use std::collections::{HashMap, HashSet};
 
 /// Seconds between a train that has cleared some track and a more important one that comes there.
@@ -35,6 +35,10 @@ impl Fleet {
             for train in self.trains_mut().filter(|train| train.category == Some(id)) {
                 train.category = None;
             }
+            let usual = self.categories.of_role(Role::Passenger);
+            for timetable in self.timetables.values_mut().filter(|timetable| timetable.category == id) {
+                timetable.category = usual;
+            }
         }
         is_gone
     }
@@ -44,23 +48,34 @@ impl Fleet {
         self.train_mut(id).category = category.filter(|category| self.categories.get(*category).is_some());
     }
 
-    /// The category of a train while it does not shunt.
+    /// The category of a train while it does not shunt: that of its timetable, or its own.
     pub fn category_of(&self, train: &Train) -> i32 {
-        train.category.unwrap_or_else(|| self.categories.of_role(role_of(train)))
+        let given = self.run_of(train).map(|(timetable, ..)| timetable.category).or(train.category);
+        given.unwrap_or_else(|| self.categories.of_role(role_of(train)))
     }
 
-    /// What a train is called: by its category if the player has given it one.
+    /// What a train is called: by its timetable, or by its category if the player has given it one.
     pub fn name_of(&self, train: &Train) -> String {
+        if let Some((timetable, ..)) = self.run_of(train) {
+            return self.name_of_timetable(timetable);
+        }
         let category = train.category.filter(|_| train.is_powered()).and_then(|id| self.categories.get(id));
         category.map_or_else(|| train.name(), |category| format!("{} {}", category.name, train.id))
     }
 
-    /// Smaller for those that go first: by category, then the faster ones (SŽ D1, article 285). Shunting is all alike.
-    pub(super) fn importance(&self, train: &Train, is_shunting: bool) -> (usize, i32) {
+    /// Such as R 660.
+    pub fn name_of_timetable(&self, timetable: &Timetable) -> String {
+        let category = self.categories.get(timetable.category).map_or("?", |category| &category.name);
+        format!("{category} {}", timetable.number)
+    }
+
+    /// Smaller for those that go first: by category, then the faster ones, then those with more delay in minutes
+    /// (SŽ D1, article 285). Shunting is all alike.
+    pub(super) fn importance(&self, train: &Train, is_shunting: bool) -> (usize, i32, i64) {
         if is_shunting {
-            (self.categories.rank(self.categories.of_role(Role::Shunting)), 0)
+            (self.categories.rank(self.categories.of_role(Role::Shunting)), 0, 0)
         } else {
-            (self.categories.rank(self.category_of(train)), -train.top_speed())
+            (self.categories.rank(self.category_of(train)), -train.top_speed(), -self.delay_of(train).unwrap_or(0) / 60)
         }
     }
 
@@ -137,7 +152,7 @@ impl Fleet {
 }
 
 /// What a train is by its vehicles.
-fn role_of(train: &Train) -> Role {
+pub(super) fn role_of(train: &Train) -> Role {
     let is_engine = |kind: VehicleKind| matches!(kind, VehicleKind::Electric | VehicleKind::Diesel);
     if train.vehicles().any(|vehicle| vehicle.kind == VehicleKind::Freight) {
         Role::Freight

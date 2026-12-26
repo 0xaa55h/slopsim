@@ -90,6 +90,7 @@ impl Fleet {
             self.set_out(id, &plan);
         }
         self.train_mut(id).orders = orders;
+        self.put_aside(id);
         true
     }
 
@@ -151,7 +152,7 @@ impl Fleet {
     }
 
     /// A train as it will stand at the end of a way.
-    fn after(&self, train: &Train, path: &[TrackTravel], stop: f32, reverses: bool) -> Train {
+    pub(super) fn after(&self, train: &Train, path: &[TrackTravel], stop: f32, reverses: bool) -> Train {
         let mut train = train.clone();
         (train.trip, train.speed, train.brakes) = (None, 0.0, 0.0);
         train.orders.clear();

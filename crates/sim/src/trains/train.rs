@@ -1,4 +1,4 @@
-use super::{Destination, Order, Vehicle, VehicleKind};
+use super::{Destination, Order, Run, Vehicle, VehicleKind};
 use crate::math::{Vec2, sum};
 use crate::signals::{RouteId, slower};
 use crate::tracks::TrackTravel;
@@ -183,6 +183,8 @@ pub struct Train {
     pub(super) orders: Vec<Order>,
     /// The one the player has given it. Without it goes by its vehicles.
     pub(super) category: Option<i32>,
+    /// How far it has got with its timetable, if it has one.
+    pub(super) run: Option<Run>,
     pub(super) driven: f32,
     pub(super) driving_time: f32,
     pub(super) notice: Option<String>,
@@ -312,6 +314,10 @@ impl Train {
     /// The category the player has given it.
     pub fn category(&self) -> Option<i32> {
         self.category
+    }
+
+    pub fn run(&self) -> Option<&Run> {
+        self.run.as_ref()
     }
 
     /// Metres driven since it was placed.

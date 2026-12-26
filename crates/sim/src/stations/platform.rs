@@ -195,6 +195,12 @@ impl Platform {
         None
     }
 
+    /// Whether a place in the middle of a track is at one of its edges.
+    pub fn is_beside(&self, track: Vec2) -> bool {
+        const MARGIN: f32 = 1.0;
+        self.locate(track, self.edge + MARGIN).is_some()
+    }
+
     pub fn has(&self, point: Vec2) -> bool {
         self.locate(point, 0.0).is_some()
     }

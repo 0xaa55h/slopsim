@@ -1,6 +1,7 @@
 //! Trains that come towards each other on lines with a single track.
 
 use crate::station::*;
+use sim::map::Map;
 use sim::math::vec2;
 use sim::signals::{SignalType, TrackSignal};
 use sim::tracks::TrackPosition;
@@ -9,16 +10,19 @@ use sim::trains::{Destination, Fleet, Vehicle};
 const LONG: f32 = 900.0;
 
 /// Stations on one line from west to east, this far apart. Each has a straight track and a loop on the +Z side.
-struct Line {
-    fleet: Fleet,
-    stations: Vec<f32>,
+pub struct Line {
+    pub fleet: Fleet,
+    pub stations: Vec<f32>,
 }
 
 impl Line {
-    fn new(count: usize) -> Self {
+    pub fn new(count: usize) -> Self {
         let stations: Vec<f32> = (0..count).map(|i| (i as f32 - (count - 1) as f32 / 2.0) * 1300.0).collect();
         let mut fleet = Fleet::default();
         let (first, last) = (stations[0], stations[count - 1]);
+        if count > 3 {
+            fleet.edit(|n| n.set_map(Map { tiles: Map::MOST_TILES, ..Map::default() }));
+        }
         fleet.edit(|n| lay(n, vec2(first - 450.0, 0.0), vec2(last + 450.0, 0.0)));
         for x in &stations {
             for (from, to) in
@@ -46,12 +50,12 @@ impl Line {
     }
 
     /// The loop is one long bend, 29 to 59 m from the straight track.
-    fn track(&self, x: f32, is_loop: bool) -> TrackPosition {
+    pub fn track(&self, x: f32, is_loop: bool) -> TrackPosition {
         let (z, within) = if is_loop { (45.0, 25.0) } else { (0.0, 1.0) };
         self.fleet.network().find(vec2(x, z), within).expect("there is track")
     }
 
-    fn put(&mut self, station: usize, is_loop: bool, east: bool, vehicles: &[Vehicle]) -> i32 {
+    pub fn put(&mut self, station: usize, is_loop: bool, east: bool, vehicles: &[Vehicle]) -> i32 {
         let place = self.track(self.stations[station], is_loop);
         put(&mut self.fleet, place, east, vehicles)
     }

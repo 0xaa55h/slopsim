@@ -71,6 +71,15 @@ impl Destination {
         }
         None
     }
+
+    /// The stops of a train of this length in the middle of a platform, on each side that has a track.
+    pub(super) fn along(network: &TrackNetwork, platform: &Platform, train_length: f32) -> Vec<Self> {
+        let middle = platform.length() / 2.0;
+        [false, true]
+            .into_iter()
+            .filter_map(|is_far| edge_at(network, platform, is_far, middle, train_length))
+            .collect()
+    }
 }
 
 fn along_edge(
@@ -86,6 +95,18 @@ fn along_edge(
     if length - train_length >= ROOM_TO_CHOOSE {
         middle = min_by_key([middle, half, length - half], |m| (m - along).abs()).expect("there are three");
     }
+    edge_at(network, platform, is_far, middle, train_length)
+}
+
+/// With the middle of the train at a place along the platform.
+fn edge_at(
+    network: &TrackNetwork,
+    platform: &Platform,
+    is_far: bool,
+    middle: f32,
+    train_length: f32,
+) -> Option<Destination> {
+    let (half, length) = (train_length / 2.0, platform.length());
     let mut stops = Vec::new();
     for way in [1.0, -1.0] {
         let front = (middle + way * half).clamp(0.0, length);

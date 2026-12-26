@@ -13,6 +13,7 @@ use std::collections::HashSet;
 /// Routes are set this many metres before the train would have to brake for the signal.
 const FORESIGHT: f32 = 500.0;
 const SECONDS_BETWEEN: f32 = 0.5;
+const SECONDS_WAITING: f32 = 3.0;
 const MOST_DETOURS: usize = 8;
 // Trains on two tracks that meet pass each other if the tracks are this far apart.
 const CLEARANCE: f32 = 3.5;
@@ -216,7 +217,9 @@ impl Fleet {
         if trip.is_cancelled || trip.until_dispatch > 0.0 {
             return;
         }
-        trip.until_dispatch = SECONDS_BETWEEN;
+        // With timetables there is more to look at, and no hurry for one that waits anyway.
+        let is_waiting = train.speed == 0.0 && trip.problem.is_some() && !self.timetables.is_empty();
+        trip.until_dispatch = if is_waiting { SECONDS_WAITING } else { SECONDS_BETWEEN };
         (trip.problem, trip.gives_way) = (None, false);
         trip.may_call_on_at = None;
         if !trip.is_started && !self.set_off(train, trip) {

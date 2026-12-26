@@ -18,6 +18,7 @@ mod station_areas;
 mod stations;
 mod tile_grid;
 mod time;
+mod timetables;
 mod tracks;
 mod trains;
 mod trips;
