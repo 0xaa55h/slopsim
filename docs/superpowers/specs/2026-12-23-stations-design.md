@@ -6,7 +6,7 @@ roof, old gravel ones, buffer stops at dead ends, and crosswalks over the tracks
 ## Platforms
 
 - Two clicks beside a track, or dragging along it. The platform follows joints, curves and
-  branches of up to 400 m. It lies on the side of the first click.
+  branches. There is no greatest length (it was 400 m until 2026-12-25). It lies on the side of the first click.
 - **Modern:** paved, 550 mm above the rails, yellow line, tactile strips. The roof is the V shape of Brno.
   **Old:** gravel behind concrete blocks, 250 mm above the rails.
 - **Width:** by default it fills the room up to the next track, or is 4 m (old: 3 m) where there is none.

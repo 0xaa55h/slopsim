@@ -289,8 +289,9 @@ pub fn roof_edge(middle: f32) -> f32 {
 fn bounds_of(path: &[TrackCurve], reach: f32) -> Rect {
     let mut bounds = Rect { position: path.first().map_or(Vec2::ZERO, |c| c.start), size: Vec2::ZERO };
     for curve in path {
-        for i in 0..=10 {
-            bounds = bounds.expand(curve.point_at(curve.length * i as f32 / 10.0));
+        let steps = ceil_to_int(curve.length / 40.0).max(10);
+        for i in 0..=steps {
+            bounds = bounds.expand(curve.point_at(curve.length * i as f32 / steps as f32));
         }
     }
     bounds.grow(reach + 1.0)

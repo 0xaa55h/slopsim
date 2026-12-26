@@ -39,6 +39,23 @@ fn add(network: &mut TrackNetwork, from: Vec2, to: Vec2, side: f32, wish: Platfo
 }
 
 #[test]
+fn platforms_of_any_length() {
+    let mut network = TrackNetwork::new();
+    for z in [0.0, 10.0] {
+        for x in [-1800.0, -600.0, 600.0] {
+            lay(&mut network, vec2(x, z), vec2(x + 1200.0, z));
+        }
+    }
+    let planned = plan(&network, vec2(-1700.0, 0.0), vec2(1700.0, 3.0), 1.0, PlatformWish { has_roof: true, ..MODERN });
+    assert!(planned.is_valid() && planned.is_island, "{:?}", planned.problem);
+    let platform = network.add_platform(planned.platform.expect("it is valid"));
+    assert!((platform.length() - 3400.0).abs() < 0.5, "{} m", platform.length());
+    assert!([-1690.0, 0.0, 1690.0].iter().all(|x| platform.has(vec2(*x, 3.0))));
+    let stop = Destination::at_platform(&network, vec2(1500.0, 3.0), None, 500.0).expect("it is on the platform");
+    assert!(!stop.stops.is_empty(), "trains stop there");
+}
+
+#[test]
 fn edges_of_islands() {
     // The second track comes nearer by a metre, as after a bend.
     let mut uneven = lines(&[0.0]);

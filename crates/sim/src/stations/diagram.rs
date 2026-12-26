@@ -1,7 +1,7 @@
 //! Draws a station the way a dispatcher's panel does: its tracks are straight and lie above each other in their order, ladders
 //! are slanted, and lengths are squeezed. The line goes from the left to the right.
 
-use crate::math::{Vec2, right_of, vec2};
+use crate::math::{Vec2, ceil_to_int, right_of, vec2};
 use crate::signals::Names;
 use crate::signals::lines::{Chain, IN_LINE, Lines};
 use crate::tracks::{TrackNetwork, TrackTravel};
@@ -118,8 +118,9 @@ pub(super) fn draw(
     for id in platforms {
         let platform = &network.platforms()[id];
         let mut span: BTreeMap<usize, (f32, f32)> = BTreeMap::new();
-        for step in 0..=20 {
-            let (curve, at) = platform.curve_at(platform.length() * step as f32 / 20.0);
+        let steps = ceil_to_int(platform.length() / 20.0).max(20);
+        for step in 0..=steps {
+            let (curve, at) = platform.curve_at(platform.length() * step as f32 / steps as f32);
             let Some(track) = network.find(curve.point_at(at), 3.0) else { continue };
             let Some((chain, before, after)) = found.get(&track.segment_id) else { continue };
             let is_forward = lines.courses[&track.segment_id].onward.forward;

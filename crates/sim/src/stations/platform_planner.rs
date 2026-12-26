@@ -1,10 +1,10 @@
 //! Finds the shape of a platform along a track, from where the player began to where the mouse is.
 
 use super::{Platform, StationStyle, named_station, station_near};
-use crate::math::{Vec2, ceil_to_int, least, most, right_of, sum};
+use crate::math::{Vec2, ceil_to_int, least, min_by_key, most, right_of, sum};
 use crate::tile_grid::TileGrid;
 use crate::tracks::{Catenary, TrackCurve, TrackNetwork, TrackPosition, TrackTravel};
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 /// A platform to build, if there is no problem. What there is of it can be shown in any case.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,7 +35,6 @@ pub struct PlatformWish {
 }
 
 pub const MIN_LENGTH: f32 = 10.0;
-pub const MAX_LENGTH: f32 = 400.0;
 
 const SAMPLE_STEP: f32 = 3.0;
 // Tracks further apart than this do not share a platform.
@@ -133,12 +132,12 @@ struct Step {
 }
 
 /// The way along the tracks that ends nearest to the mouse. The mouse may well be closer to
-/// another track, so only what can be reached from the start counts.
+/// another track, so only what can be reached from the start counts. Of ways to the same place it is the shortest.
 fn follow(network: &TrackNetwork, start: TrackPosition, mouse: Vec2) -> Way {
     let mut best = Way::default();
-    let mut nearest = f32::INFINITY;
+    let (mut nearest, mut shortest) = (f32::INFINITY, f32::INFINITY);
     let mut seen = HashSet::new();
-    let mut open: VecDeque<Step> = [true, false]
+    let mut open: Vec<Step> = [true, false]
         .into_iter()
         .map(|forward| Step {
             travel: TrackTravel::new(start.segment_id, forward),
@@ -147,15 +146,15 @@ fn follow(network: &TrackNetwork, start: TrackPosition, mouse: Vec2) -> Way {
             length: 0.0,
         })
         .collect();
-    while let Some(Step { travel, before, mut segments, length }) = open.pop_front() {
+    while let Some(next) = min_by_key(0..open.len(), |i| open[*i].length) {
+        let Step { travel, before, mut segments, length } = open.remove(next);
         if !seen.insert(travel) {
             continue;
         }
         let whole = network.curve(travel.segment_id);
         let from = if segments.is_empty() { travel.along(whole.length, start.distance) } else { 0.0 };
         let curve = if travel.forward { *whole } else { whole.reversed() };
-        let to = curve.length.min(from + MAX_LENGTH - length);
-        let along = curve.closest_distance(mouse).min(to).max(from);
+        let along = curve.closest_distance(mouse).max(from);
         let distance = curve.point_at(along).distance(mouse);
         segments.push(travel.segment_id);
         let up_to = |end: f32| {
@@ -165,15 +164,13 @@ fn follow(network: &TrackNetwork, start: TrackPosition, mouse: Vec2) -> Way {
             }
             path
         };
-        if distance < nearest - 0.01 {
-            nearest = distance;
+        let reached = length + along - from;
+        if distance < nearest - 0.01 || (distance < nearest + 0.01 && reached < shortest) {
+            (nearest, shortest) = (distance, reached);
             best = Way { path: up_to(along), segments: segments.iter().copied().collect() };
         }
-        if to < curve.length {
-            continue;
-        }
         for next in network.continuations(travel) {
-            open.push_back(Step {
+            open.push(Step {
                 travel: next,
                 before: up_to(curve.length),
                 segments: segments.clone(),
@@ -197,13 +194,21 @@ fn measure(
     let line = Platform::new(path.to_vec(), side, 1.0, None, wish.style);
     let (edge, length) = (line.edge(), line.length());
     let steps = ceil_to_int(length / SAMPLE_STEP).max(1);
+    // Where the middle of each other curve is, and how far from there it may be in the way. A long platform has many
+    // samples and a large station many curves.
+    let others: Vec<(&TrackCurve, Vec2, f32)> = network
+        .segments()
+        .values()
+        .filter(|s| !own.contains(&s.id))
+        .map(|s| (&s.curve, s.curve.point_at(s.curve.length / 2.0), s.curve.length / 2.0 + WIDEST_ISLAND + 2.0 * edge))
+        .collect();
     let rooms: Vec<(f32, bool)> = (0..=steps)
         .map(|i| {
             let (curve, along) = line.curve_at(length * i as f32 / steps as f32);
             let heading = curve.heading_at(along);
             let centre = curve.point_at(along);
             let outward = right_of(heading) * side as f32;
-            let (room, is_track) = room_beside(network, centre, outward, edge, own);
+            let (room, is_track) = room_beside(network, centre, outward, edge, &others);
             let is_parallel = is_track
                 && network
                     .find(centre + outward * (2.0 * edge + room), edge)
@@ -230,13 +235,19 @@ fn measure(
 }
 
 /// Metres from the edge to whatever is in the way on that side, and whether that is a track.
-fn room_beside(network: &TrackNetwork, centre: Vec2, outward: Vec2, edge: f32, own: &HashSet<i32>) -> (f32, bool) {
+fn room_beside(
+    network: &TrackNetwork,
+    centre: Vec2,
+    outward: Vec2,
+    edge: f32,
+    others: &[(&TrackCurve, Vec2, f32)],
+) -> (f32, bool) {
     const STEP: f32 = 0.25;
-    let near: Vec<&TrackCurve> = network
-        .segments()
-        .values()
-        .filter(|s| !own.contains(&s.id) && s.curve.may_be_within(centre, WIDEST_ISLAND + 2.0 * edge))
-        .map(|s| &s.curve)
+    let near: Vec<&TrackCurve> = others
+        .iter()
+        .filter(|(_, middle, within)| centre.distance_squared(*middle) <= within * within)
+        .map(|(curve, ..)| *curve)
+        .filter(|curve| curve.distance_to(centre) <= WIDEST_ISLAND + 2.0 * edge)
         .collect();
     let is_by_track = |across: f32| {
         let point = centre + outward * (edge + across);

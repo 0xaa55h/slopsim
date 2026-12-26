@@ -730,6 +730,22 @@ mod tests {
     }
 
     #[test]
+    fn a_very_long_platform_is_whole() {
+        let path = vec![TrackCurve::new(Vec2::ZERO, 0.0, 3400.0, 0.0)];
+        let mut platform = Platform::new(path, 1, 5.0, None, StationStyle::Modern);
+        platform.has_roof = true;
+        let far = FarSide { tracks: vec![Vec2::new(0.0, 3400.0)], doors: Vec::new() };
+        let look = PlatformLook { platform, dips: Vec::new(), far, station: "Žďár".into() };
+        for part in look.build() {
+            let Look::Own(paint, shape) = part.look else { panic!("it stands in one place") };
+            check_faces(&format!("{paint:?}"), &shape);
+            if paint == Paint::Paving {
+                assert!(shape.bounds().max().x - shape.bounds().min().x > 3399.0);
+            }
+        }
+    }
+
+    #[test]
     fn numbers_are_written_as_the_romans_did() {
         assert_eq!([1, 4, 9, 14, 40, 49].map(roman), ["I", "IV", "IX", "XIV", "XL", "XLIX"]);
     }
