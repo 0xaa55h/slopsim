@@ -8,6 +8,7 @@ mod laying;
 mod naming;
 mod orders;
 mod power;
+mod precedence;
 mod saves;
 mod shunting;
 mod signals;

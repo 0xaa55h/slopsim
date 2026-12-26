@@ -171,7 +171,7 @@ fn show_train(ui: &mut Ui, fleet: &Fleet, train: &Train, is_coming: bool, wishes
     let name = format!("StationTrain{}", train.id());
     let (rect, is_clicked, ink) = line(ui, &name, "Klepnutím vlak vybereš a ukážeš na mapě");
     let (left, right) = rect.split_left_right_at_x(rect.min.x + NAME);
-    let title = cut_text(ui, &train.name(), text_font(), ink(IVORY), NAME - 6.0);
+    let title = cut_text(ui, &fleet.name_of(train), text_font(), ink(IVORY), NAME - 6.0);
     ui.painter().galley(Align2::LEFT_CENTER.align_size_within_rect(title.size(), left).min.round(), title, IVORY);
     let (state, color) = state_of(fleet, train, fleet.distance_left(train));
     let state = if is_coming { format!("Na cestě sem. {state}") } else { state };
@@ -201,7 +201,7 @@ fn show_track(ui: &mut Ui, fleet: &Fleet, track: &StationTrack, wishes: &mut Vec
     let is_routed =
         || control.routes().iter().any(|route| route.path.iter().any(|way| track.segments.contains(&way.segment_id)));
     let (state, color) = match on_it {
-        Some(train) => (train.name(), WAITING),
+        Some(train) => (fleet.name_of(train), WAITING),
         None if track.segments.iter().any(|id| control.is_occupied(*id)) => ("Obsazená".into(), WAITING),
         None if is_routed() => ("Postavená cesta".into(), GOING),
         None => ("Volná".into(), MUTED),

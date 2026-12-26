@@ -1,6 +1,7 @@
 //! The window that describes what is selected and lets the player change it.
 
 use super::Interface;
+use super::categories::choose_category;
 use super::consist::{Clicked, Consist};
 use super::pictures::Pictures;
 use super::signal_settings::{name_of_signal, signal_settings};
@@ -51,7 +52,7 @@ impl Info<'_> {
                 let Some(train) = fleet.trains().get(&id) else { return };
                 let car = train.cars().iter().position(|each| Some(each.id) == car);
                 let is_new = interface.shown != Some(selection);
-                self.window(ctx, &train.name(), |info, ui| info.show_train(ui, train, car, is_new))
+                self.window(ctx, &fleet.name_of(train), |info, ui| info.show_train(ui, train, car, is_new, interface))
             }
             Selection::Platform(id) => {
                 let Some(platform) = network.platforms().get(&id) else { return };
@@ -182,8 +183,9 @@ impl Info<'_> {
         }
     }
 
-    fn show_train(&mut self, ui: &mut Ui, train: &Train, car: Option<usize>, is_new: bool) {
+    fn show_train(&mut self, ui: &mut Ui, train: &Train, car: Option<usize>, is_new: bool, interface: &mut Interface) {
         let fleet = self.fleet;
+        interface.is_choosing_category &= !is_new;
         let (state, color) = state_of(fleet, train, fleet.distance_left(train));
         paragraph(ui, &state, text_font(), color, WIDTH);
         let consist = Consist {
@@ -209,6 +211,7 @@ impl Info<'_> {
         note(ui, &facts_of(train.cars().iter().map(|car| car.vehicle)));
         if train.is_powered() {
             show_table(ui, &statistics_of(train, fleet));
+            choose_category(ui, fleet, train, WIDTH, &mut interface.is_choosing_category, self.wishes);
         }
         if train.trip().is_some_and(sim::trains::Trip::may_call_on) {
             let tooltip = format!(
@@ -368,7 +371,7 @@ fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
         let target = destination.couple_to.and_then(|id| fleet.trains().get(&id));
         let end = trip.path.last().and_then(|travel| network.signal_at_end(*travel));
         let place = if let Some(target) = target {
-            target.name()
+            fleet.name_of(target)
         } else if let Some(number) = destination.platform_number {
             match destination.station_id.and_then(|id| network.stations().get(&id)) {
                 Some(station) => format!("{}, nástupiště {number}", station.name),

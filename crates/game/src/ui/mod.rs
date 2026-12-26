@@ -4,6 +4,7 @@
 
 mod bar;
 mod catalogue;
+mod categories;
 mod consist;
 mod diagram;
 mod film;
@@ -79,6 +80,12 @@ fn limit_window(window: Option<Single<&mut Window, With<PrimaryWindow>>>) {
 pub struct Interface {
     is_roster_open: bool,
     is_list_of_stations_open: bool,
+    is_list_of_categories_open: bool,
+    /// The number of a category and its name as it is being written, and that of a new one.
+    category: Option<(i32, String)>,
+    new_category: String,
+    /// The window of a train shows the categories it can have.
+    is_choosing_category: bool,
     /// The station whose large diagram is shown.
     diagram: Option<i32>,
     filter: usize,
@@ -106,6 +113,13 @@ pub struct Interface {
 impl Interface {
     pub fn toggle_roster(&mut self) {
         self.is_roster_open = !self.is_roster_open;
+        self.is_list_of_categories_open = false;
+    }
+
+    /// Its button is in the list of vehicles, in the place of which it opens.
+    pub fn toggle_categories(&mut self) {
+        self.is_list_of_categories_open = !self.is_list_of_categories_open;
+        self.is_roster_open = false;
     }
 
     pub fn toggle_stations(&mut self) {
@@ -122,9 +136,13 @@ impl Interface {
 
     /// Closes every window that is not about what is selected. Tells whether there was one.
     pub fn close_windows(&mut self) -> bool {
-        let was_open =
-            self.is_roster_open || self.is_list_of_stations_open || self.diagram.is_some() || self.is_saving();
+        let was_open = self.is_roster_open
+            || self.is_list_of_stations_open
+            || self.is_list_of_categories_open
+            || self.diagram.is_some()
+            || self.is_saving();
         (self.is_roster_open, self.is_list_of_stations_open, self.diagram, self.saves) = (false, false, None, None);
+        self.is_list_of_categories_open = false;
         was_open
     }
 
@@ -245,6 +263,11 @@ fn draw(
         if roster::show_roster(ctx, &pictures, fleet, keys, tools.selected_car(), filter, &mut wanted) {
             interface.is_roster_open = false;
         }
+    }
+    if interface.is_list_of_categories_open
+        && categories::show_categories(ctx, &pictures, fleet, interface, &mut wanted)
+    {
+        interface.is_list_of_categories_open = false;
     }
     if interface.is_list_of_stations_open {
         let marked = if let Selection::Station(id) = tools.selection() { Some(id) } else { None };

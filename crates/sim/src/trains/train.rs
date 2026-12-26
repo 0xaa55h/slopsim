@@ -120,6 +120,8 @@ pub struct Trip {
     pub stop: f32,
     /// What the train is waiting for, if anything.
     pub problem: Option<String>,
+    /// It waits only for a more important train.
+    pub(super) gives_way: bool,
     /// The way to the first signal is locked, so the train may set off.
     pub is_started: bool,
     /// The train is braking, and the trip ends when it stands.
@@ -142,6 +144,7 @@ impl Trip {
             path,
             stop,
             problem: None,
+            gives_way: false,
             is_started: false,
             is_cancelled: false,
             may_call_on_at: None,
@@ -178,6 +181,8 @@ pub struct Train {
     pub(super) trip: Option<Trip>,
     /// Where it goes after that.
     pub(super) orders: Vec<Order>,
+    /// The one the player has given it. Without it goes by its vehicles.
+    pub(super) category: Option<i32>,
     pub(super) driven: f32,
     pub(super) driving_time: f32,
     pub(super) notice: Option<String>,
@@ -302,6 +307,11 @@ impl Train {
     /// The points it goes to after its trip.
     pub fn orders(&self) -> &[Order] {
         &self.orders
+    }
+
+    /// The category the player has given it.
+    pub fn category(&self) -> Option<i32> {
+        self.category
     }
 
     /// Metres driven since it was placed.

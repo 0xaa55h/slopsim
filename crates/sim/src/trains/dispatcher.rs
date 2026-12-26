@@ -217,7 +217,7 @@ impl Fleet {
             return;
         }
         trip.until_dispatch = SECONDS_BETWEEN;
-        trip.problem = None;
+        (trip.problem, trip.gives_way) = (None, false);
         trip.may_call_on_at = None;
         if !trip.is_started && !self.set_off(train, trip) {
             return;
@@ -328,14 +328,14 @@ impl Fleet {
         // On its own piece of track there is nothing to lock, unless it needs the direction of a line.
         if leg.len() > 1 || needs_direction {
             let usage = self.use_of(trip, &trip.path, 0, false);
-            if !self.may_meet(train, trip, 0, None, &own) {
+            if !self.may_meet(train, trip, 0, None, &own) || !self.may_go_first(train, trip, 0, None) {
                 return false;
             }
             let leg = self.leg_from(trip, 0);
             let replaced = self.shunting_routes_along(&leg);
             let mut plan = self.control_mut().replace_with_train_route(&replaced, &leg, &own, usage);
             if !plan.is_valid() && leg.len() > 1 && self.detour(train, trip, 0, None, &own) {
-                if !self.may_meet(train, trip, 0, None, &own) {
+                if !self.may_meet(train, trip, 0, None, &own) || !self.may_go_first(train, trip, 0, None) {
                     return false;
                 }
                 let leg = self.leg_from(trip, 0);
@@ -400,15 +400,17 @@ impl Fleet {
             return true;
         }
 
-        if !self.may_meet(train, trip, at, Some(signal), &train.segments().collect()) {
+        let own = train.segments().collect();
+        if !self.may_meet(train, trip, at, Some(signal), &own) || !self.may_go_first(train, trip, at, Some(signal)) {
             return false;
         }
         let leg = self.leg_from(trip, at + 1);
         let none = HashSet::new();
         let usage = self.use_of(trip, &trip.path, at + 1, true);
         let mut plan = self.control_mut().set_train_route(Some(signal), &leg, &none, usage);
-        if !plan.is_valid() && self.detour(train, trip, at, Some(signal), &train.segments().collect()) {
-            if !self.may_meet(train, trip, at, Some(signal), &train.segments().collect()) {
+        if !plan.is_valid() && self.detour(train, trip, at, Some(signal), &own) {
+            if !self.may_meet(train, trip, at, Some(signal), &own) || !self.may_go_first(train, trip, at, Some(signal))
+            {
                 return false;
             }
             let leg = self.leg_from(trip, at + 1);
@@ -457,7 +459,30 @@ impl Fleet {
             *trip = around;
             return true;
         }
-        trip.problem = Some(format!("Naproti jede {}", self.train(other).name()));
+        trip.problem = Some(format!("Naproti jede {}", self.name_of(self.train(other))));
+        false
+    }
+
+    /// Whether a train may go on along its next leg before all more important ones. What the player has allowed is not
+    /// looked at, nor is a leg that is taken anyway, so that it can look for another way.
+    fn may_go_first(&self, train: &Train, trip: &mut Trip, at: usize, signal: Option<&TrackSignal>) -> bool {
+        if signal.is_some_and(|signal| trip.called_on_at == Some(signal.id)) {
+            return true;
+        }
+        let start = if signal.is_some() { at + 1 } else { 0 };
+        let usage = self.use_of(trip, &trip.path, start, signal.is_some());
+        let is_shunting = matches!(usage, RouteUse::Shunting | RouteUse::ShuntingThrough);
+        let end = start + self.leg_from(trip, start).len() - 1;
+        let Some(other) = self.find_preferred(train, trip, (start, end), is_shunting) else {
+            return true;
+        };
+        let leg = self.leg_from(trip, start);
+        let own = if signal.is_some() { HashSet::new() } else { train.segments().collect() };
+        if !self.control().plan_train_route(signal, &leg, &own, usage).is_valid() {
+            return true;
+        }
+        trip.problem = Some(format!("Přednost má {}", self.name_of(self.train(other))));
+        trip.gives_way = true;
         false
     }
 

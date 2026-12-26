@@ -45,7 +45,7 @@ pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, keys: &Keys, wishes:
         let leave = Button::text("LeaveFilm", "Zpět do hry").tooltip(&tooltip);
         let room = row.width() - choice_width(&ui, &captions) - leave.width(&ui) - 2.0 * GAP;
         if let Some(train) = film.train().and_then(|id| fleet.trains().get(&id)) {
-            let news = format!("{}: {}", train.name(), describe(fleet, train, fleet.distance_left(train)));
+            let news = format!("{}: {}", fleet.name_of(train), describe(fleet, train, fleet.distance_left(train)));
             let text = cut_text(&ui, &news, text_font(), IVORY, room);
             let place = pos2(row.min.x, row.center().y - text.size().y / 2.0).round();
             ui.painter().galley(place, text, IVORY);

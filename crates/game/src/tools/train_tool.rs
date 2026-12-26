@@ -37,7 +37,7 @@ impl TrainTool {
     pub fn preview_placing(&self, fleet: &Fleet, scene: &Scene, options: &Options, preview: &mut Preview) -> String {
         let (network, vehicles) = (fleet.network(), &options.vehicles);
         if let Some(standing) = fleet.find(scene.ground(), TRAIN_PICK) {
-            return format!("{}. Klepnutím vybereš", standing.name());
+            return format!("{}. Klepnutím vybereš", fleet.name_of(standing));
         }
         let Some(place) = network.find(scene.ground(), scene.pick_range()) else {
             return "Klepni na kolej, kam chceš vlak postavit".into();
@@ -111,7 +111,7 @@ pub fn preview_destination(
 
     let (length, turn) = (distance(plan.length), if plan.reverses { ", vlak změní směr" } else { "" });
     if let Some(target) = plan.destination.couple_to {
-        let target = fleet.train(target).name();
+        let target = fleet.name_of(fleet.train(target));
         return if is_further {
             format!("Bod {}, {length}{turn}. Klepnutím přidáš, že má zapřáhnout {target}", points + 1)
         } else {

@@ -1,5 +1,6 @@
 //! Vehicles, the trains they form, and how those find their way and drive.
 
+mod category;
 mod destination;
 mod dispatcher;
 mod driver;
@@ -7,9 +8,11 @@ mod fleet;
 mod meeting;
 mod orders;
 mod power_supply;
+mod precedence;
 mod train;
 mod vehicle_type;
 
+pub use category::{Categories, Category, LONGEST_CATEGORY_NAME, Role};
 pub use destination::{Destination, StopPoint};
 pub use fleet::{Fleet, NextSignal, SavedCar, SavedFleet, SavedLimit, SavedTrain, SavedTrip, find_uncoupling_problem};
 pub use orders::{NextPlan, Order};

@@ -171,7 +171,8 @@ impl SavedGame {
         let trains = &self.fleet.trains;
         let segments = self.segments();
         let ids: HashSet<i32> = trains.iter().map(|t| t.id).collect();
-        are_unique(trains.iter().map(|t| t.id))
+        self.fleet.categories.as_ref().is_none_or(|list| list.is_whole())
+            && are_unique(trains.iter().map(|t| t.id))
             && are_unique(trains.iter().flat_map(|t| &t.cars).map(|c| c.id))
             && trains.iter().all(|t| {
                 let Some(head) = t.steps.last() else {

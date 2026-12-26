@@ -81,6 +81,14 @@ pub enum Wish {
     Undo,
     ToggleRoster,
     ToggleStations,
+    ToggleCategories,
+    /// Moves a category up, or else down.
+    ShiftCategory(i32, bool),
+    AddCategory(String),
+    RenameCategory(i32, String),
+    RemoveCategory(i32),
+    /// For the selected train. None lets it go by its vehicles.
+    GiveCategory(Option<i32>),
     SetTime(u32),
     Deselect,
     RemoveSelected,
@@ -460,7 +468,7 @@ impl Tools {
 fn describe(fleet: &Fleet, scene: &Scene) -> String {
     let (network, ground) = (fleet.network(), scene.ground());
     if let Some(train) = fleet.find(ground, TRAIN_PICK) {
-        return format!("{}. Klepnutím vybereš", train.name());
+        return format!("{}. Klepnutím vybereš", fleet.name_of(train));
     }
     if let Some(signal) = find_signal(network, ground, scene.pick_range()) {
         let name = crate::ui::full_name_of(fleet, signal);
@@ -627,6 +635,7 @@ fn act(
         match wish {
             Wish::SetTime(speed) => clock.set_speed(speed),
             Wish::ToggleRoster => interface.toggle_roster(),
+            Wish::ToggleCategories => interface.toggle_categories(),
             Wish::ToggleStations => interface.toggle_stations(),
             Wish::ToggleDiagram(id) => interface.toggle_diagram(id),
             Wish::ShowNextTunnel => {
@@ -838,6 +847,19 @@ fn perform(wish: Wish, tools: &mut Tools, game: &mut Railway, interface: &mut In
             // What cannot be parted now stays as it is.
             let _ = fleet.uncouple(id, index);
         }
+        (Wish::ShiftCategory(id, is_up), _) => fleet.change_categories(|list| list.shift(id, is_up)),
+        (Wish::AddCategory(name), _) => {
+            if fleet.change_categories(|list| list.add(&name)).is_none() {
+                interface.announce(format!("Kategorie {} už v seznamu je", name.trim()), tools.mode);
+            }
+        }
+        (Wish::RenameCategory(id, name), _) => {
+            if !fleet.change_categories(|list| list.rename(id, &name)) {
+                interface.announce("Název musí být vyplněný a jiný než ostatní".into(), tools.mode);
+            }
+        }
+        (Wish::RemoveCategory(id), _) => _ = fleet.remove_category(id),
+        (Wish::GiveCategory(category), Some(id)) => fleet.set_category(id, category),
         (Wish::CallOn, Some(id)) => fleet.call_on(id),
         (Wish::StopTrain, Some(id)) => fleet.stop(id),
         _ => {}

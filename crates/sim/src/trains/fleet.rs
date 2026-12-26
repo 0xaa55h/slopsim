@@ -2,7 +2,8 @@ use super::dispatcher::{end_trip, stops};
 use super::driver::Progress;
 use super::train::SwitchLimit;
 use super::{
-    Car, Destination, Order, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named,
+    Car, Categories, Destination, Order, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle,
+    vehicle_named,
 };
 use crate::math::{Vec2, normalized, sum};
 use crate::signals::{Fouled, Interlocking, NamedPlace, TrackSignal};
@@ -19,6 +20,9 @@ pub struct SavedFleet {
     pub trains: Vec<SavedTrain>,
     pub next_id: i32,
     pub next_car: i32,
+    /// Left out if it is the usual list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Categories>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,6 +59,8 @@ pub struct SavedTrain {
     /// Where it goes after that.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orders: Vec<Order>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -78,6 +84,8 @@ pub struct SavedTrip {
     pub path: Vec<TrackTravel>,
     pub stop: f32,
     pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gives_way: bool,
     pub is_started: bool,
     pub is_cancelled: bool,
     pub may_call_on_at: Option<i32>,
@@ -113,6 +121,7 @@ const LONGEST_TICK: f32 = 0.1;
 pub struct Fleet {
     control: Interlocking,
     trains: BTreeMap<i32, Train>,
+    pub(super) categories: Categories,
     next_id: i32,
     next_car: i32,
     revision: u64,
@@ -130,6 +139,7 @@ impl Fleet {
         Self {
             control: Interlocking::new(network),
             trains: BTreeMap::new(),
+            categories: Categories::default(),
             next_id: 1,
             next_car: 1,
             revision: 0,
@@ -207,6 +217,7 @@ impl Fleet {
             path: trip.path.clone(),
             stop: trip.stop,
             problem: trip.problem.clone(),
+            gives_way: trip.gives_way,
             is_started: trip.is_started,
             is_cancelled: trip.is_cancelled,
             may_call_on_at: trip.may_call_on_at,
@@ -233,8 +244,14 @@ impl Fleet {
             limits: t.switches.iter().map(|s| SavedLimit { speed: s.speed, end: s.end }).collect(),
             trip: t.trip.as_ref().map(saved_trip),
             orders: t.orders.clone(),
+            category: t.category,
         };
-        SavedFleet { trains: self.trains.values().map(saved).collect(), next_id: self.next_id, next_car: self.next_car }
+        SavedFleet {
+            trains: self.trains.values().map(saved).collect(),
+            next_id: self.next_id,
+            next_car: self.next_car,
+            categories: Some(&self.categories).filter(|list| **list != Categories::default()).cloned(),
+        }
     }
 
     /// Takes all trains off, before the network is replaced.
@@ -247,6 +264,7 @@ impl Fleet {
     /// Puts trains back where they were. The network and the interlocking have to be loaded already.
     pub(crate) fn load(&mut self, saved: SavedFleet) {
         self.trains.clear();
+        self.categories = saved.categories.unwrap_or_default();
         for known in saved.trains {
             let car = |c: SavedCar| Car {
                 id: c.id,
@@ -257,6 +275,7 @@ impl Fleet {
                 is_shunting: trip.is_shunting,
                 is_outside: trip.is_outside,
                 problem: trip.problem,
+                gives_way: trip.gives_way,
                 is_started: trip.is_started,
                 is_cancelled: trip.is_cancelled,
                 may_call_on_at: trip.may_call_on_at,
@@ -286,6 +305,7 @@ impl Fleet {
             train.switches = known.limits.iter().map(|l| SwitchLimit { speed: l.speed, end: l.end }).collect();
             train.trip = trip;
             train.orders = known.orders;
+            train.category = known.category.filter(|id| self.categories.get(*id).is_some());
             self.trains.insert(train.id, train);
         }
         (self.next_id, self.next_car) = (saved.next_id, saved.next_car);
@@ -437,7 +457,7 @@ impl Fleet {
         let problem = if train.id == other_id {
             "Vlak nejde zapřáhnout sám za sebe".into()
         } else if other.speed > 0.0 || other.trip.is_some() {
-            format!("{} musí stát bez naplánované cesty", other.name())
+            format!("{} musí stát bez naplánované cesty", self.name_of(other))
         } else {
             return self.plan_from(train, used, &destination, None);
         };
@@ -610,7 +630,7 @@ impl Fleet {
                 if self.network().signal_at_end(*travel).is_some_and(|s| s.id == signal_id)
                     && distance - self.stop_before(*travel, train.length()) < train.braking_distance()
                 {
-                    return Some(format!("{} už by před ním nestihl zastavit", train.name()));
+                    return Some(format!("{} už by před ním nestihl zastavit", self.name_of(train)));
                 }
             }
             None
@@ -686,7 +706,7 @@ impl Fleet {
             let tick = seconds.min(LONGEST_TICK);
             seconds -= tick;
             self.control.pass_time(tick);
-            for id in self.trains.keys().copied().collect::<Vec<_>>() {
+            for id in self.in_order() {
                 if self.advance_one(id, tick) {
                     moved.insert(id);
                 }
@@ -698,6 +718,14 @@ impl Fleet {
             self.train_mut(*id).nose = nose;
         }
         moved
+    }
+
+    /// All trains, those that go first before the others.
+    fn in_order(&self) -> Vec<i32> {
+        let is_shunting = |train: &Train| train.trip.as_ref().is_some_and(|trip| trip.is_shunting);
+        let mut trains: Vec<&Train> = self.trains.values().collect();
+        trains.sort_by_cached_key(|train| self.importance(train, is_shunting(train)));
+        trains.into_iter().map(|train| train.id).collect()
     }
 
     /// Whether the train has moved. It may be gone, if another one was joined to it a moment ago.
@@ -922,6 +950,10 @@ impl Fleet {
             self.control.add_fouled(step.travel.reversed(), behind, &mut fouled);
         }
         fouled
+    }
+
+    pub(super) fn trains_mut(&mut self) -> impl Iterator<Item = &mut Train> {
+        self.trains.values_mut()
     }
 
     pub(super) fn train_mut(&mut self, id: i32) -> &mut Train {

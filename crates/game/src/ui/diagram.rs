@@ -76,7 +76,7 @@ pub fn show_diagram(
         ));
     }
     if scale >= READABLE {
-        write_names(ui, station, &trains, &at, scale);
+        write_names(ui, fleet, station, &trains, &at, scale);
     }
 
     let response = ui.interact(rect, Id::new(name), Sense::CLICK);
@@ -103,7 +103,7 @@ pub fn show_diagram(
     let track = control.names().track(segment).map_or_else(|| "Kolej bez čísla".into(), |name| format!("Kolej {name}"));
     let train = trains.get(&segment);
     let state = match train {
-        Some(train) => train.name(),
+        Some(train) => fleet.name_of(train),
         None if control.is_occupied(segment) => "obsazená".into(),
         None if routed.contains(&segment) => "postavená cesta".into(),
         None => "volná".into(),
@@ -150,6 +150,7 @@ fn color_of(signal: &TrackSignal, aspect: &SignalAspect) -> Color32 {
 /// The numbers of tracks, or the trains that stand there.
 fn write_names(
     ui: &Ui,
+    fleet: &Fleet,
     station: &StationLayout,
     trains: &HashMap<i32, &Train>,
     at: &impl Fn(Point) -> Pos2,
@@ -171,7 +172,7 @@ fn write_names(
         let middle = at(drawn.at);
         let width = write(middle, &drawn.name, IVORY, SUNKEN);
         if let Some(train) = train.filter(|train| written.insert(train.id())) {
-            let name = train.name();
+            let name = fleet.name_of(train);
             let room = ui.painter().layout_no_wrap(name.clone(), font.clone(), IVORY).size().x + 8.0;
             if drawn.width * scale / 2.0 > width / 2.0 + room {
                 write(pos2(middle.x + (width + room) / 2.0 + 2.0, middle.y), &name, IVORY, lightened(WINE, 0.1));

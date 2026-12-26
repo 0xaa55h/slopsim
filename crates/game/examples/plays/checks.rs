@@ -129,7 +129,7 @@ pub fn play(saves: PathBuf) -> (Railway, Vec<Step>) {
     for part in [view, laying, equipment, removing, signals, masts, parallels, planner_and_trains, letters] {
         steps.extend(part());
     }
-    for part in [filming, rostering, building, naming, planting, time] {
+    for part in [filming, ranking, rostering, building, naming, planting, time] {
         steps.extend(part());
     }
     steps.extend(saving(saves));
@@ -628,6 +628,68 @@ fn filming() -> Vec<Step> {
 
 fn cabs(world: &mut World) -> usize {
     world.query::<&Name>().iter(world).filter(|name| name.as_str() == "Cab").count()
+}
+
+/// The list of who goes first, and the category of a train.
+fn ranking() -> Vec<Step> {
+    let names = |w: &World| -> Vec<String> {
+        trains(w).categories().all().iter().map(|category| category.name.clone()).collect()
+    };
+    let id = |w: &World, name: &str| {
+        trains(w).categories().all().iter().find(|category| category.name == name).expect("it is in the list").id
+    };
+    let on =
+        move |button: &'static str, name: &'static str| then(move |w| vec![press(&format!("{button}{}", id(w, name)))]);
+    let is_at = move |w: &World, name: &str, place: usize| names(w).get(place).is_some_and(|other| other == name);
+    vec![
+        Tap(KeyCode::KeyF),
+        press("ShowCategories"),
+        Frame,
+        check("the list of vehicles leads to the priorities", |w| is_seen(w, "NewCategory") && !is_seen(w, "Filter0")),
+        shoot("categories"),
+        on("CategoryUp", "R"),
+        check("a category can be moved up", move |w| is_at(w, "R", 6) && is_at(w, "EN", 7)),
+        on("CategoryDown", "R"),
+        check("and down", move |w| is_at(w, "R", 7) && is_at(w, "EN", 6)),
+        press("NewCategory"),
+        Write("Ex".into()),
+        press("AddCategory"),
+        check("a new one can be added", move |w| is_at(w, "Ex", 9)),
+        press("NewCategory"),
+        Write("Ex".into()),
+        Tap(KeyCode::Enter),
+        check("but only once", move |w| names(w).iter().filter(|name| *name == "Ex").count() == 1),
+        on("Category", "Ex"),
+        Write("Nex".into()),
+        Tap(KeyCode::Enter),
+        check("it can be renamed", move |w| is_at(w, "Nex", 9)),
+        on("Category", "Nex"),
+        Write("Pn".into()),
+        on("CategoryUp", "Sp"),
+        check("a click elsewhere keeps what was written", move |w| is_at(w, "Pn", 9) && is_at(w, "Sp", 7)),
+        on("CategoryDown", "Sp"),
+        on("RemoveCategory", "Os"),
+        check("those that trains have by themselves stay", move |w| is_at(w, "Os", 10)),
+        press("CloseCategories"),
+        check("the list can be closed", |w| !is_seen(w, "NewCategory")),
+        then(|w| vec![Click(trains(w).stances_of(first(w))[0].middle())]),
+        press("ChooseCategory"),
+        Frame,
+        shoot("choose_category"),
+        on("Give", "Pn"),
+        check("a train can be given a category", |w| {
+            let train = first(w);
+            trains(w).name_of(train) == format!("Pn {}", train.id()) && !is_seen(w, "Give0")
+        }),
+        Tap(KeyCode::KeyF),
+        press("ShowCategories"),
+        on("RemoveCategory", "Pn"),
+        check("without its category it is a plain train again", |w| {
+            first(w).category().is_none() && trains(w).name_of(first(w)).starts_with("Vlak")
+        }),
+        check("the list is as it was", |w| *trains(w).categories() == trains::Categories::default()),
+        press("CloseCategories"),
+    ]
 }
 
 fn rostering() -> Vec<Step> {

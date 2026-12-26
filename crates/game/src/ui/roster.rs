@@ -41,7 +41,16 @@ pub fn show_roster(
 ) -> bool {
     let window = Window { name: "Roster", title: "Správce vozů", is_on_right: false };
     window.show(ctx, pictures, |ui| {
-        let chosen = ui.horizontal(|ui| choice(ui, "Filter", &FILTERS.map(|f| f.0), Some(*filter), &[])).inner;
+        let shown = ui.horizontal(|ui| {
+            let chosen = choice(ui, "Filter", &FILTERS.map(|f| f.0), Some(*filter), &[]);
+            ui.add_space(12.0);
+            let button = Button::text("ShowCategories", "Priority").tooltip("Kterým vlakům dávají ostatní přednost");
+            if button.show(ui).clicked() {
+                wishes.push(Wish::ToggleCategories);
+            }
+            chosen
+        });
+        let chosen = shown.inner;
         *filter = chosen.unwrap_or(*filter);
         let mut trains: Vec<_> = fleet.trains().values().collect();
         trains.sort_by_key(|train| !train.is_powered());
@@ -102,9 +111,9 @@ fn head(ui: &mut Ui, fleet: &Fleet, train: &Train, left: f32) {
     const HEIGHT: f32 = 24.0;
     const GAP: f32 = 10.0;
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), HEIGHT));
-    let name = ui.painter().layout_no_wrap(train.name(), bold_font(), IVORY);
+    let name = ui.painter().layout_no_wrap(fleet.name_of(train), bold_font(), IVORY);
     let taken = name.size().x.ceil() + GAP;
-    write(ui, rect, Align2::LEFT_CENTER, &train.name(), bold_font(), IVORY);
+    write(ui, rect, Align2::LEFT_CENTER, &fleet.name_of(train), bold_font(), IVORY);
     let (state, color) = state_of(fleet, train, left);
     let state = cut_text(ui, &state, text_font(), color, rect.width() - taken);
     let place = Align2::RIGHT_CENTER.align_size_within_rect(state.size(), rect).min.round();

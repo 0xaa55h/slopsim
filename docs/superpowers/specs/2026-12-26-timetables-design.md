@@ -50,8 +50,10 @@ of the train is laid out at the end of the way before and `plan_trip_as` is aske
 - The list belongs to the game and is saved with it. It is not one of the settings, as it changes how the game goes.
 - **The rule:** a train gets no route if one of a higher category would want any of that track before it is clear again.
   Those count whose way leads over it and who could be there by then, by their distance and speed, with a minute to
-  spare. It waits where it stands, and the window says "Čeká: přednost má R 2".
+  spare, or three if this train is to stay there. It waits where it stands, and the window says "Přednost má R 2".
+- If another train has the track already, it looks for a way around as before, instead of waiting for the higher one.
 - Among equals the faster train goes first, then the one with more delay, as in SŽ D1, article 285 (6).
+  Delay is only known once there are timetables, so that part comes with them.
 - It does not wait for a train that itself waits for something else, or one of the two would wait for ever. It does not
   wait either if it stands in that train's way.
 - On a single track `meeting.rs` still decides whether a train may go at all. The category only chooses between trains
@@ -63,7 +65,9 @@ Sources: SŽ D1 with changes 1 and 2, in force from 13 December 2026. Article 28
 282 Nex, Pn, Mn, Lv and Vleč; IC, EC, SC, RJ, rj, NJ and EN are not in D1. Article 285 has an order of its own, which is
 more detailed; the list above is the player's wish and is only near to it. On shunting, no sentence was found that says "trains
 go first". By article 234, shunting on tracks meant for trains needs the dispatcher's consent (1), who tells by when a
-track has to be free again (2c) and may interrupt it (4).
+track has to be free again (2c) and may interrupt it (4). SŽ D7, article 10 (2), lets the dispatcher order trains by D1,
+and part B of the PND7 rules may set another order. Those say that among trains of a kind the faster one goes first, and
+after that the one with more delay.
 
 ## Part C: time of day
 
