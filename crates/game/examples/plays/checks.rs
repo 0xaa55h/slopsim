@@ -1,7 +1,7 @@
 //! Uses every tool as a player would, and checks what comes of it.
 
 use super::{fleet, look_at, with_rig, zoom};
-use crate::common::player::Step::{self, Click, Drag, Frame, PointAt, RightClick, Tap, TapWith, Wait, Write};
+use crate::common::player::Step::{self, Click, Drag, Frame, Point, PointAt, RightClick, Tap, TapWith, Wait, Write};
 use crate::common::player::{act, press, shoot, then};
 use bevy::ecs::message::MessageCursor;
 use bevy::prelude::*;
@@ -21,7 +21,7 @@ use game::ui::{Interface, Menu};
 use sim::map::{Map, PlantKind};
 use sim::math::right_of;
 use sim::signals::SignalType;
-use sim::stations::{BuildingKind, StationStyle};
+use sim::stations::{BuildingKind, PlatformWish, StationStyle};
 use sim::tracks::overhead::SignalMount;
 use sim::tracks::{Catenary, TrackAnchor, TrackCurve, TrackEquipment, TrackNetwork, planner};
 use sim::trains::{self, Fleet, Train, Vehicle};
@@ -642,10 +642,12 @@ fn ranking() -> Vec<Step> {
         move |button: &'static str, name: &'static str| then(move |w| vec![press(&format!("{button}{}", id(w, name)))]);
     let is_at = move |w: &World, name: &str, place: usize| names(w).get(place).is_some_and(|other| other == name);
     vec![
-        Tap(KeyCode::KeyF),
+        press("OpenTimetables"),
         press("ShowCategories"),
         Frame,
-        check("the list of vehicles leads to the priorities", |w| is_seen(w, "NewCategory") && !is_seen(w, "Filter0")),
+        check("the list of timetables leads to the priorities", |w| {
+            is_seen(w, "NewCategory") && !is_seen(w, "AddTimetable")
+        }),
         shoot("categories"),
         on("CategoryUp", "R"),
         check("a category can be moved up", move |w| is_at(w, "R", 6) && is_at(w, "EN", 7)),
@@ -681,7 +683,7 @@ fn ranking() -> Vec<Step> {
             let train = first(w);
             trains(w).name_of(train) == format!("Pn {}", train.id()) && !is_seen(w, "Give0")
         }),
-        Tap(KeyCode::KeyF),
+        press("OpenTimetables"),
         press("ShowCategories"),
         on("RemoveCategory", "Pn"),
         check("without its category it is a plain train again", |w| {
@@ -690,6 +692,165 @@ fn ranking() -> Vec<Step> {
         check("the list is as it was", |w| *trains(w).categories() == trains::Categories::default()),
         press("CloseCategories"),
     ]
+}
+
+/// Two stations on one line, and a train that is to run between them.
+pub fn timetables() -> (Railway, Vec<Step>) {
+    use crate::common::scenes::{build, lay, place, platform};
+    let mut railway = build(|network| {
+        lay(network, (-700.0, 0.0), (700.0, 0.0), TrackEquipment::wired(Catenary::Dc3kV));
+        for x in [-500.0, 400.0] {
+            let wish = PlatformWish { style: StationStyle::Modern, has_roof: true, width: None };
+            platform(network, (x, 0.0), (x + 100.0, 4.0), 1.0, wish);
+        }
+    });
+    let ids: Vec<i32> = railway.fleet.network().stations().keys().copied().collect();
+    let [west, east] = ids[..] else { panic!("there are two stations") };
+    railway.fleet.name_station(west, "Jihlava město");
+    railway.fleet.name_station(east, "Dobronín");
+    let train = place(&mut railway, (-450.0, 0.0), true, &[&trains::ESO_CESKE_DRAHY, &trains::BPEE]);
+    let only = |w: &World| trains(w).timetables().values().next().expect("there is a timetable").clone();
+    let write = |line: &str, text: &str| [press(line), Write(text.into()), Tap(KeyCode::Enter), Frame];
+    let train_window = move || {
+        then(move |w| {
+            let fleet = trains(w);
+            vec![Click(fleet.stances_of(fleet.train(train))[0].middle())]
+        })
+    };
+
+    let mut steps = vec![with_rig(|rig| rig.jump_to(Vec2::new(-450.0, 0.0), None)), zoom(4), Wait(1.0)];
+    steps.extend([
+        press("OpenTimetables"),
+        Frame,
+        check("the bar opens the list of timetables", |w| is_seen(w, "AddTimetable")),
+        shoot("timetables_empty"),
+        press("AddTimetable"),
+        Frame,
+        check("a new one is shown at once", |w| is_seen(w, "CollectCalls") && !is_seen(w, "AddTimetable")),
+        press("CollectCalls"),
+        Point(Vec2::new(-380.0, 0.0)),
+        shoot("timetables_on_map"),
+        click(-380.0, 0.0),
+        check("a click on the map adds a station", move |w| {
+            only(w).calls.len() == 1 && only(w).calls[0].station == west && selection(w) == Selection::Nothing
+        }),
+        click(-380.0, 0.0),
+        check("but not twice in a row", move |w| only(w).calls.len() == 1),
+        RightClick(Vec2::new(-450.0, 60.0)),
+        click(-450.0, 60.0),
+        check("a right click ends it", move |w| {
+            only(w).calls.len() == 1 && w.resource::<Tools>().collects_calls_for().is_none()
+        }),
+        press("ListStations"),
+        press(&format!("AddCall{east}")),
+        Frame,
+        check("the list adds one, too, with a time", move |w| {
+            let calls = only(w).calls;
+            calls.len() == 2 && calls[1].station == east && calls[1].arrival > calls[0].departure
+        }),
+        press("ListStations"),
+    ]);
+    steps.extend(write("Departure0", "6:05"));
+    steps.push(check("a time can be written", move |w| only(w).calls[0].departure == 6 * 60 + 5));
+    steps.push(note("arrival", move |w| only(w).calls[1].arrival as f32));
+    steps.extend(write("Arrival1", "nesmysl"));
+    steps.push(check("nonsense changes nothing", move |w| only(w).calls[1].arrival as f32 == noted(w, "arrival")));
+    steps.extend(write("Arrival1", "6.10"));
+    steps.push(check("the other one as well", move |w| only(w).calls[1].arrival == 6 * 60 + 10));
+    steps.extend(write("Stay1", "45"));
+    steps.extend(write("TimetableEvery", "30"));
+    steps.extend(write("TimetableNumber", "4801"));
+    steps.extend([
+        press("CallPlatform1"),
+        check("how it runs can be chosen", move |w| {
+            let own = only(w);
+            own.calls[1].stay == 45 && own.every == Some(30) && own.number == 4801 && own.calls[1].platform == Some(1)
+        }),
+        press("TimetableCategory"),
+        Frame,
+        shoot("timetables_category"),
+        then(move |w| {
+            let list = trains(w).categories();
+            let id = list.all().iter().find(|category| category.name == "R").expect("it is there").id;
+            vec![press(&format!("TimetableGive{id}"))]
+        }),
+        check("it has a category and a name", move |w| trains(w).name_of_timetable(&only(w)) == "R 4801"),
+        press("CallUp1"),
+        check("stations change places, times do not", move |w| {
+            let calls = only(w).calls;
+            (calls[0].station, calls[0].departure, calls[1].arrival) == (east, 6 * 60 + 5, 6 * 60 + 10)
+        }),
+        press("CallUp1"),
+        press("EstimateTimes"),
+        check("times can be worked out", move |w| {
+            let calls = only(w).calls;
+            calls[0].station == west && calls[0].departure == 6 * 60 + 5 && calls[1].arrival < 6 * 60 + 10
+        }),
+        shoot("timetables_one"),
+        train_window(),
+        press("ChooseTimetable"),
+        Frame,
+        shoot("timetables_choose"),
+        then(move |w| vec![press(&format!("Follow{}", only(w).id))]),
+        check("a train is given a timetable", move |w| {
+            let fleet = trains(w);
+            fleet.name_of(fleet.train(train)) == "R 4801" && fleet.trains_of(only(w).id).count() == 1
+        }),
+        check("its own category matters no more", |w| !is_seen(w, "ChooseCategory")),
+        shoot("timetables_waiting"),
+        pass(4.0 * 60.0),
+        check("it does not leave early", move |w| trains(w).train(train).trip().is_none()),
+        pass(100.0),
+        check("it leaves in time", move |w| trains(w).train(train).trip().is_some()),
+        Frame,
+        shoot("timetables_under_way"),
+        act(move |w| w.resource_mut::<game::tools::Wishes>().0.push(game::tools::Wish::ShowStation(east))),
+        Wait(1.0),
+        shoot("timetables_station"),
+        check("the station shows when trains leave", |w| is_seen(w, "StationDeparture0")),
+        press("StationDeparture0"),
+        Wait(1.0),
+        press("StopTrain"),
+        pass(60.0),
+        Frame,
+        check("the player goes before the timetable", |w| is_seen(w, "ResumeTimetable")),
+        shoot("timetables_aside"),
+        press("ResumeTimetable"),
+        pass(200.0),
+        check("then it goes on by it", move |w| {
+            let fleet = trains(w);
+            let (_, run, _) = fleet.run_of(fleet.train(train)).expect("it still has one");
+            println!("     {run:?}");
+            !run.is_aside && (run.call, run.arrived.is_some()) >= (1, true)
+        }),
+        Tap(KeyCode::KeyF),
+        Frame,
+        check("the list of vehicles takes the place of the timetables", |w| !is_seen(w, "ShowTimetables")),
+        shoot("timetables_roster"),
+        press("OpenTimetable"),
+        Frame,
+        check("the window of a train leads to its timetable", |w| is_seen(w, "EstimateTimes")),
+        press("ShowTimetables"),
+        Frame,
+        shoot("timetables_list"),
+        then(move |w| vec![press(&format!("Timetable{}", only(w).id))]),
+        press("RemoveCall1"),
+        Frame,
+        shoot("timetables_problem"),
+        check("a station can be removed", move |w| only(w).calls.len() == 1),
+        press("RemoveTimetable"),
+        Frame,
+        check("and all of it, but not the train", move |w| {
+            trains(w).timetables().is_empty() && trains(w).run_of(trains(w).train(train)).is_none()
+        }),
+        Tap(KeyCode::Escape),
+        Tap(KeyCode::Escape),
+        Frame,
+        check("Escape closes the window", |w| !is_seen(w, "AddTimetable")),
+        act(|w| w.resource_mut::<Clock>().set_speed(1)),
+        with_rig(|rig| rig.jump_to(Vec2::ZERO, None)),
+    ]);
+    (railway, steps)
 }
 
 fn rostering() -> Vec<Step> {

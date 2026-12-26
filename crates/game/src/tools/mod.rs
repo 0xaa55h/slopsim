@@ -43,8 +43,9 @@ use scene::{Preview, Scene, TRAIN_PICK};
 use signal_tool::{IN_NEUTRAL, SignalTool, find_signal};
 use sim::math::min_by_key;
 use sim::signals::{LimitSign, SignalType, TrackSignal};
+use sim::stations::NamedStation;
 use sim::tracks::electrification;
-use sim::trains::{Fleet, find_uncoupling_problem};
+use sim::trains::{Fleet, Timetable, find_uncoupling_problem};
 use station_tool::{StationTool, find_building, find_platform};
 use track_tool::TrackTool;
 use train_tool::TrainTool;
@@ -89,6 +90,20 @@ pub enum Wish {
     RemoveCategory(i32),
     /// For the selected train. None lets it go by its vehicles.
     GiveCategory(Option<i32>),
+    ToggleTimetables,
+    OpenTimetable(i32),
+    AddTimetable,
+    /// Takes the place of the one with its number.
+    ChangeTimetable(Timetable),
+    RemoveTimetable(i32),
+    /// Adds a station to a timetable, given by their numbers.
+    AddCall(i32, i32),
+    /// From now on clicks on the map add stations to this timetable.
+    CollectCalls(Option<i32>),
+    EstimateTimes(i32),
+    /// For the selected train.
+    GiveTimetable(Option<i32>),
+    ResumeTimetable,
     SetTime(u32),
     Deselect,
     RemoveSelected,
@@ -207,6 +222,8 @@ pub struct Tools {
     placed: Vec<i32>,
     placed_after: Changes,
     next_tunnel: usize,
+    /// The timetable that gets the stations that are clicked.
+    collects_for: Option<i32>,
 }
 
 impl Tools {
@@ -223,6 +240,10 @@ impl Tools {
         if let Selection::Train(_, car) = self.selection { car } else { None }
     }
 
+    pub fn collects_calls_for(&self) -> Option<i32> {
+        self.collects_for
+    }
+
     /// Whether something has its start but not its end yet.
     fn is_building(&self) -> bool {
         self.tracks.has_start() || self.stations.has_start()
@@ -235,6 +256,7 @@ impl Tools {
     pub fn set_mode(&mut self, mode: TrackMode) {
         self.mode = mode;
         self.adds_to = None;
+        self.collects_for = None;
         self.tracks.cancel();
         self.signals.cancel();
         self.stations.cancel();
@@ -261,6 +283,7 @@ impl Tools {
     /// Forgets what is gone.
     fn settle(&mut self, fleet: &Fleet) {
         self.selection = self.selection.still_in(fleet);
+        self.collects_for = self.collects_for.filter(|id| fleet.timetables().contains_key(id));
         if self.mode.is_errand() && !matches!(self.selection, Selection::Train(..)) {
             self.set_mode(TrackMode::Off);
         }
@@ -268,7 +291,7 @@ impl Tools {
 
     /// Takes back one step: what was begun, then the tool, or else what is selected. Tells whether there was any.
     fn go_back(&mut self) -> bool {
-        if self.tracks.cancel() {
+        if self.tracks.cancel() || self.collects_for.take().is_some() {
             return true;
         }
         if self.mode == TrackMode::Off {
@@ -331,7 +354,14 @@ impl Tools {
     fn click(&mut self, fleet: &mut Fleet, scene: &Scene) {
         let options = &self.options;
         match self.mode {
-            TrackMode::Off => self.select(fleet, scene),
+            TrackMode::Off => match self.collects_for {
+                Some(timetable) => {
+                    if let Ok(station) = find_station(fleet, scene) {
+                        fleet.add_call(timetable, station.id);
+                    }
+                }
+                None => self.select(fleet, scene),
+            },
             TrackMode::Destination | TrackMode::Couple => {
                 let Selection::Train(id, _) = self.selection.still_in(fleet) else { return };
                 let adds = scene.is_shift && self.adds_to == Some(id);
@@ -387,6 +417,10 @@ impl Tools {
     fn preview(&self, fleet: &Fleet, scene: &Scene, preview: &mut Preview) -> String {
         let (network, options) = (fleet.network(), &self.options);
         match self.mode {
+            TrackMode::Off if self.collects_for.is_some() => match find_station(fleet, scene) {
+                Ok(station) => format!("{}. Klepnutím ji přidáš do jízdního řádu", station.name),
+                Err(problem) => problem.into(),
+            },
             TrackMode::Off => describe(fleet, scene),
             TrackMode::Destination | TrackMode::Couple => match self.selection.still_in(fleet) {
                 Selection::Train(id, _) => {
@@ -462,6 +496,22 @@ impl Tools {
         self.deselect();
         None
     }
+}
+
+/// The station under the mouse, or why no train can call there.
+fn find_station<'a>(fleet: &'a Fleet, scene: &Scene) -> Result<&'a NamedStation, &'static str> {
+    /// Metres from the nearest track.
+    const NEAR: f32 = 30.0;
+    let (network, ground) = (fleet.network(), scene.ground());
+    let platform = find_platform(network, ground).map(|platform| platform.station_id);
+    let id = platform.or_else(|| find_building(network, ground).map(|building| building.station_id)).or_else(|| {
+        let segment = network.find(ground, NEAR)?.segment_id;
+        // Two stops may be on one piece of track.
+        let there = fleet.control().stations().iter().filter(|station| station.segments.contains(&segment));
+        min_by_key(there, |station| station.middle(network).distance(ground)).map(|station| station.id)
+    });
+    let id = id.ok_or("Klepni na stanici, její kolej nebo nástupiště")?;
+    network.stations().get(&id).ok_or("Tahle stanice nemá nástupiště ani budovu")
 }
 
 /// What is under the mouse while no tool is chosen.
@@ -637,6 +687,8 @@ fn act(
             Wish::ToggleRoster => interface.toggle_roster(),
             Wish::ToggleCategories => interface.toggle_categories(),
             Wish::ToggleStations => interface.toggle_stations(),
+            Wish::ToggleTimetables => interface.toggle_timetables(),
+            Wish::OpenTimetable(id) => interface.open_timetables(Some(id)),
             Wish::ToggleDiagram(id) => interface.toggle_diagram(id),
             Wish::ShowNextTunnel => {
                 let tunnels = game.map().tunnels();
@@ -659,6 +711,11 @@ fn act(
             Wish::File(wish) => saves.perform(wish, game, hand, &mut interface, &mut rig),
             wish => perform(wish, hand, game, &mut interface, &mut rig),
         }
+    }
+
+    // Without its window nobody would see what is added.
+    if hand.collects_for != interface.open_timetable() {
+        hand.collects_for = None;
     }
 
     let on_map = hands.mouse.on_map();
@@ -860,6 +917,27 @@ fn perform(wish: Wish, tools: &mut Tools, game: &mut Railway, interface: &mut In
         }
         (Wish::RemoveCategory(id), _) => _ = fleet.remove_category(id),
         (Wish::GiveCategory(category), Some(id)) => fleet.set_category(id, category),
+        (Wish::AddTimetable, _) => {
+            let id = fleet.add_timetable();
+            interface.open_timetables(Some(id));
+        }
+        (Wish::ChangeTimetable(changed), _) => fleet.change_timetable(changed.id, |own| *own = changed),
+        (Wish::RemoveTimetable(id), _) => fleet.remove_timetable(id),
+        (Wish::AddCall(id, station), _) => {
+            if !fleet.add_call(id, station) {
+                interface.announce("V této stanici vlak už je. Vyber jinou".into(), tools.mode);
+            }
+        }
+        (Wish::CollectCalls(timetable), _) => {
+            tools.set_mode(TrackMode::Off);
+            tools.collects_for = timetable;
+        }
+        (Wish::EstimateTimes(id), _) => match fleet.estimate_times(id) {
+            Ok(calls) => fleet.change_timetable(id, |timetable| timetable.calls = calls),
+            Err(problem) => interface.announce(problem, tools.mode),
+        },
+        (Wish::GiveTimetable(timetable), Some(id)) => fleet.give_timetable(id, timetable),
+        (Wish::ResumeTimetable, Some(id)) => fleet.resume_timetable(id),
         (Wish::CallOn, Some(id)) => fleet.call_on(id),
         (Wish::StopTrain, Some(id)) => fleet.stop(id),
         _ => {}

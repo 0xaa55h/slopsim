@@ -114,8 +114,10 @@ fn drive(
         return;
     }
     if !last.was_driving {
+        let fleet = &railway.fleet;
+        let until_departure = fleet.until_departure().map_or(f32::INFINITY, |seconds| seconds as f32);
         // A little later, so that the minute is sure to be over.
-        next_frame.within(railway.fleet.time().until_next_minute() / clock.speed as f32 + 0.01);
+        next_frame.within(fleet.time().until_next_minute().min(until_departure) / clock.speed as f32 + 0.01);
     } else if was_driving && !has_moved && seconds > 0.0 {
         next_frame.within(WAITING);
     } else {

@@ -10,7 +10,7 @@ use crate::tools::Wish;
 use bevy_egui::egui::{Align2, Color32, Context, Id, Rect, ScrollArea, Ui, vec2};
 use sim::stations::{StationLayout, StationTrack};
 use sim::tracks::Catenary;
-use sim::trains::{Fleet, Train};
+use sim::trains::{Departure, Fleet, Train, show_minute};
 
 const LIST_WIDTH: f32 = 372.0;
 const LIST_HEIGHT: f32 = 330.0;
@@ -19,6 +19,8 @@ pub const WIDTH: f32 = 420.0;
 /// The diagram in it is as high at most.
 const DIAGRAM_HEIGHT: f32 = 170.0;
 const TRAINS_HEIGHT: f32 = 66.0;
+const DEPARTURES_HEIGHT: f32 = 106.0;
+const MOST_DEPARTURES: usize = 10;
 const TRACKS_HEIGHT: f32 = 100.0;
 
 /// `marked` is the number of the selected one. Returns whether the window is to be closed.
@@ -126,6 +128,14 @@ pub fn show_facts(ui: &mut Ui, fleet: &Fleet, station: &StationLayout, wishes: &
         show_diagram(&mut place, "SmallDiagram", fleet, station, scale, wishes);
     }
 
+    let departures = fleet.departures(station.id, MOST_DEPARTURES);
+    if !departures.is_empty() {
+        list(ui, "StationDepartures", DEPARTURES_HEIGHT, |ui| {
+            for (i, departure) in departures.iter().enumerate() {
+                show_departure(ui, fleet, i, departure, wishes);
+            }
+        });
+    }
     let (inside, coming) = trains_of(fleet, station);
     if !inside.is_empty() || !coming.is_empty() {
         list(ui, "StationTrains", TRAINS_HEIGHT, |ui| {
@@ -164,6 +174,36 @@ fn line(ui: &mut Ui, name: &str, tooltip: &str) -> (Rect, bool, impl Fn(Color32)
     let response = button.show_at(ui, rect);
     let is_down = response.is_pointer_button_down_on();
     (rect.shrink2(vec2(4.0, 0.0)), response.clicked(), move |color| if is_down { INK } else { color })
+}
+
+/// When, which train, where to, from which platform, and how late.
+fn show_departure(ui: &mut Ui, fleet: &Fleet, i: usize, departure: &Departure, wishes: &mut Vec<Wish>) {
+    const PLACES: [f32; 3] = [44.0, 130.0, 290.0];
+    let name = format!("StationDeparture{i}");
+    let tooltip = if departure.train.is_some() { "Klepnutím vlak vybereš a ukážeš na mapě" } else { "" };
+    let (rect, is_clicked, ink) = line(ui, &name, tooltip);
+    let from = |x: f32| Rect::from_min_max(rect.min + vec2(x, 0.0), rect.max);
+    let train = &fleet.timetables()[&departure.timetable];
+    let to = fleet.network().stations().get(&departure.to).map_or("", |station| &station.name);
+    write(ui, rect, Align2::LEFT_CENTER, &show_minute(departure.minute), bold_font(), ink(IVORY));
+    write(ui, from(PLACES[0]), Align2::LEFT_CENTER, &fleet.name_of_timetable(train), text_font(), ink(IVORY));
+    let to = cut_text(ui, to, text_font(), ink(IVORY), PLACES[2] - PLACES[1] - 6.0);
+    let place = Align2::LEFT_CENTER.align_size_within_rect(to.size(), from(PLACES[1])).min.round();
+    ui.painter().galley(place, to, IVORY);
+    if let Some(number) = departure.platform {
+        write(ui, from(PLACES[2]), Align2::LEFT_CENTER, &format!("nást. {number}"), small_font(), ink(MUTED));
+    }
+    let (state, color) = match (departure.train, departure.delay / 60) {
+        // Those there are take the later ones as well, if they are enough.
+        (None, _) if fleet.trains_of(train.id).count() as i64 >= train.trains_needed() => (String::new(), MUTED),
+        (None, _) => ("bez vlaku".into(), MUTED),
+        (Some(_), 0) => ("včas".into(), GOING),
+        (Some(_), minutes) => (format!("+{minutes} min"), WAITING),
+    };
+    write(ui, rect, Align2::RIGHT_CENTER, &state, small_font(), ink(color));
+    if is_clicked && let Some(train) = departure.train {
+        wishes.push(Wish::ShowCar(train, fleet.train(train).cars()[0].id));
+    }
 }
 
 fn show_train(ui: &mut Ui, fleet: &Fleet, train: &Train, is_coming: bool, wishes: &mut Vec<Wish>) {

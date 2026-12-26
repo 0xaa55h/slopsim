@@ -35,6 +35,7 @@ fn main() -> ExitCode {
         Some("scenarios") => plays::scenarios(),
         Some("menu") => plays::checks::menu(folder.join("saves")),
         Some("checks") => plays::checks::play(folder.join("saves")),
+        Some("timetables") => plays::checks::timetables(),
         Some("sound") => plays::sound(),
         Some(other) => panic!("there is no play called {other}"),
     };

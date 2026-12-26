@@ -84,12 +84,14 @@ impl Bar<'_> {
         let tunnel = format!("Další tunel ({})\nUkáže další tunel na okraji mapy", letter(Action::ShowNextTunnel));
         let roster = format!("Správce vozů ({})\nVšechny hnací vozy a vagony na mapě", letter(Action::ShowRoster));
         let stations = format!("Správce stanic ({})\nVšechny stanice a zastávky na mapě", letter(Action::ShowStations));
+        let timetables = "Jízdní řády\nKdy a kam vlaky samy jezdí, a kdo má přednost";
         for (name, icon, tooltip, is_pressed, wish) in [
             ("ShowMenu", "menu", "Hlavní menu (Esc)", false, Wish::Menu(MenuWish::Open)),
             ("ShowSaves", "save", "Uložit a načíst hru (Ctrl+S)", is_saving, Wish::File(FileWish::ToggleWindow)),
             ("Undo", "undo", "Zpět (Ctrl+Z)", false, Wish::Undo),
             ("Tunnel", "tunnel", &tunnel, false, Wish::ShowNextTunnel),
             ("ShowRoster", "fleet", &roster, interface.is_roster_open, Wish::ToggleRoster),
+            ("OpenTimetables", "timetables", timetables, interface.timetables.is_open, Wish::ToggleTimetables),
             ("ShowStations", "stations", &stations, interface.is_list_of_stations_open, Wish::ToggleStations),
         ] {
             let button = Button::icon(name, self.pictures.icon(icon), BUTTON, tooltip).pressed(is_pressed);
@@ -145,6 +147,9 @@ impl Bar<'_> {
                 news.to_owned()
             }
             (None, Some(tool)) => tool.help(self.keys),
+            (None, None) if self.tools.collects_calls_for().is_some() => {
+                "Klepej na stanice za sebou. Pravým tlačítkem skončíš.".into()
+            }
             (None, None) => sum_up(self.fleet),
         };
         let galley = cut_text(ui, &text, text_font(), IVORY, room.width());

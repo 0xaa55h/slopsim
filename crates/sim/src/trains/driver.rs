@@ -127,8 +127,12 @@ impl Fleet {
             return Progress::Arrived;
         }
         if train.speed == 0.0 && trip.problem.is_none() {
-            let is_stuck = is_in(&neutral, 0.0);
-            trip.problem = Some(if is_stuck { "Vlak zůstal stát bez proudu" } else { "Čeká na volnou kolej" }.into());
+            // One that was told to stop waits for nothing.
+            trip.problem = if is_in(&neutral, 0.0) {
+                Some("Vlak zůstal stát bez proudu".into())
+            } else {
+                (!trip.is_cancelled).then(|| "Čeká na volnou kolej".into())
+            };
         }
         if metres > 0.0 { Progress::Moving } else { Progress::Standing }
     }

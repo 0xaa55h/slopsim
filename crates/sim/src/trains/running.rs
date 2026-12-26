@@ -47,6 +47,17 @@ pub struct Departure {
     pub delay: i64,
 }
 
+/// What a train does next by its timetable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NextStop {
+    /// The station it goes to.
+    pub station: i32,
+    /// When it is to leave for it, if it stands and waits for that, or else when it is to arrive there. Minutes since
+    /// the midnight before the game began.
+    pub minute: i64,
+    pub is_leaving: bool,
+}
+
 impl Fleet {
     pub fn timetables(&self) -> &BTreeMap<i32, Timetable> {
         &self.timetables
@@ -81,6 +92,34 @@ impl Fleet {
                 run.again_at = 0;
             }
         }
+    }
+
+    /// Lets the trains of a timetable go on to another station after the last one. When they get there is guessed. False
+    /// if they are there already.
+    pub fn add_call(&mut self, id: i32, station: i32) -> bool {
+        const USUAL_TIME: i64 = 5;
+        const FROM_NOW: i64 = 10;
+        let Some(timetable) = self.timetables.get(&id) else { return false };
+        let minute = match timetable.calls.last() {
+            Some(last) if last.station == station => return false,
+            Some(last) => last.departure + USUAL_TIME,
+            // The first one leaves soon, at a round time.
+            None => ((self.time().minute() + FROM_NOW).rem_euclid(DAY) + 4) / 5 * 5 % DAY,
+        };
+        let departure = if timetable.calls.is_empty() { minute } else { minute + 1 };
+        let call = Call { station, platform: None, arrival: minute, departure, stay: Call::USUAL_STAY };
+        self.change_timetable(id, |timetable| timetable.calls.push(call));
+        if let Ok(guessed) = self.estimate_times(id)
+            && let [.., before, last] = guessed[..]
+        {
+            self.change_timetable(id, |timetable| {
+                let end = timetable.calls.len() - 1;
+                let arrival = timetable.calls[end - 1].departure + last.arrival - before.departure;
+                timetable.calls[end].arrival = arrival;
+                timetable.calls[end].departure = arrival + last.departure - last.arrival;
+            });
+        }
+        true
     }
 
     pub fn remove_timetable(&mut self, id: i32) {
@@ -129,6 +168,16 @@ impl Fleet {
         let run = train.run.as_ref()?;
         let timetable = self.timetables.get(&run.timetable)?;
         Some((timetable, run, timetable.turn().get(run.call).copied()))
+    }
+
+    /// What a train does next, or none if it runs by no timetable or is put aside.
+    pub fn next_stop(&self, train: &Train) -> Option<NextStop> {
+        let (timetable, run, call) = self.run_of(train).filter(|(_, run, _)| !run.is_aside)?;
+        let (call, turn) = (call?, timetable.turn());
+        let is_leaving = (run.arrived.is_some() || run.call == 0) && train.trip.is_none();
+        let next = turn.get(run.call + 1).filter(|_| is_leaving);
+        let (station, minute) = next.map_or((call.station, call.arrival), |next| (next.station, call.departure));
+        Some(NextStop { station, minute: run.turn * timetable.period() + minute, is_leaving: next.is_some() })
     }
 
     /// How late a train is, in seconds, or none if it runs by no timetable. Never less than zero.
@@ -450,8 +499,8 @@ impl Fleet {
             });
         }
         let reserved = if heeds_others { self.reserved(train) } else { HashSet::new() };
-        // Within a station it only shunts to another track.
-        let is_inside = train.segments().all(|segment| station.segments.contains(&segment));
+        // Within a station it only shunts to another track. A stop has no others.
+        let is_inside = !station.is_stop && train.segments().all(|segment| station.segments.contains(&segment));
         let kinds = if is_inside { &[TripKind::Shunting, TripKind::Train][..] } else { &[TripKind::Train] };
         let own: HashSet<i32> = train.segments().collect();
         let (mut free, mut others, mut problem) = (Vec::new(), Vec::new(), None);

@@ -17,6 +17,7 @@ mod saves;
 mod signal_settings;
 mod stations;
 mod theme;
+mod timetables;
 mod widgets;
 mod window;
 
@@ -44,6 +45,7 @@ use pictures::Pictures;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use theme::{Face, IVORY, PLATE, text_font};
+use timetables::TimetablesWindow;
 
 /// The interface keeps its size in pixels, so both windows have to fit side by side.
 const LEAST_WINDOW: Vec2 = Vec2::new(820.0, 500.0);
@@ -81,11 +83,13 @@ pub struct Interface {
     is_roster_open: bool,
     is_list_of_stations_open: bool,
     is_list_of_categories_open: bool,
-    /// The number of a category and its name as it is being written, and that of a new one.
-    category: Option<(i32, String)>,
+    /// The line of a category and its name as it is being written, and that of a new one.
+    category: Option<(String, String)>,
     new_category: String,
     /// The window of a train shows the categories it can have.
     is_choosing_category: bool,
+    is_choosing_timetable: bool,
+    timetables: TimetablesWindow,
     /// The station whose large diagram is shown.
     diagram: Option<i32>,
     filter: usize,
@@ -114,12 +118,34 @@ impl Interface {
     pub fn toggle_roster(&mut self) {
         self.is_roster_open = !self.is_roster_open;
         self.is_list_of_categories_open = false;
+        self.timetables.is_open = false;
     }
 
-    /// Its button is in the list of vehicles, in the place of which it opens.
+    /// Its button is in the list of timetables, in the place of which it opens.
     pub fn toggle_categories(&mut self) {
         self.is_list_of_categories_open = !self.is_list_of_categories_open;
         self.is_roster_open = false;
+        self.timetables.is_open = false;
+    }
+
+    pub fn toggle_timetables(&mut self) {
+        if self.timetables.is_open {
+            self.timetables.is_open = false;
+        } else {
+            self.open_timetables(None);
+        }
+    }
+
+    /// Shows the list, or one of them.
+    pub fn open_timetables(&mut self, timetable: Option<i32>) {
+        self.timetables.open(timetable);
+        self.is_roster_open = false;
+        self.is_list_of_categories_open = false;
+    }
+
+    /// The timetable that can be changed now.
+    pub fn open_timetable(&self) -> Option<i32> {
+        self.timetables.shown.filter(|_| self.timetables.is_open)
     }
 
     pub fn toggle_stations(&mut self) {
@@ -139,10 +165,11 @@ impl Interface {
         let was_open = self.is_roster_open
             || self.is_list_of_stations_open
             || self.is_list_of_categories_open
+            || self.timetables.is_open
             || self.diagram.is_some()
             || self.is_saving();
         (self.is_roster_open, self.is_list_of_stations_open, self.diagram, self.saves) = (false, false, None, None);
-        self.is_list_of_categories_open = false;
+        (self.is_list_of_categories_open, self.timetables.is_open) = (false, false);
         was_open
     }
 
@@ -268,6 +295,9 @@ fn draw(
         && categories::show_categories(ctx, &pictures, fleet, interface, &mut wanted)
     {
         interface.is_list_of_categories_open = false;
+    }
+    if interface.timetables.is_open {
+        interface.timetables.show(ctx, &pictures, fleet, tools.collects_calls_for(), &mut wanted);
     }
     if interface.is_list_of_stations_open {
         let marked = if let Selection::Station(id) = tools.selection() { Some(id) } else { None };

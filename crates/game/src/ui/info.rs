@@ -7,6 +7,7 @@ use super::pictures::Pictures;
 use super::signal_settings::{name_of_signal, signal_settings};
 use super::stations;
 use super::theme::{GOING, IVORY, MUTED, STANDING, WAITING, small_font, text_font};
+use super::timetables::{choose_timetable, facts_of_run};
 use super::widgets::{Button, ROW_HEIGHT, Written, column, cut_text, entry, explain, note, paragraph, row};
 use super::window::Window;
 use crate::keys::{Action, Keys};
@@ -16,7 +17,7 @@ use sim::math::sum;
 use sim::signals::{LONGEST_SIGNAL_NAME, SPEED_ON_SIGHT, SignalType, TrackSignal};
 use sim::stations::{NamedStation, Platform};
 use sim::tracks::Catenary;
-use sim::trains::{Fleet, Train, TripKind, Vehicle, find_uncoupling_problem};
+use sim::trains::{Fleet, Train, TripKind, Vehicle, find_uncoupling_problem, show_minute};
 use std::iter;
 
 const WIDTH: f32 = 300.0;
@@ -186,6 +187,7 @@ impl Info<'_> {
     fn show_train(&mut self, ui: &mut Ui, train: &Train, car: Option<usize>, is_new: bool, interface: &mut Interface) {
         let fleet = self.fleet;
         interface.is_choosing_category &= !is_new;
+        interface.is_choosing_timetable &= !is_new;
         let (state, color) = state_of(fleet, train, fleet.distance_left(train));
         paragraph(ui, &state, text_font(), color, WIDTH);
         let consist = Consist {
@@ -211,7 +213,11 @@ impl Info<'_> {
         note(ui, &facts_of(train.cars().iter().map(|car| car.vehicle)));
         if train.is_powered() {
             show_table(ui, &statistics_of(train, fleet));
-            choose_category(ui, fleet, train, WIDTH, &mut interface.is_choosing_category, self.wishes);
+            // Its timetable has a category of its own.
+            if fleet.run_of(train).is_none() {
+                choose_category(ui, fleet, train, WIDTH, &mut interface.is_choosing_category, self.wishes);
+            }
+            choose_timetable(ui, fleet, train, WIDTH, &mut interface.is_choosing_timetable, self.wishes);
         }
         if train.trip().is_some_and(sim::trains::Trip::may_call_on) {
             let tooltip = format!(
@@ -306,7 +312,7 @@ impl Info<'_> {
 pub fn state_of(fleet: &Fleet, train: &Train, left: f32) -> (String, Color32) {
     let color = if train.speed() > 0.0 {
         GOING
-    } else if train.trip().is_some() {
+    } else if train.trip().is_some() || problem_of_run(fleet, train).is_some() {
         WAITING
     } else {
         STANDING
@@ -317,7 +323,11 @@ pub fn state_of(fleet: &Fleet, train: &Train, left: f32) -> (String, Color32) {
 pub fn describe(fleet: &Fleet, train: &Train, left: f32) -> String {
     let speed = (train.speed() * 3.6).round();
     match train.trip() {
-        None => train.notice().unwrap_or("Stojí").into(),
+        None => match (problem_of_run(fleet, train), fleet.next_stop(train)) {
+            (Some(problem), _) => format!("Čeká: {}", begun_small(problem)),
+            (None, Some(next)) if next.is_leaving => format!("Odjede v {}", show_minute(next.minute)),
+            _ => train.notice().unwrap_or("Stojí").into(),
+        },
         Some(trip) if trip.is_cancelled => format!("Zastavuje, {speed} km/h"),
         Some(trip) if train.speed() == 0.0 => match &trip.problem {
             Some(problem) => format!("Čeká{}: {}", place_of_waiting(fleet, train), begun_small(problem)),
@@ -326,6 +336,12 @@ pub fn describe(fleet: &Fleet, train: &Train, left: f32) -> String {
         Some(trip) if trip.is_shunting => format!("Posunuje, {speed} km/h, do cíle {}", distance(left)),
         Some(_) => format!("{speed} km/h, do cíle {}", distance(left)),
     }
+}
+
+/// Why a train cannot go on by its timetable.
+fn problem_of_run<'a>(fleet: &'a Fleet, train: &'a Train) -> Option<&'a str> {
+    let (_, run, _) = fleet.run_of(train).filter(|(_, run, _)| !run.is_aside && train.trip().is_none())?;
+    run.problem.as_deref()
 }
 
 /// The signal that a train stands at, if it stands at one.
@@ -359,7 +375,8 @@ pub fn facts_of(vehicles: impl Iterator<Item = Vehicle> + Clone) -> String {
 fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
     let network = fleet.network();
     let left = fleet.distance_left(train);
-    let mut facts = vec![("Povolená rychlost", format!("{} km/h", train.allowed_speed()))];
+    let mut facts = facts_of_run(fleet, train);
+    facts.push(("Povolená rychlost", format!("{} km/h", train.allowed_speed())));
     let next = fleet.next_signal(train).map_or("Žádná".into(), |next| {
         let aspect = fleet.control().aspect_of(&next.signal).describe();
         let name = fleet.control().names().signal(next.signal.id).map_or_else(String::new, |name| format!("{name}: "));

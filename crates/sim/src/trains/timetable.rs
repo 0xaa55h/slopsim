@@ -83,6 +83,40 @@ impl Timetable {
         target.map(|call| call.station)
     }
 
+    /// Changes when a train arrives. It stays as long as before, and all that follows moves with it.
+    pub fn set_arrival(&mut self, call: usize, minute: i64) {
+        let by = nearest(minute, self.calls[call].arrival) - self.calls[call].arrival;
+        self.shift(call, by);
+    }
+
+    /// Changes when a train leaves. All that follows moves with it.
+    pub fn set_departure(&mut self, call: usize, minute: i64) {
+        let own = &mut self.calls[call];
+        if call == 0 {
+            // The first one is on the first day.
+            let by = minute - own.departure;
+            own.arrival = own.departure;
+            return self.shift(0, by);
+        }
+        let by = nearest(minute, own.departure) - own.departure;
+        own.departure += by;
+        self.shift(call + 1, by);
+    }
+
+    fn shift(&mut self, from: usize, by: i64) {
+        for call in &mut self.calls[from..] {
+            call.arrival += by;
+            call.departure += by;
+        }
+    }
+
+    /// Lets trains go to a station before the one that was before it. The times stay in their places.
+    pub fn move_up(&mut self, call: usize) {
+        let [before, own] = [self.calls[call - 1], self.calls[call]];
+        self.calls[call - 1] = Call { arrival: before.arrival, departure: before.departure, ..own };
+        self.calls[call] = Call { arrival: own.arrival, departure: own.departure, ..before };
+    }
+
     /// Why no train can run by it. With the number of the call it is about.
     pub fn find_problem(&self) -> Option<(usize, &'static str)> {
         if self.calls.len() < 2 {
@@ -102,6 +136,11 @@ impl Timetable {
         }
         None
     }
+}
+
+/// The time that a clock shows this at and that is nearest to another one.
+fn nearest(minute: i64, to: i64) -> i64 {
+    to + (minute - to + DAY / 2).rem_euclid(DAY) - DAY / 2
 }
 
 /// The way to a further call, as far as it can be told.

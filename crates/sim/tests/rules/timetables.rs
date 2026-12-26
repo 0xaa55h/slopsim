@@ -372,6 +372,73 @@ fn saved_games_remember_timetables() {
     }
 }
 
+/// Times of a timetable: arrival and departure of every call.
+fn times(r: &Railway, id: i32) -> Vec<(i64, i64)> {
+    r.line.fleet.timetables()[&id].calls.iter().map(|call| (call.arrival, call.departure)).collect()
+}
+
+#[test]
+fn what_follows_moves_with_a_changed_time() {
+    let mut r = Railway::new(3);
+    let id = r.timetable(&[(0, 0, 0), (1, 5, 7), (2, 12, 14)], None, false);
+    let before = times(&r, id);
+    let begin = before[0].1;
+    r.line.fleet.change_timetable(id, |t| t.set_departure(1, begin + 10));
+    assert_eq!(times(&r, id)[1..], [(begin + 5, begin + 10), (begin + 15, begin + 17)]);
+    r.line.fleet.change_timetable(id, |t| t.set_arrival(1, begin + 3));
+    assert_eq!(times(&r, id)[1..], [(begin + 3, begin + 8), (begin + 13, begin + 15)]);
+    // Ten minutes to midnight. What comes after it is on the next day.
+    r.line.fleet.change_timetable(id, |t| t.set_departure(0, 23 * 60 + 50));
+    assert_eq!(times(&r, id)[2], (24 * 60 + 3, 24 * 60 + 5));
+    r.line.fleet.change_timetable(id, |t| t.set_arrival(2, 23 * 60 + 59));
+    assert_eq!(times(&r, id)[2], (23 * 60 + 59, 24 * 60 + 1));
+    r.line.fleet.change_timetable(id, |t| t.move_up(2));
+    let timetable = &r.line.fleet.timetables()[&id];
+    assert_eq!(timetable.calls[1].arrival, 23 * 60 + 53);
+    assert_eq!(timetable.find_problem(), None);
+}
+
+#[test]
+fn stations_can_be_added_one_after_another() {
+    let mut r = Railway::new(3);
+    let stations: Vec<i32> = r.line.fleet.network().stations().keys().copied().collect();
+    let id = r.line.fleet.add_timetable();
+    assert!(r.line.fleet.add_call(id, stations[0]));
+    assert!(!r.line.fleet.add_call(id, stations[0]), "it is there already");
+    assert!(r.line.fleet.add_call(id, stations[1]));
+    assert!(r.line.fleet.add_call(id, stations[2]));
+    let timetable = &r.line.fleet.timetables()[&id];
+    assert_eq!(timetable.find_problem(), None);
+    assert_eq!(r.line.fleet.estimate_times(id).as_ref(), Ok(&timetable.calls));
+}
+
+/// Two stops beside one long piece of track.
+#[test]
+fn from_stop_to_stop_it_runs_as_a_train() {
+    let mut fleet = Fleet::default();
+    fleet.edit(|n| lay(n, vec2(-900.0, 0.0), vec2(900.0, 0.0)));
+    let stations = [-500.0, 500.0].map(|x| {
+        let network = fleet.network();
+        let [from, to] = [-90.0, 90.0].map(|dx| at(network, x + dx, 0.0));
+        let wish = PlatformWish { style: StationStyle::Modern, has_roof: false, width: None };
+        let plan = plan_platform(network, network.point_at(from), vec2(0.0, 1.0), network.point_at(to), wish);
+        fleet.edit(|n| n.add_platform(plan.platform.expect("it is valid"))).station_id
+    });
+    let id = fleet.add_timetable();
+    assert!(stations.iter().all(|station| fleet.add_call(id, *station)));
+    let place = at(fleet.network(), -460.0, 0.0);
+    let train = put(&mut fleet, place, true, &LOCAL);
+    fleet.give_timetable(train, Some(id));
+    pass_time(&mut fleet, 620.0);
+    let trip = fleet.train(train).trip().expect("it is under way");
+    assert!(!trip.is_shunting);
+    fleet.stop(train);
+    pass_time(&mut fleet, 60.0);
+    let stopped = fleet.train(train);
+    assert!(stopped.trip().is_none());
+    assert_eq!(stopped.notice(), None, "it waits for nothing");
+}
+
 /// Three or four trains on four stations at some times. Returns what is wrong if one of them gets stuck.
 fn mix(seed: i64) -> Result<(), String> {
     let mut random = seed as u64;

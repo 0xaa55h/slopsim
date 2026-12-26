@@ -345,6 +345,63 @@ pub fn entry(ui: &mut Ui, name: &str, text: &mut String, hint: &str, longest: us
     }
 }
 
+/// A line that shows a value and lets the player write another one. `draft` holds what is being written, with the name of
+/// the line, so that the old value does not come back meanwhile. Returns what was written if it is new.
+pub fn field(
+    ui: &mut Ui,
+    name: &str,
+    value: &str,
+    hint: &str,
+    longest: usize,
+    width: f32,
+    draft: &mut Option<(String, String)>,
+) -> Option<String> {
+    let id = Id::new(name);
+    let is_written = ui.memory(|memory| memory.has_focus(id));
+    let mut text = match draft {
+        Some((of, text)) if of == name && is_written => text.clone(),
+        _ => value.to_owned(),
+    };
+    let outcome = entry(ui, name, &mut text, hint, longest, width);
+    if !matches!(outcome, Written::Not) {
+        // If something else took the focus before this was drawn, what was written is only remembered.
+        let remembered = draft.take_if(|(of, _)| of == name).map(|(_, text)| text);
+        return if is_written { Some(text) } else { remembered }.filter(|text| text != value);
+    }
+    if ui.memory(|memory| memory.has_focus(id)) {
+        *draft = Some((name.to_owned(), text));
+    }
+    None
+}
+
+/// Buttons for things with a number, in as many lines as they take. Each is named after the key and its number.
+/// Returns the one that is clicked.
+pub fn wrapped_choice(ui: &mut Ui, key: &str, all: &[(i32, &str)], chosen: Option<i32>, width: f32) -> Option<i32> {
+    let mut picked = None;
+    // As many in each line as there is room for.
+    let mut rest = all;
+    column(ui, 1.0, |ui| {
+        while !rest.is_empty() {
+            let fits = |count: &usize| {
+                let captions: Vec<&str> = rest[..*count].iter().map(|(_, name)| *name).collect();
+                choice_width(ui, &captions) <= width
+            };
+            let count = (1..=rest.len()).rev().find(fits).unwrap_or(1);
+            let (line, further) = rest.split_at(count);
+            row(ui, 1.0, ROW_HEIGHT, |ui| {
+                for (id, name) in line {
+                    let name_of_button = format!("{key}{id}");
+                    if Button::text(&name_of_button, name).pressed(chosen == Some(*id)).show(ui).clicked() {
+                        picked = Some(*id);
+                    }
+                }
+            });
+            rest = further;
+        }
+    });
+    picked
+}
+
 fn select_all(ui: &Ui, id: Id, text: &str) {
     use bevy_egui::egui::text::{CCursor, CCursorRange};
     if let Some(mut state) = TextEdit::load_state(ui.ctx(), id) {

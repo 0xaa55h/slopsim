@@ -3,9 +3,10 @@
 use super::info::state_of;
 use super::pictures::Pictures;
 use super::theme::{INK, IVORY, bold_font, text_font};
+use super::timetables::tell_delay;
 use super::widgets::{
     Button, PICTURE_HEIGHT, Style, choice, column, cut_text, draw_vehicle, note, separator, siding_face, size_of, well,
-    write,
+    width_of, write,
 };
 use super::window::Window;
 use crate::keys::{Action, Keys};
@@ -41,16 +42,7 @@ pub fn show_roster(
 ) -> bool {
     let window = Window { name: "Roster", title: "Správce vozů", is_on_right: false };
     window.show(ctx, pictures, |ui| {
-        let shown = ui.horizontal(|ui| {
-            let chosen = choice(ui, "Filter", &FILTERS.map(|f| f.0), Some(*filter), &[]);
-            ui.add_space(12.0);
-            let button = Button::text("ShowCategories", "Priority").tooltip("Kterým vlakům dávají ostatní přednost");
-            if button.show(ui).clicked() {
-                wishes.push(Wish::ToggleCategories);
-            }
-            chosen
-        });
-        let chosen = shown.inner;
+        let chosen = ui.horizontal(|ui| choice(ui, "Filter", &FILTERS.map(|f| f.0), Some(*filter), &[])).inner;
         *filter = chosen.unwrap_or(*filter);
         let mut trains: Vec<_> = fleet.trains().values().collect();
         trains.sort_by_key(|train| !train.is_powered());
@@ -112,8 +104,14 @@ fn head(ui: &mut Ui, fleet: &Fleet, train: &Train, left: f32) {
     const GAP: f32 = 10.0;
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), HEIGHT));
     let name = ui.painter().layout_no_wrap(fleet.name_of(train), bold_font(), IVORY);
-    let taken = name.size().x.ceil() + GAP;
+    let mut taken = name.size().x.ceil() + GAP;
     write(ui, rect, Align2::LEFT_CENTER, &fleet.name_of(train), bold_font(), IVORY);
+    if let Some((delay, color)) = tell_delay(fleet, train) {
+        let mut room = rect;
+        room.min.x += taken;
+        write(ui, room, Align2::LEFT_CENTER, &delay, text_font(), color);
+        taken += width_of(ui, &delay).ceil() + GAP;
+    }
     let (state, color) = state_of(fleet, train, left);
     let state = cut_text(ui, &state, text_font(), color, rect.width() - taken);
     let place = Align2::RIGHT_CENTER.align_size_within_rect(state.size(), rect).min.round();
