@@ -6,9 +6,9 @@ use super::mode::TrackMode;
 use super::options::Options;
 use super::scene::{Ghost, Preview, Scene, TRAIN_PICK};
 use super::signal_tool::find_end;
-use sim::math::direction;
+use sim::math::{Vec2, direction};
 use sim::tracks::{TrackCurve, TrackNetwork, TrackPosition, TrackTravel};
-use sim::trains::{Destination, Fleet, Train, TripKind, TripPlan};
+use sim::trains::{Destination, Fleet, NextPlan, Train, TripKind, TripPlan};
 
 #[derive(Debug, Default)]
 pub struct TrainTool {
@@ -61,17 +61,29 @@ impl TrainTool {
     }
 }
 
-/// True if the train is on its way.
-pub fn send(fleet: &mut Fleet, id: i32, mode: TrackMode, scene: &Scene) -> bool {
-    match plan_to(fleet, fleet.train(id), mode, scene) {
-        Some(plan) if plan.is_valid() => fleet.send_as(id, &plan.destination, plan.kind).is_valid(),
-        _ => false,
-    }
+/// Sends a train to where the mouse is, or tells it to go there after all else if `adds` is set. Returns its trip.
+pub fn send(fleet: &mut Fleet, id: i32, mode: TrackMode, scene: &Scene, adds: bool) -> Option<TripPlan> {
+    let next = plan_to(fleet, fleet.train(id), mode, scene, adds).filter(|next| next.plan.is_valid())?;
+    let is_sent = if adds {
+        fleet.send_next(id, &next)
+    } else {
+        fleet.send_as(id, &next.plan.destination, next.plan.kind).is_valid()
+    };
+    is_sent.then_some(next.plan)
 }
 
-pub fn preview_destination(fleet: &Fleet, id: i32, mode: TrackMode, scene: &Scene, preview: &mut Preview) -> String {
-    let (network, train) = (fleet.network(), fleet.train(id));
-    let Some(plan) = plan_to(fleet, train, mode, scene) else {
+/// `is_adding` tells whether the train has got a point with Shift, so that another one would come after it.
+pub fn preview_destination(
+    fleet: &Fleet,
+    id: i32,
+    mode: TrackMode,
+    scene: &Scene,
+    is_adding: bool,
+    preview: &mut Preview,
+) -> String {
+    let train = fleet.train(id);
+    let adds = is_adding && scene.is_shift;
+    let Some(NextPlan { before, moves_on, plan }) = plan_to(fleet, train, mode, scene, adds) else {
         let hint = if mode == TrackMode::Couple {
             "Klepni na stojící vozy"
         } else {
@@ -83,42 +95,87 @@ pub fn preview_destination(fleet: &Fleet, id: i32, mode: TrackMode, scene: &Scen
         return problem;
     }
 
-    // Back from where it stops: the way, and wider where the train will stand.
-    let (mut to, mut left) = (plan.stop, plan.length);
-    let (mut ways, mut stands) = (Vec::new(), Vec::new());
+    for plan in before.iter().chain([&plan]) {
+        mark_way(fleet, train, plan, preview);
+    }
+    // Its trip and the points after it.
+    let points = train.trip().filter(|trip| !trip.is_cancelled).map_or(0, |_| 1 + train.orders().len());
+    let is_further = adds && points > 0;
+    if is_further {
+        // The end of its trip has no number of its own while nothing comes after it.
+        let trip = train.trip().filter(|_| train.orders().is_empty());
+        let trip = trip.map(|trip| before.as_ref().map_or((&trip.path, trip.stop), |plan| (&plan.path, plan.stop)));
+        let ends = trip.map(|end| (1, end)).into_iter().chain([(points + 1, (&plan.path, plan.stop))]);
+        preview.points = ends.map(|(number, (path, stop))| (number, end_of(fleet.network(), path, stop))).collect();
+    }
+
+    let (length, turn) = (distance(plan.length), if plan.reverses { ", vlak změní směr" } else { "" });
+    if let Some(target) = plan.destination.couple_to {
+        let target = fleet.train(target).name();
+        return if is_further {
+            format!("Bod {}, {length}{turn}. Klepnutím přidáš, že má zapřáhnout {target}", points + 1)
+        } else {
+            format!("{length}{turn}. Klepnutím dojede a zapřáhne {target}")
+        };
+    }
+    let place = plan.destination.platform_number.map_or_else(String::new, |number| {
+        let station = plan.destination.station_id.and_then(|id| fleet.network().stations().get(&id));
+        let station = station.map_or_else(String::new, |station| format!("{}, ", station.name));
+        format!(", {station}nástupiště {number}")
+    });
+    let place = if place.is_empty() { name_of_end(fleet, &plan) } else { place };
+    let clears = match before {
+        Some(_) => format!(". Předtím popojede o {} dál, aby uvolnil výhybku", distance(moves_on.max(10.0))),
+        None => String::new(),
+    };
+    if is_further {
+        let kind = if plan.kind == TripKind::Shunting { "posun, " } else { "jako vlak, " };
+        return format!("Bod {}, {kind}{length}{place}{turn}{clears}. Klepnutím přidáš", points + 1);
+    }
+    let other = |hint| match (scene.is_shift, is_adding && points > 0) {
+        (true, _) => "",
+        (false, true) => ", se Shiftem přidáš další bod",
+        (false, false) => hint,
+    };
+    match plan.kind {
+        TripKind::Train => {
+            format!("{length}{place}{turn}{clears}. Klepnutím vlak vypravíš{}", other(", se Shiftem na posun"))
+        }
+        TripKind::Shunting => {
+            format!("Posun, {length}{place}{turn}{clears}. Klepnutím vyrazí{}", other(", se Shiftem pojede jako vlak"))
+        }
+    }
+}
+
+/// Where a way ends.
+pub fn end_of(network: &TrackNetwork, path: &[TrackTravel], stop: f32) -> Vec2 {
+    let last = path.last().expect("a way has segments");
+    let curve = network.curve(last.segment_id);
+    curve.point_at(last.along(curve.length, stop))
+}
+
+/// Shows a way, and wider where the train will stand.
+fn mark_way(fleet: &Fleet, train: &Train, plan: &TripPlan, preview: &mut Preview) {
+    preview.ribbon(way_back(fleet.network(), plan, plan.length), Glow::Good, 1.6, 0.6);
+    preview.ribbon(way_back(fleet.network(), plan, train.length()), Glow::Standing, 3.2, 0.58);
+}
+
+/// The last metres of a way, back from where it stops.
+pub fn way_back(network: &TrackNetwork, plan: &TripPlan, metres: f32) -> Vec<TrackCurve> {
+    let (mut to, mut left) = (plan.stop, plan.length.min(metres));
+    let mut ways = Vec::new();
     for (i, travel) in plan.path.iter().enumerate().rev() {
         if left <= 0.0 {
             break;
         }
         let from = (to - left).max(0.0);
-        let tail = to - (train.length() - (plan.length - left));
         ways.extend(cut(network, *travel, from, to));
-        stands.extend(cut(network, *travel, from.max(tail), to));
         left -= to - from;
         if i > 0 {
             to = network.length_of(plan.path[i - 1]);
         }
     }
-    preview.ribbon(ways, Glow::Good, 1.6, 0.6);
-    preview.ribbon(stands, Glow::Standing, 3.2, 0.58);
-
-    let (length, turn) = (distance(plan.length), if plan.reverses { ", vlak změní směr" } else { "" });
-    if let Some(target) = plan.destination.couple_to {
-        return format!("{length}{turn}. Klepnutím dojede a zapřáhne {}", fleet.train(target).name());
-    }
-    let place = plan.destination.platform_number.map_or_else(String::new, |number| {
-        let station = plan.destination.station_id.and_then(|id| network.stations().get(&id));
-        let station = station.map_or_else(String::new, |station| format!("{}, ", station.name));
-        format!(", {station}nástupiště {number}")
-    });
-    let place = if place.is_empty() { name_of_end(fleet, &plan) } else { place };
-    let other = |hint| if scene.is_shift { "" } else { hint };
-    match plan.kind {
-        TripKind::Train => format!("{length}{place}{turn}. Klepnutím vlak vypravíš{}", other(", se Shiftem na posun")),
-        TripKind::Shunting => {
-            format!("Posun, {length}{place}{turn}. Klepnutím vyrazí{}", other(", se Shiftem pojede jako vlak"))
-        }
-    }
+    ways
 }
 
 /// The signal or the track where a trip ends, for use inside a sentence.
@@ -136,12 +193,13 @@ fn name_of_end(fleet: &Fleet, plan: &TripPlan) -> String {
 
 /// A trip to the vehicles under the mouse, to a signal, track end or platform near it, or else to the
 /// nearest place on the track.
-fn plan_to(fleet: &Fleet, train: &Train, mode: TrackMode, scene: &Scene) -> Option<TripPlan> {
+fn plan_to(fleet: &Fleet, train: &Train, mode: TrackMode, scene: &Scene, adds: bool) -> Option<NextPlan> {
     let (network, ground) = (fleet.network(), scene.ground());
     if let Some(other) = fleet.find(ground, TRAIN_PICK)
         && (other.id() != train.id() || mode == TrackMode::Couple)
     {
-        return Some(fleet.plan_coupling(train.id(), other.id()));
+        let (id, other) = (train.id(), other.id());
+        return Some(if adds { fleet.plan_next_coupling(id, other) } else { fleet.plan_coupling(id, other).into() });
     }
     if mode == TrackMode::Couple {
         return None;
@@ -156,18 +214,23 @@ fn plan_to(fleet: &Fleet, train: &Train, mode: TrackMode, scene: &Scene) -> Opti
         place.map(|place| Destination::on_track(network, place)),
     ];
 
-    let mut first: Option<TripPlan> = None;
+    let plan_as = |destination: &Destination, kind: Option<TripKind>| match kind {
+        _ if adds => fleet.plan_next(train.id(), destination, kind),
+        Some(kind) => fleet.plan_trip_as(train.id(), destination, kind).into(),
+        None => fleet.plan_trip(train.id(), destination).into(),
+    };
+    let mut first: Option<NextPlan> = None;
     for destination in destinations.iter().flatten() {
-        let mut plan = fleet.plan_trip(train.id(), destination);
-        if scene.is_shift && !plan.path.is_empty() {
-            plan = fleet.plan_trip_as(train.id(), destination, plan.kind.other());
+        let mut next = plan_as(destination, None);
+        if scene.is_shift && !next.plan.path.is_empty() {
+            next = plan_as(destination, Some(next.plan.kind.other()));
         }
         // A signal may be for the other direction only, then the train can still stop there.
-        if !plan.path.is_empty() {
-            return Some(plan);
+        if !next.plan.path.is_empty() {
+            return Some(next);
         }
-        if first.is_none() || plan.lacks_power {
-            first = Some(plan);
+        if first.is_none() || next.plan.lacks_power {
+            first = Some(next);
         }
     }
     first

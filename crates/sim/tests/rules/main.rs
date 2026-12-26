@@ -6,6 +6,7 @@ mod coupling;
 mod electrification;
 mod laying;
 mod naming;
+mod orders;
 mod power;
 mod saves;
 mod shunting;

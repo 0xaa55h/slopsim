@@ -5,11 +5,13 @@ mod dispatcher;
 mod driver;
 mod fleet;
 mod meeting;
+mod orders;
 mod power_supply;
 mod train;
 mod vehicle_type;
 
 pub use destination::{Destination, StopPoint};
 pub use fleet::{Fleet, NextSignal, SavedCar, SavedFleet, SavedLimit, SavedTrain, SavedTrip, find_uncoupling_problem};
+pub use orders::{NextPlan, Order};
 pub use train::{Car, Train, TrainStep, Trip, TripKind, TripPlan};
 pub use vehicle_type::*;

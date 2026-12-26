@@ -73,6 +73,19 @@ fn a_trip_goes_on() {
 }
 
 #[test]
+fn further_points_are_remembered() {
+    let mut s = wired_station();
+    let train = s.put(-200.0, false, &[&ESO_ORIGINAL]);
+    let there = s.spot(-440.0);
+    assert!(s.send_as(train, &there, TripKind::Shunting).is_valid());
+    let beside = Destination::on_track(s.network(), s.on_loop(300.0));
+    let next = s.plan_next(train, &beside, Some(TripKind::Shunting));
+    assert!(s.send_next(train, &next));
+    assert_eq!(reload(&s).train(train).orders(), s.train(train).orders());
+    compare(s, 3.0);
+}
+
+#[test]
 fn fetching_wagons_goes_on() {
     let mut s = wired_station();
     let train = s.put(-900.0, true, &[&ESO_ORIGINAL]);

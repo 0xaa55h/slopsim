@@ -81,6 +81,8 @@ pub enum Ghost {
 pub struct Preview {
     pub marks: Vec<Mark>,
     pub ghost: Option<Ghost>,
+    /// Further points for a train, with their numbers.
+    pub points: Vec<(usize, Vec2)>,
 }
 
 impl Preview {

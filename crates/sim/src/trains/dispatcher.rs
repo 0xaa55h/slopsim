@@ -28,12 +28,23 @@ struct Departure {
 impl Fleet {
     /// Without a kind it is the usual one for the destination.
     pub(super) fn plan_for(&self, train: &Train, destination: &Destination, kind: Option<TripKind>) -> TripPlan {
+        self.plan_from(train, &HashSet::new(), destination, kind)
+    }
+
+    /// The same for a train that will have left some track by then.
+    pub(super) fn plan_from(
+        &self,
+        train: &Train,
+        used: &HashSet<i32>,
+        destination: &Destination,
+        kind: Option<TripKind>,
+    ) -> TripPlan {
         let refuse = |problem: String| TripPlan::refused(destination.clone(), problem);
         if !train.is_powered() {
             return refuse("Vlak nemá lokomotivu".into());
         }
 
-        let mut own: HashSet<i32> = train.segments().collect();
+        let mut own: HashSet<i32> = train.segments().chain(used.iter().copied()).collect();
         if let Some(target) = destination.couple_to {
             own.extend(self.trains()[&target].segments());
         }
@@ -637,7 +648,7 @@ impl Fleet {
     }
 
     /// Whether a train standing here would be in the way of trains on a track that joins this one ahead.
-    fn is_fouling(&self, travel: TrackTravel, stop: f32) -> bool {
+    pub(super) fn is_fouling(&self, travel: TrackTravel, stop: f32) -> bool {
         let network = self.network();
         let curve = network.curve(travel.segment_id);
         let point = curve.point_at(travel.along(curve.length, stop));

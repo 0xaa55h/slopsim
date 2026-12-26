@@ -30,7 +30,7 @@ use crate::railway::Railway;
 use crate::redraw::{NextFrame, set_alarm};
 use crate::settings::Settings;
 use crate::tools::mode::GROUPS;
-use crate::tools::{Hint, Selection, SignalWish, Tools, TrackMode, Wish, Wishes};
+use crate::tools::{Hint, Numbers, Selection, SignalWish, Tools, TrackMode, Wish, Wishes};
 use bar::Bar;
 use bevy::asset::AssetEventSystems;
 use bevy::prelude::*;
@@ -188,7 +188,7 @@ fn draw(
     pictures: Res<Pictures>,
     railway: Res<Railway>,
     clock: Res<Clock>,
-    (hint, film): (Res<Hint>, Res<Film>),
+    (hint, numbers, film): (Res<Hint>, Res<Numbers>, Res<Film>),
     alarm: Res<Alarm>,
     mut settings: ResMut<Settings>,
     mut tools: ResMut<Tools>,
@@ -231,6 +231,7 @@ fn draw(
         }
         return;
     }
+    show_numbers(ctx, &numbers);
     let mode = tools.mode();
     let options = &mut tools.bypass_change_detection().options;
     if bar::show_tray(ctx, &pictures, keys, mode, options, interface, &mut wanted) {
@@ -274,6 +275,19 @@ fn draw(
     if !wanted.is_empty() {
         wishes.0.append(&mut wanted);
         redraw.write(RequestRedraw);
+    }
+}
+
+/// Numbers the points a train goes to, on the map and so under all windows.
+fn show_numbers(ctx: &Context, numbers: &Numbers) {
+    let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("Numbers")));
+    for (number, place) in &numbers.0 {
+        let text = painter.layout_no_wrap(number.to_string(), text_font(), IVORY);
+        let size = text.size().ceil() + vec2(10.0, 4.0);
+        // Above the place, so that the track can be seen.
+        let rect = Rect::from_center_size(egui::pos2(place.x, place.y - 22.0).round(), size);
+        painter.add(Face::raised(PLATE).shape(rect));
+        painter.galley(rect.min + vec2(5.0, 2.0), text, IVORY);
     }
 }
 

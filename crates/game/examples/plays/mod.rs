@@ -12,7 +12,7 @@ use game::camera_rig::CameraRig;
 use game::clock::Clock;
 use game::film::Film;
 use game::railway::Railway;
-use game::tools::{Hint, Selection, Tools};
+use game::tools::{Hint, Selection, Tools, TrackMode};
 use game::tracks::Overheads;
 use game::ui::Interface;
 use sim::math::right_of;
@@ -493,8 +493,9 @@ pub fn shunting() -> Play {
         pass(60.0, move |fleet| fleet.train(train).speed() > 11.0),
         act(move |world| assert!(fleet(world).train(train).trip().is_some_and(|trip| trip.is_shunting))),
         shoot("shunting_under_way"),
+        // The tool stays for a further point.
+        act(|world| assert_eq!(world.resource::<Tools>().mode(), TrackMode::Destination)),
         pass(200.0, move |fleet| fleet.train(train).trip().is_none()),
-        press("SendTrain"),
         look_at(-250.0, 0.0),
         Wait(0.5),
         Hold(KeyCode::ShiftLeft),
@@ -508,6 +509,79 @@ pub fn shunting() -> Play {
         Wait(0.5),
         told("Označník"),
         shoot("shunting_limit_sign"),
+    ];
+    (railway, steps)
+}
+
+/// A locomotive that is told to go past a switch and back onto the other track.
+pub fn points() -> Play {
+    let mut railway = build(|network| {
+        let plain = TrackEquipment::default();
+        lay(network, (-600.0, 0.0), (600.0, 0.0), plain);
+        lay(network, (-100.0, 0.0), (0.0, 10.0), plain);
+        signal(network, -300.0, 0.0, SignalType::Entry, 1.0);
+    });
+    let train = place(&mut railway, (-40.0, 0.0), true, &[&trains::KOCOUR]);
+    let told = |text: &'static str| {
+        act(move |world| {
+            let hint = &world.resource::<Hint>().text;
+            assert!(hint.contains(text), "{text:?} is not in {hint:?}");
+        })
+    };
+    let orders = |count: usize| {
+        act(move |world| {
+            assert_eq!(fleet(world).train(train).orders().len(), count);
+            assert!(fleet(world).train(train).trip().is_some());
+        })
+    };
+    let (past, beside) = (Vec2::new(-108.0, 0.0), Vec2::new(-3.0, 9.8));
+    let steps = vec![
+        with_clock(0),
+        zoom(-4),
+        look_at(-55.0, 5.0),
+        Wait(0.5),
+        click_on(train),
+        press("SendTrain"),
+        Hold(KeyCode::ShiftLeft),
+        Point(past),
+        Wait(0.3),
+        told("Posun, "),
+        Click(past),
+        orders(0),
+        Point(beside),
+        Wait(0.3),
+        told("Bod 2, posun, "),
+        told("Předtím popojede o "),
+        shoot("points_hint"),
+        LetGo(KeyCode::ShiftLeft),
+        Point(Vec2::new(-180.0, 0.0)),
+        Wait(0.3),
+        told("se Shiftem přidáš další bod"),
+        Hold(KeyCode::ShiftLeft),
+        Wait(0.3),
+        Click(beside),
+        orders(1),
+        Click(past),
+        orders(2),
+        LetGo(KeyCode::ShiftLeft),
+        Tap(KeyCode::Escape),
+        Wait(0.3),
+        shoot("points_ahead"),
+        act(|world| assert_eq!(world.resource::<game::tools::Numbers>().0.len(), 3)),
+        with_clock(1),
+        pass(200.0, move |fleet| fleet.train(train).orders().len() == 1),
+        shoot("points_first_done"),
+        pass(200.0, move |fleet| fleet.train(train).trip().is_none()),
+        act(|world| assert!(world.resource::<game::tools::Numbers>().0.is_empty())),
+        // A click without Shift forgets the points.
+        press("SendTrain"),
+        Hold(KeyCode::ShiftLeft),
+        Click(Vec2::new(-180.0, 0.0)),
+        Click(beside),
+        orders(1),
+        LetGo(KeyCode::ShiftLeft),
+        Click(Vec2::new(-200.0, 0.0)),
+        orders(0),
     ];
     (railway, steps)
 }

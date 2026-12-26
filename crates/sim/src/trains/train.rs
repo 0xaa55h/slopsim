@@ -1,4 +1,4 @@
-use super::{Destination, Vehicle, VehicleKind};
+use super::{Destination, Order, Vehicle, VehicleKind};
 use crate::math::{Vec2, sum};
 use crate::signals::{RouteId, slower};
 use crate::tracks::TrackTravel;
@@ -65,6 +65,11 @@ pub struct TripPlan {
 impl TripPlan {
     pub fn is_valid(&self) -> bool {
         self.problem.is_none()
+    }
+
+    /// Whether the train stands at the destination already.
+    pub(super) fn is_there(&self) -> bool {
+        self.path.len() == 1 && self.destination.couple_to.is_none() && self.length < 0.5
     }
 
     pub(super) fn refused(destination: Destination, problem: String) -> Self {
@@ -171,6 +176,8 @@ pub struct Train {
     /// How much its brakes slow it down now, in m/s².
     pub(super) brakes: f32,
     pub(super) trip: Option<Trip>,
+    /// Where it goes after that.
+    pub(super) orders: Vec<Order>,
     pub(super) driven: f32,
     pub(super) driving_time: f32,
     pub(super) notice: Option<String>,
@@ -290,6 +297,11 @@ impl Train {
 
     pub fn trip(&self) -> Option<&Trip> {
         self.trip.as_ref()
+    }
+
+    /// The points it goes to after its trip.
+    pub fn orders(&self) -> &[Order] {
+        &self.orders
     }
 
     /// Metres driven since it was placed.

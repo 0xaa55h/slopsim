@@ -18,7 +18,7 @@ pub use mode::TrackMode;
 pub use options::{Options, SignalWish};
 pub use station_tool::metres;
 pub use train_tool::distance;
-pub use view::Hint;
+pub use view::{Hint, Numbers};
 
 use crate::camera_rig::{CameraRig, CameraRigSystems};
 use crate::clock::Clock;
@@ -190,6 +190,8 @@ pub struct Tools {
     stations: StationTool,
     plants: PlantTool,
     trains: TrainTool,
+    /// The train that has got a point to go to with Shift since the tool was chosen. The next one comes after it.
+    adds_to: Option<i32>,
     /// Where the button went down, if that click started a track or a part of a station.
     drag_from: Option<Vec2>,
     /// Trains placed since the last change to the track, so that undo takes them away first. Undoing
@@ -224,6 +226,7 @@ impl Tools {
 
     pub fn set_mode(&mut self, mode: TrackMode) {
         self.mode = mode;
+        self.adds_to = None;
         self.tracks.cancel();
         self.signals.cancel();
         self.stations.cancel();
@@ -322,10 +325,13 @@ impl Tools {
         match self.mode {
             TrackMode::Off => self.select(fleet, scene),
             TrackMode::Destination | TrackMode::Couple => {
-                if let Selection::Train(id, _) = self.selection.still_in(fleet)
-                    && train_tool::send(fleet, id, self.mode, scene)
-                {
-                    self.set_mode(TrackMode::Off);
+                let Selection::Train(id, _) = self.selection.still_in(fleet) else { return };
+                let adds = scene.is_shift && self.adds_to == Some(id);
+                match train_tool::send(fleet, id, self.mode, scene, adds) {
+                    // Nothing can come after coupling.
+                    Some(plan) if scene.is_shift && plan.destination.couple_to.is_none() => self.adds_to = Some(id),
+                    Some(_) => self.set_mode(TrackMode::Off),
+                    None => {}
                 }
             }
             TrackMode::Lay => self.tracks.lay(fleet, scene, options),
@@ -375,7 +381,10 @@ impl Tools {
         match self.mode {
             TrackMode::Off => describe(fleet, scene),
             TrackMode::Destination | TrackMode::Couple => match self.selection.still_in(fleet) {
-                Selection::Train(id, _) => train_tool::preview_destination(fleet, id, self.mode, scene, preview),
+                Selection::Train(id, _) => {
+                    let is_adding = self.adds_to == Some(id);
+                    train_tool::preview_destination(fleet, id, self.mode, scene, is_adding, preview)
+                }
                 _ => String::new(),
             },
             TrackMode::Lay => self.tracks.preview_laying(network, scene, options, preview),

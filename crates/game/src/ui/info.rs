@@ -218,8 +218,10 @@ impl Info<'_> {
             self.buttons(ui, [(button, Wish::CallOn)]);
         }
         let with_letter = |text: &str, action| format!("{text} ({})", self.keys.letter(action));
-        let how_to_send =
-            with_letter("Pak klepni na kolej, návěstidlo nebo nástupiště", Action::Tool(TrackMode::Destination));
+        let how_to_send = with_letter(
+            "Pak klepni na kolej, návěstidlo nebo nástupiště. Se Shiftem jich můžeš zadat víc za sebou",
+            Action::Tool(TrackMode::Destination),
+        );
         let how_to_couple =
             with_letter("Pak klepni na stojící vozy. Vlak k nim dojede a zapřáhne je", Action::Tool(TrackMode::Couple));
         let how_to_film = with_letter("Sleduj vlak kamerou", Action::Film);
@@ -385,6 +387,9 @@ fn statistics_of(train: &Train, fleet: &Fleet) -> Vec<(&'static str, String)> {
         };
         facts.push(("Jízda", kind.into()));
         facts.push(("Cíl", place));
+        if !train.orders().is_empty() {
+            facts.push(("Další body", train.orders().len().to_string()));
+        }
         if train.speed() > 1.0 {
             facts.push(("Dojezd", format!("asi za {}", time(left / train.speed()))));
         }

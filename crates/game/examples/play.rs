@@ -25,6 +25,7 @@ fn main() -> ExitCode {
         Some("land") => plays::land(),
         Some("yard") => plays::yard(),
         Some("shunting") => plays::shunting(),
+        Some("points") => plays::points(),
         Some("areas") => plays::areas(),
         Some("names") => plays::names(),
         Some("electric") => plays::electric(),

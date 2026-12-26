@@ -1,7 +1,9 @@
 use super::dispatcher::{end_trip, stops};
 use super::driver::Progress;
 use super::train::SwitchLimit;
-use super::{Car, Destination, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named};
+use super::{
+    Car, Destination, Order, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named,
+};
 use crate::math::{Vec2, normalized, sum};
 use crate::signals::{Fouled, Interlocking, NamedPlace, TrackSignal};
 use crate::stations::BUFFER_STOP_REACH;
@@ -50,6 +52,9 @@ pub struct SavedTrain {
     /// Speeds that hold until the train has passed a place, which is metres ahead of its leading end.
     pub limits: Vec<SavedLimit>,
     pub trip: Option<SavedTrip>,
+    /// Where it goes after that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub orders: Vec<Order>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -227,6 +232,7 @@ impl Fleet {
             may_section_rise: t.may_section_rise,
             limits: t.switches.iter().map(|s| SavedLimit { speed: s.speed, end: s.end }).collect(),
             trip: t.trip.as_ref().map(saved_trip),
+            orders: t.orders.clone(),
         };
         SavedFleet { trains: self.trains.values().map(saved).collect(), next_id: self.next_id, next_car: self.next_car }
     }
@@ -279,6 +285,7 @@ impl Fleet {
             train.may_section_rise = known.may_section_rise;
             train.switches = known.limits.iter().map(|l| SwitchLimit { speed: l.speed, end: l.end }).collect();
             train.trip = trip;
+            train.orders = known.orders;
             self.trains.insert(train.id, train);
         }
         (self.next_id, self.next_car) = (saved.next_id, saved.next_car);
@@ -402,23 +409,37 @@ impl Fleet {
 
     /// A trip to the nearer end of a standing train, or why the two cannot be joined.
     pub fn plan_coupling(&self, id: i32, other_id: i32) -> TripPlan {
-        let (train, other) = (&self.trains[&id], &self.trains[&other_id]);
+        self.plan_coupling_from(&self.trains[&id], &HashSet::new(), other_id)
+    }
+
+    /// Where a train stops to be coupled to either end of a standing one.
+    pub(super) fn ends_of(&self, id: i32) -> Destination {
+        let Some(other) = self.trains.get(&id) else {
+            return Destination { couple_to: Some(id), ..Destination::default() };
+        };
         let first = self.network().curve(other.rear().segment_id);
         let tail = other.rear().along(first.length, self.tail_of(other));
-        let destination = Destination {
+        Destination {
             stops: vec![
                 StopPoint { travel: other.head().reversed(), point: self.leading_end_of(other) },
                 StopPoint { travel: other.rear(), point: first.point_at(tail) },
             ],
-            couple_to: Some(other_id),
+            couple_to: Some(id),
             ..Destination::default()
+        }
+    }
+
+    pub(super) fn plan_coupling_from(&self, train: &Train, used: &HashSet<i32>, other_id: i32) -> TripPlan {
+        let destination = self.ends_of(other_id);
+        let Some(other) = self.trains.get(&other_id) else {
+            return TripPlan::refused(destination, "Vozy už tam nestojí".into());
         };
-        let problem = if id == other_id {
+        let problem = if train.id == other_id {
             "Vlak nejde zapřáhnout sám za sebe".into()
         } else if other.speed > 0.0 || other.trip.is_some() {
             format!("{} musí stát bez naplánované cesty", other.name())
         } else {
-            return self.plan_for(train, &destination, None);
+            return self.plan_from(train, used, &destination, None);
         };
         TripPlan::refused(destination, problem)
     }
@@ -532,9 +553,15 @@ impl Fleet {
     }
 
     fn follow_plan(&mut self, id: i32, plan: TripPlan) -> TripPlan {
-        if !plan.is_valid() {
-            return plan;
+        if plan.is_valid() {
+            self.train_mut(id).orders.clear();
+            self.set_out(id, &plan);
         }
+        plan
+    }
+
+    /// Starts a trip that has been planned.
+    pub(super) fn set_out(&mut self, id: i32, plan: &TripPlan) {
         self.end(id, None);
         self.abandon(id);
         let mut train = self.trains.remove(&id).expect("a trip was planned for it");
@@ -543,7 +570,6 @@ impl Fleet {
         }
         train.trip = Some(Trip::new(plan.destination.clone(), plan.kind, plan.path.clone(), plan.stop));
         self.trains.insert(id, train);
-        plan
     }
 
     /// Lets a train go on sight onto the taken track behind the signal before it.
@@ -561,6 +587,7 @@ impl Fleet {
             return;
         };
         trip.is_cancelled = true;
+        train.orders.clear();
         if train.speed == 0.0 {
             self.end(id, None);
         }
@@ -698,6 +725,7 @@ impl Fleet {
 
         let has_arrived = progress == Progress::Arrived;
         let target = trip.destination.couple_to.filter(|_| has_arrived);
+        let is_there = has_arrived && target.is_none() && self.left_of(&train, &trip) <= 1.0;
         let notice = if target.is_some() {
             Some("Zapřaženo".into())
         } else if has_arrived && self.left_of(&train, &trip) > 1.0 {
@@ -712,6 +740,11 @@ impl Fleet {
         self.trains.insert(id, train);
         if is_over {
             self.end(id, notice);
+            if is_there {
+                self.go_on(id);
+            } else {
+                self.train_mut(id).orders.clear();
+            }
         }
         if let Some(target) = target {
             self.couple(id, target);
@@ -817,6 +850,7 @@ impl Fleet {
             let mut train = self.trains.remove(&id).expect("only this one is taken out");
             if !self.relocate(&mut train) {
                 end_trip(&mut self.control, &mut train, None);
+                train.orders.clear();
                 continue;
             }
             if let Some(mut trip) = train.trip.take() {
@@ -890,7 +924,7 @@ impl Fleet {
         fouled
     }
 
-    fn train_mut(&mut self, id: i32) -> &mut Train {
+    pub(super) fn train_mut(&mut self, id: i32) -> &mut Train {
         self.trains.get_mut(&id).expect("there is such a train")
     }
 }

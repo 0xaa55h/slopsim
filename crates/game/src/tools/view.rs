@@ -3,7 +3,7 @@
 use super::area_view::AreaPlugin;
 use super::glow::{Glow, GlowPlugin, Glows};
 use super::scene::{Ghost, Mark, Preview};
-use super::train_tool::cut;
+use super::train_tool::{cut, end_of, way_back};
 use super::{Changes, Hands, Land, Selection, Tools, ToolsSystems, changes_of};
 use crate::camera_rig::{CameraRig, CameraRigSystems, Sight};
 use crate::detail::Detail;
@@ -23,7 +23,7 @@ use bevy::window::RequestRedraw;
 use sim::signals::{Lamp, SignalAspect};
 use sim::stations::StationBuilding;
 use sim::tracks::{TrackCurve, TrackTravel};
-use sim::trains::{Stance, Vehicle};
+use sim::trains::{Order, Stance, Vehicle};
 use std::f32::consts::PI;
 
 /// Metres from the ground to the way of the selected train, and how wide it is drawn.
@@ -37,10 +37,12 @@ impl Plugin for ViewPlugin {
         app.add_plugins((GlowPlugin, AreaPlugin))
             .init_resource::<Hint>()
             .init_resource::<Preview>()
+            .init_resource::<Numbers>()
+            .init_resource::<OrderPoints>()
             .add_systems(Startup, add_pointer)
             .add_systems(
                 Update,
-                (plan, show_marks, show_ghost, point_at_selected, show_trip)
+                (plan, show_marks, show_ghost, point_at_selected, show_trip, show_orders, place_numbers)
                     .chain()
                     .after(ToolsSystems)
                     .after(TracksSystems)
@@ -55,6 +57,10 @@ pub struct Hint {
     pub text: String,
     pub mouse: Vec2,
 }
+
+/// The numbers of the points the selected train goes to, and where they are on the screen.
+#[derive(Resource, Debug, Default, PartialEq)]
+pub struct Numbers(pub Vec<(usize, Vec2)>);
 
 /// Everything a preview depends on, besides the tool.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -306,4 +312,82 @@ fn show_trip(
     for gone in gone.into_iter().flatten() {
         commands.entity(gone).despawn();
     }
+}
+
+/// Where the selected train goes one after another, if there is more than its trip.
+#[derive(Resource, Debug, Default, PartialEq)]
+struct OrderPoints(Vec<Vec2>);
+
+/// The ways of the selected train after its trip, as they are drawn now.
+#[derive(Default)]
+struct ShownOrders {
+    /// The train, the end of its trip, what it does then, and the track it is on.
+    of: Option<(i32, f32, Option<TrackTravel>, Vec<Order>, Version)>,
+    ways: Option<Entity>,
+    /// Where its trip and those ways end.
+    ends: Vec<Vec2>,
+}
+
+fn show_orders(
+    tools: Res<Tools>,
+    railway: Res<Railway>,
+    glows: Res<Glows>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut commands: Commands,
+    mut shown: Local<ShownOrders>,
+    mut points: ResMut<OrderPoints>,
+) {
+    if !tools.is_changed() && !railway.is_changed() {
+        return;
+    }
+    let (fleet, network) = (&railway.fleet, railway.network());
+    let train = match tools.selection.still_in(fleet) {
+        Selection::Train(id, _) => Some(fleet.train(id)).filter(|train| !train.orders().is_empty()),
+        _ => None,
+    };
+    let of = train.and_then(|train| {
+        let trip = train.trip()?;
+        let orders = train.orders().to_vec();
+        Some((train.id(), trip.stop, trip.path.last().copied(), orders, railway.network_version()))
+    });
+    if shown.of == of {
+        return;
+    }
+    let mut ways = Vec::new();
+    shown.ends.clear();
+    if let Some((id, stop, ..)) = &of
+        && let Some(trip) = fleet.train(*id).trip()
+    {
+        shown.ends.push(end_of(network, &trip.path, *stop));
+        for plan in fleet.plan_orders(*id) {
+            if plan.path.is_empty() {
+                break;
+            }
+            shown.ends.push(end_of(network, &plan.path, plan.stop));
+            ways.extend(way_back(network, &plan, plan.length));
+        }
+    }
+    let look =
+        |mesh| (Name::new("Orders"), Mesh3d(mesh), glows.material(Glow::Guide), NotShadowCaster, Detail::from_above());
+    let new = (!ways.is_empty()).then(|| commands.spawn(look(meshes.add(ribbon(&ways, TRIP_WIDTH, TRIP_HEIGHT)))).id());
+    if let Some(gone) = std::mem::replace(&mut shown.ways, new) {
+        commands.entity(gone).despawn();
+    }
+    shown.of = of;
+    points.set_if_neq(OrderPoints(shown.ends.clone()));
+}
+
+fn place_numbers(
+    points: Res<OrderPoints>,
+    preview: Res<Preview>,
+    film: Res<Film>,
+    view: Single<(&CameraRig, &Camera)>,
+    mut numbers: ResMut<Numbers>,
+) {
+    let (rig, camera) = *view;
+    let Some(screen) = camera.logical_viewport_size() else { return };
+    let sight = rig.sight(screen);
+    let further = points.0.iter().enumerate().map(|(i, place)| (i + 1, *place)).chain(preview.points.iter().copied());
+    let seen = further.map(|(number, place)| (number, sight.pixel_of(to_world(place, TRIP_HEIGHT))));
+    numbers.set_if_neq(Numbers(if film.is_on() { Vec::new() } else { seen.collect() }));
 }
