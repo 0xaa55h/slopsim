@@ -71,9 +71,16 @@ fn look_for_shaders(cache: Res<PipelineCache>, is_preparing: Res<IsPreparing>) {
     is_preparing.0.store(cache.waiting_pipelines().next().is_some(), Ordering::Relaxed);
 }
 
+/// Bevy draws again whenever the time to wait is another one than before. One that gets shorter with every frame would
+/// keep it drawing, so there are only few lengths, none longer than what is asked for.
+fn step_of(seconds: f32) -> f32 {
+    const SHORTEST: f32 = 1.0 / 64.0;
+    if seconds >= LONGEST_WAIT { LONGEST_WAIT } else { seconds.max(SHORTEST).log2().floor().exp2() }
+}
+
 /// Sets how long the game may sleep.
 pub fn set_alarm(mut next_frame: ResMut<NextFrame>, mut settings: ResMut<WinitSettings>) {
-    let wait = Duration::from_secs_f32(std::mem::take(&mut *next_frame).0);
+    let wait = Duration::from_secs_f32(step_of(std::mem::take(&mut *next_frame).0));
     let settings = settings.bypass_change_detection();
     for mode in [&mut settings.focused_mode, &mut settings.unfocused_mode] {
         if let UpdateMode::Reactive { wait: until, .. } = mode {
@@ -98,6 +105,17 @@ fn keep_drawing(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wait_that_gets_shorter_changes_only_a_few_times() {
+        let steps: Vec<f32> = (0..=6000).rev().map(|i| super::step_of(i as f32 / 100.0)).collect();
+        for (i, step) in steps.iter().enumerate() {
+            let asked = (6000 - i) as f32 / 100.0;
+            assert!(*step <= asked.max(1.0 / 64.0) && *step >= asked / 2.0, "{step} for {asked}");
+        }
+        let changes = steps.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert!(changes <= 13, "{changes} changes in a minute");
+    }
+
     use super::*;
     use bevy::time::{TimePlugin, create_time_channels};
     use std::time::Duration;

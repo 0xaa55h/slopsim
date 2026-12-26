@@ -940,6 +940,19 @@ fn time() -> Vec<Step> {
         check("after a pause it is as fast as before", |w| time_speed(w) == 10),
         Tap(KeyCode::Digit1),
         check("1 brings it back", |w| time_speed(w) == 1),
+        note("seconds", |w| trains(w).time().seconds() as f32),
+        Wait(2.0),
+        check("it goes on while no train is under way", |w| {
+            let passed = trains(w).time().seconds() as f32 - noted(w, "seconds");
+            passed >= 1.0 && trains(w).trains().values().all(|train| train.trip().is_none())
+        }),
+        Tap(KeyCode::Space),
+        Frame,
+        note("seconds", |w| trains(w).time().seconds() as f32),
+        Wait(1.5),
+        check("and stands still in a pause", |w| trains(w).time().seconds() as f32 == noted(w, "seconds")),
+        Tap(KeyCode::Space),
+        shoot("time"),
     ]
 }
 

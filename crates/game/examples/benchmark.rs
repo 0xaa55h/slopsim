@@ -182,6 +182,10 @@ fn station() -> (Railway, Vec<Step>) {
     steps.extend(redraws("still mouse over a tool"));
     steps.push(Tap(KeyCode::Escape));
     steps.extend(redraws("nothing happening"));
+    // Then it wakes only for the clock.
+    steps.push(act(|world| world.resource_mut::<Clock>().set_speed(1)));
+    steps.extend(redraws("nothing happening, time goes on"));
+    steps.push(act(|world| world.resource_mut::<Clock>().set_speed(0)));
     // Standing trains, one of them selected, and the list of vehicles.
     steps.push(then(|world| {
         let fleet = fleet(world);

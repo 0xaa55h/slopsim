@@ -2,8 +2,8 @@ use super::dispatcher::{end_trip, stops};
 use super::driver::Progress;
 use super::train::SwitchLimit;
 use super::{
-    Car, Categories, Destination, Order, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan, Vehicle,
-    vehicle_named,
+    Car, Categories, Destination, GameTime, Order, Stance, StopPoint, Train, TrainStep, Trip, TripKind, TripPlan,
+    Vehicle, vehicle_named,
 };
 use crate::math::{Vec2, normalized, sum};
 use crate::signals::{Fouled, Interlocking, NamedPlace, TrackSignal};
@@ -23,6 +23,9 @@ pub struct SavedFleet {
     /// Left out if it is the usual list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Categories>,
+    /// Left out as long as it is that of a new game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<GameTime>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -114,6 +117,8 @@ pub(super) struct Place {
 const LEAST_GAP: f32 = 0.05;
 const SIDE_CLEARANCE: f32 = 3.0;
 const LONGEST_TICK: f32 = 0.1;
+/// The same while no train is under way.
+const IDLE_TICK: f32 = 1.0;
 
 /// All trains. Puts them on the track, keeps them there when it is edited and reports what they occupy.
 ///
@@ -122,6 +127,7 @@ pub struct Fleet {
     control: Interlocking,
     trains: BTreeMap<i32, Train>,
     pub(super) categories: Categories,
+    time: GameTime,
     next_id: i32,
     next_car: i32,
     revision: u64,
@@ -140,6 +146,7 @@ impl Fleet {
             control: Interlocking::new(network),
             trains: BTreeMap::new(),
             categories: Categories::default(),
+            time: GameTime::default(),
             next_id: 1,
             next_car: 1,
             revision: 0,
@@ -166,6 +173,14 @@ impl Fleet {
 
     pub fn network(&self) -> &TrackNetwork {
         self.control.network()
+    }
+
+    pub fn time(&self) -> GameTime {
+        self.time
+    }
+
+    pub fn set_time(&mut self, time: GameTime) {
+        self.time = time;
     }
 
     /// Goes up whenever trains are added, taken away or put elsewhere, other than by driving.
@@ -251,6 +266,7 @@ impl Fleet {
             next_id: self.next_id,
             next_car: self.next_car,
             categories: Some(&self.categories).filter(|list| **list != Categories::default()).cloned(),
+            time: Some(self.time).filter(|time| *time != GameTime::default()),
         }
     }
 
@@ -265,6 +281,7 @@ impl Fleet {
     pub(crate) fn load(&mut self, saved: SavedFleet) {
         self.trains.clear();
         self.categories = saved.categories.unwrap_or_default();
+        self.time = saved.time.unwrap_or_default();
         for known in saved.trains {
             let car = |c: SavedCar| Car {
                 id: c.id,
@@ -703,8 +720,10 @@ impl Fleet {
     pub fn advance(&mut self, mut seconds: f32) -> BTreeSet<i32> {
         let mut moved = BTreeSet::new();
         while seconds > 0.0 {
-            let tick = seconds.min(LONGEST_TICK);
+            let is_idle = self.trains.values().all(|train| train.trip.is_none());
+            let tick = seconds.min(if is_idle { IDLE_TICK } else { LONGEST_TICK });
             seconds -= tick;
+            self.time.pass(tick);
             self.control.pass_time(tick);
             for id in self.in_order() {
                 if self.advance_one(id, tick) {

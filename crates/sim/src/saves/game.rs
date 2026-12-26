@@ -172,6 +172,7 @@ impl SavedGame {
         let segments = self.segments();
         let ids: HashSet<i32> = trains.iter().map(|t| t.id).collect();
         self.fleet.categories.as_ref().is_none_or(|list| list.is_whole())
+            && self.fleet.time.is_none_or(|time| time.is_whole())
             && are_unique(trains.iter().map(|t| t.id))
             && are_unique(trains.iter().flat_map(|t| &t.cars).map(|c| c.id))
             && trains.iter().all(|t| {

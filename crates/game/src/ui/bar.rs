@@ -8,7 +8,9 @@ use super::offers::offers_of;
 use super::pictures::Pictures;
 use super::signal_settings::signal_settings;
 use super::theme::{Face, IVORY, PLATE, SUNKEN, bold_font, text_font};
-use super::widgets::{Button, ROW_HEIGHT, choice, choice_width, column, cut_text, framed, note, row, title, write};
+use super::widgets::{
+    Button, ROW_HEIGHT, choice, choice_width, column, cut_text, explain, framed, note, row, title, write,
+};
 use super::window::{BAR_HEIGHT, GAP};
 use crate::clock::{Clock, TIME_SPEEDS};
 use crate::keys::{Action, Keys};
@@ -16,13 +18,14 @@ use crate::saves::FileWish;
 use crate::tools::mode::{GROUPS, Tool, every_tool};
 use crate::tools::{Options, Tools, TrackMode, Wish};
 use crate::ui::MenuWish;
-use bevy_egui::egui::{Align2, Area, Context, Id, Margin, Order, Rect, Ui, vec2};
+use bevy_egui::egui::{Align2, Area, Context, Id, Margin, Order, Rect, Sense, Ui, pos2, vec2};
 use sim::trains::{Car, Fleet, Vehicle};
 use std::time::Duration;
 
 const BUTTON: f32 = 38.0;
 const SMALL_BUTTON: f32 = 28.0;
 const TITLE_WIDTH: f32 = 62.0;
+const TIME_WIDTH: f32 = 54.0;
 /// Between two columns of options.
 const COLUMN_GAP: f32 = 22.0;
 /// Pixels per metre of vehicles in the planner, and its width.
@@ -90,7 +93,7 @@ impl Bar<'_> {
             ("ShowStations", "stations", &stations, interface.is_list_of_stations_open, Wish::ToggleStations),
         ] {
             let button = Button::icon(name, self.pictures.icon(icon), BUTTON, tooltip).pressed(is_pressed);
-            let place = Rect::from_min_size(bevy_egui::egui::pos2(right - full.x, rect.min.y), full);
+            let place = Rect::from_min_size(pos2(right - full.x, rect.min.y), full);
             if button.show_at(ui, place).clicked() {
                 self.wishes.push(wish);
             }
@@ -107,16 +110,23 @@ impl Bar<'_> {
         for (i, (icon, tooltip)) in times.into_iter().enumerate().rev() {
             let name = format!("Time{i}");
             let button = Button::icon(&name, self.pictures.icon(icon), SMALL_BUTTON, tooltip);
-            let corner = bevy_egui::egui::pos2(right - small.x, rect.center().y - small.y / 2.0);
+            let corner = pos2(right - small.x, rect.center().y - small.y / 2.0);
             let is_chosen = self.clock.speed() == TIME_SPEEDS[i];
             if button.pressed(is_chosen).show_at(ui, Rect::from_min_size(corner, small)).clicked() {
                 self.wishes.push(Wish::SetTime(TIME_SPEEDS[i]));
             }
             right -= small.x + GAP;
         }
-        right -= 4.0 + GAP;
+        right -= 4.0;
+        let time = self.fleet.time();
+        let place = Rect::from_min_max(pos2(right - TIME_WIDTH, rect.min.y), pos2(right, rect.max.y));
+        ui.painter().add(Face::sunken(SUNKEN).shape(place));
+        write(ui, place, Align2::CENTER_CENTER, &time.to_string(), bold_font(), IVORY);
+        let over = ui.interact(place, Id::new("TimeOfDay"), Sense::HOVER);
+        explain(&over, &format!("Čas ve hře, {}. den", time.day()));
+        right -= TIME_WIDTH + 4.0 + GAP;
         left.x += 4.0 + GAP;
-        self.tell(ui, Rect::from_min_max(left, bevy_egui::egui::pos2(right, rect.max.y)), interface);
+        self.tell(ui, Rect::from_min_max(left, pos2(right, rect.max.y)), interface);
     }
 
     /// Says what the tool does, what is new, or what the trains are doing.

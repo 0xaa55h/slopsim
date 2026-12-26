@@ -2,7 +2,7 @@
 
 use crate::film::Film;
 use crate::railway::Railway;
-use crate::redraw::NextFrame;
+use crate::redraw::{LONGEST_WAIT, NextFrame};
 use crate::ui::Interface;
 use bevy::input::InputSystems;
 use bevy::prelude::*;
@@ -13,9 +13,11 @@ use bevy_egui::input::EguiWantsInput;
 pub const TIME_SPEEDS: [u32; 4] = [0, 1, 3, 10];
 
 /// Seconds between looks at trains that all wait for something. Nothing is seen meanwhile.
-const WAITING: f32 = 0.2;
+const WAITING: f32 = 0.25;
 /// The longest a frame may take without the trains falling behind.
 pub const LONGEST_FRAME: f32 = 0.4;
+/// The same while no train is under way. If it was longer, the computer has slept.
+const LONGEST_REST: f32 = LONGEST_WAIT + 1.0;
 
 #[derive(Resource, Debug)]
 pub struct Clock {
@@ -89,23 +91,43 @@ fn drive(
     clock: Res<Clock>,
     time: Res<Time<Real>>,
     mut railway: ResMut<Railway>,
-    mut was_driving: Local<bool>,
+    mut last: Local<LastFrame>,
     mut next_frame: ResMut<NextFrame>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    let is_driving = clock.speed > 0 && railway.fleet.trains().values().any(|train| train.trip().is_some());
-    // While no train is under way there are no frames, and no time to make up for.
-    let seconds = if *was_driving { time.delta_secs().min(LONGEST_FRAME) } else { 0.0 };
-    *was_driving = is_driving;
-    if !is_driving {
+    let is_driving = |railway: &Railway| railway.fleet.trains().values().any(|train| train.trip().is_some());
+    let was_driving = last.was_driving;
+    // Without trains under way there are few frames, but the time goes on between them.
+    let longest = if was_driving { LONGEST_FRAME } else { LONGEST_REST };
+    let seconds = time.delta_secs().min(longest) * last.speed as f32;
+    let before = railway.fleet.time().minute();
+    let has_moved = seconds > 0.0 && !railway.bypass_change_detection().fleet.advance(seconds).is_empty();
+    *last = LastFrame { speed: clock.speed, was_driving: is_driving(&railway) };
+    // That it got later is no change of the railway.
+    if was_driving || last.was_driving {
+        railway.set_changed();
+    }
+    if railway.fleet.time().minute() != before {
+        redraw.write(RequestRedraw);
+    }
+    if clock.speed == 0 {
         return;
     }
-    let moved = railway.fleet.advance(seconds * clock.speed as f32);
-    if moved.is_empty() && seconds > 0.0 {
+    if !last.was_driving {
+        // A little later, so that the minute is sure to be over.
+        next_frame.within(railway.fleet.time().until_next_minute() / clock.speed as f32 + 0.01);
+    } else if was_driving && !has_moved && seconds > 0.0 {
         next_frame.within(WAITING);
     } else {
         redraw.write(RequestRedraw);
     }
+}
+
+/// How the time went until this frame.
+#[derive(Default)]
+struct LastFrame {
+    speed: u32,
+    was_driving: bool,
 }
 
 #[cfg(test)]
