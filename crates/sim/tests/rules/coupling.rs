@@ -210,8 +210,22 @@ fn refusals() {
     s.remove(wagons);
     assert!(arrive(&mut s, train, 60.0));
     assert_eq!(s.train(train).notice(), Some("Vozy už tam nestojí"), "a train stops if what it was sent for is gone");
-    let full = s.put(900.0, true, &[&WAGON; Fleet::MOST_VEHICLES]);
-    assert!(!s.plan_coupling(train, full).is_valid(), "trains do not get longer than allowed");
+}
+
+#[test]
+fn trains_of_any_length() {
+    let mut s = Station::new();
+    s.lay(-1900.0, 300.0, 1900.0, 300.0);
+    let [middle, before] = [0.0, -700.0].map(|x| s.at(x, 300.0));
+    let wagons = put(&mut s, middle, true, &[&WAGON; 40]);
+    let train = put(&mut s, before, true, &[&ESO]);
+    assert!(fetch(&mut s, train, wagons));
+    assert!(wait(&mut s, 200.0, is_joined), "{:?}", problem(&s, train));
+    assert_eq!(s.train(train).cars().len(), 41);
+    let from = nose(&s, train);
+    let there = Destination::on_track(s.network(), s.at(-1500.0, 300.0));
+    assert!(s.send(train, &there).is_valid() && arrive(&mut s, train, 400.0));
+    assert!(from.distance(nose(&s, train)) > 100.0, "and it goes on with all of them");
 }
 
 /// Nothing of what a train had is lost or doubled when it is divided.

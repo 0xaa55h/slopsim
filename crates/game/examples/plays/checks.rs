@@ -517,6 +517,11 @@ fn planner_and_trains() -> Vec<Step> {
     );
     plans("PlannedCar7", "and removed as a whole", with(&[&engines[..], railcar, &unit[..]].concat()));
     plans("PlannedCar7 PlannedCar5 PlannedCar4 PlannedCar3 PlannedCar2", "until the first two are left", with(&[]));
+    let ten_units = ["Vehicle814_cd"; 10].join(" ").leak();
+    plans(ten_units, "a train may have any number of vehicles", with(&unit.repeat(10)));
+    // Those further on are out of sight.
+    let ten_firsts = ["PlannedCar2"; 10].join(" ").leak();
+    plans(ten_firsts, "and they can all be taken away again", with(&[]));
 
     let id = |w: &World| first(w).id();
     steps.extend([

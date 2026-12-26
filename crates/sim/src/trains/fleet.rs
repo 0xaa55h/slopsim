@@ -119,8 +119,6 @@ impl Default for Fleet {
 }
 
 impl Fleet {
-    pub const MOST_VEHICLES: usize = 16;
-
     pub fn new(network: TrackNetwork) -> Self {
         Self {
             control: Interlocking::new(network),
@@ -415,8 +413,6 @@ impl Fleet {
             "Vlak nejde zapřáhnout sám za sebe".into()
         } else if other.speed > 0.0 || other.trip.is_some() {
             format!("{} musí stát bez naplánované cesty", other.name())
-        } else if train.cars.len() + other.cars.len() > Self::MOST_VEHICLES {
-            format!("Vlak smí mít nejvýš {} vozů", Self::MOST_VEHICLES)
         } else {
             return self.plan_for(train, &destination, None);
         };

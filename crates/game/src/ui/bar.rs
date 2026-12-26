@@ -236,10 +236,7 @@ fn show_offers(ui: &mut Ui, mode: TrackMode, options: &mut Options) {
 
 fn plan_train(ui: &mut Ui, pictures: &Pictures, options: &mut Options, interface: &mut Interface) {
     if let Some(vehicle) = interface.catalogue.show(ui, pictures, TITLE_WIDTH) {
-        let unit = vehicle.unit();
-        if options.vehicles.len() + unit.len() <= Fleet::MOST_VEHICLES {
-            options.vehicles.extend(unit);
-        }
+        options.vehicles.extend(vehicle.unit());
     }
     let cars: Vec<_> = options.vehicles.iter().map(|vehicle| Car { id: 0, vehicle, is_turned: false }).collect();
     let consist = Consist {

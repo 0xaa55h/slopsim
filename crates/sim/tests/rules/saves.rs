@@ -93,7 +93,7 @@ fn everything() -> Station {
     });
     s.edit(|n| n.rename_station(platform.station_id, "Žďár \"nad\" Sázavou"));
     s.edit(|n| n.remove_mast(vec2(3.0, 4.5)));
-    let others = every_vehicle().count() - (Fleet::MOST_VEHICLES - 1);
+    let others = every_vehicle().count() - 15;
     let vehicles: Vec<Vehicle> =
         std::iter::once::<Vehicle>(&ESO_ORIGINAL).chain(every_vehicle().skip(others)).collect();
     s.put(-860.0, true, &vehicles);

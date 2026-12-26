@@ -63,7 +63,8 @@ Requested 2026-12-23.
 - **Uncoupling:** a click between two vehicles in the window of a standing train without a trip. Nothing
   moves. The part with a locomotive stays the train it was. Vehicles without one are "Vozy" and stay put.
 - **Coupling:** U, or a click on standing vehicles while planning a trip. The train drives to their nearer
-  end, at most 40 km/h for the last 200 m and 8 km/h for the last 12, and takes them over. At most 16 vehicles.
+  end, at most 40 km/h for the last 200 m and 8 km/h for the last 12, and takes them over. A train may be of any
+  length (there was a limit of 16 vehicles until 2026-12-25).
 - The last leg is a shunting route, as only those may end on occupied track. A block signal at stop
   may be passed if only the vehicles to fetch are beyond it.
 - If they are moved or removed meanwhile, the train stops.
