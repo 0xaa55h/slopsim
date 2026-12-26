@@ -846,6 +846,17 @@ pub fn scenarios() -> Play {
             ]);
         }
         steps.extend([Tap(KeyCode::KeyZ), Wait(0.5), shoot(&format!("{i}_stations")), Tap(KeyCode::KeyZ)]);
+        if i == 1 {
+            // Its trains run by timetables.
+            steps.extend([press("OpenTimetables"), Wait(0.5), shoot("1_timetables")]);
+            steps.extend([pass(14.0 * 60.0, |_| false), press("Timetable1")]);
+            steps.push(act(|world| {
+                let stations = fleet(world).network().stations().clone();
+                let main = stations.values().find(|station| station.name == "Jihlava").expect("it is there").id;
+                world.resource_mut::<game::tools::Wishes>().0.push(game::tools::Wish::ShowStation(main));
+            }));
+            steps.extend([Wait(2.0), shoot("1_departures"), Tap(KeyCode::Escape), Tap(KeyCode::Escape)]);
+        }
     }
     (railway, steps)
 }

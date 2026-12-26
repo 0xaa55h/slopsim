@@ -19,7 +19,7 @@ pub const WIDTH: f32 = 420.0;
 /// The diagram in it is as high at most.
 const DIAGRAM_HEIGHT: f32 = 170.0;
 const TRAINS_HEIGHT: f32 = 66.0;
-const DEPARTURES_HEIGHT: f32 = 106.0;
+const DEPARTURES_HEIGHT: f32 = 64.0;
 const MOST_DEPARTURES: usize = 10;
 const TRACKS_HEIGHT: f32 = 100.0;
 

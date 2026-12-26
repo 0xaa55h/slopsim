@@ -85,10 +85,14 @@ after that the one with more delay.
 - **Running:** at its time the train gets a trip to the next call. It never leaves early. When it is late it stays only as
   long as it has to. After the last call it waits for its next run.
 - **Delay:** how much later than planned the last arrival or departure was, or how long the next one is overdue already.
-- **Any platform:** the first free one at which the train fits, else the one that is nearest to being free.
+- **Any platform:** the nearest free one at which the train fits and which it can get to past the trains that stand there,
+  else the nearest one. A train that has to wait before the station takes another one as soon as that is free.
+- **At the end:** a train waits at its last station and goes back to the first one, if that is another, in time for its next
+  run.
 - **By hand:** a trip the player gives puts the timetable aside until "Pokračovat podle řádu" is pressed.
 - **Meeting others:** in `meeting.rs` a train that waits for its departure counts as one that will go on to its next call,
-  not as one that stands there for good.
+  not as one that stands there for good. Up to three further calls are looked at, and a train sets off if there is an order
+  in which all still get everywhere. With the next call alone, trains blocked each other for ever in random cases.
 - Without a way at the time of departure the train says why, and tries again. The timetable stays as it is.
 
 ## Part E: windows
@@ -127,7 +131,7 @@ Each is tested and can be played by itself.
 
 ## Later
 
-- **Second stage:** another platform when the planned one is taken, trains from the tunnels, a timetable for Brno.
+- **Second stage:** another platform when the timetable names one that is taken, trains from the tunnels, a timetable for Brno.
 - **Third stage:** a train graph, punctuality over the day, connections, departure boards on platforms.
 - **Career:** nothing of it is built now. What it can use is that timetables stand by themselves and that planned and real
   times are known.

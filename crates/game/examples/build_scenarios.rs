@@ -145,6 +145,38 @@ impl Place {
         panic!("{station}, {track}: {problem}")
     }
 
+    /// There and back again every so many minutes. With each station goes how long the train stays there; without that it
+    /// is as short as it can be.
+    fn run_by_timetable(
+        &mut self,
+        train: i32,
+        (category, number): (&str, i32),
+        departure: i64,
+        every: i64,
+        stations: &[(&str, i64)],
+    ) {
+        let fleet = &mut self.railway.fleet;
+        let id = fleet.add_timetable();
+        let category = fleet.categories().all().iter().find(|own| own.name == category).expect("it is in the list").id;
+        fleet.change_timetable(id, |own| (own.category, own.number, own.every) = (category, number, Some(every)));
+        fleet.give_timetable(train, Some(id));
+        for (i, (name, stay)) in stations.iter().enumerate() {
+            let named = fleet.network().stations().values().find(|station| station.name == *name);
+            let station = named.expect("there is such a station").id;
+            assert!(fleet.add_call(id, station));
+            fleet.change_timetable(id, |own| {
+                if i == 0 {
+                    own.set_departure(0, departure);
+                } else if *stay > 0 {
+                    own.set_departure(i, own.calls[i].arrival + stay);
+                }
+            });
+        }
+        let calls = fleet.estimate_times(id).unwrap_or_else(|problem| panic!("{problem}"));
+        fleet.change_timetable(id, |own| own.calls = calls);
+        assert_eq!(fleet.timetables()[&id].find_problem(), None);
+    }
+
     fn send_to_signal(&mut self, train: i32, station: &str, name: &str) {
         let middle = self.middle_of(station);
         let network = self.railway.network();
@@ -170,30 +202,35 @@ impl Place {
     }
 }
 
-/// The main station and that of the town, with the line between them.
+/// The main station and that of the town, with the line between them and three trains that run by a timetable. That is
+/// made up: only the stations are real.
 fn both_of_jihlava(text: &str) -> (Railway, SavedView) {
     let mut place = Place::new(text, Map::TILES);
-    let (main, town) = ("Jihlava", "Jihlava město");
+    let (main, stop, town) = ("Jihlava", "Jihlava-Staré Hory", "Jihlava město");
     let old = place.station.buildings.iter().find(|house| house.id == STATION_BUILDING).expect("the station is there");
     place.finish(&[
         (bounds(&old.outline).center(), BuildingKind::Town),
         (Vec2::new(-565.0, 597.0), BuildingKind::Country),
     ]);
     let coach = &trains::BMPZ;
-    // The railcar from track 9 comes from the town instead, and to track 5b, where another one makes room for it.
+    // The railcar from track 9 is the local train on track 5b, where another one makes room for it.
     for (track, vehicles) in trains_of_jihlava().into_iter().filter(|(track, _)| *track != "9") {
         place.put(main, if track == "5b" { "9" } else { track }, true, &vehicles);
     }
-    let from_town = place.put(town, "1", true, &trains::REGIONOVA_TRIO.unit());
-    place.put(town, "7", true, &[&trains::KOCOUR, &trains::OPEN_WAGON, &trains::OPEN_WAGON, &trains::OPEN_WAGON]);
+    let local = place.put(main, "5b", true, &trains::REGIONOVA_TRIO.unit());
+    let goods =
+        place.put(town, "7", true, &[&trains::KOCOUR, &trains::OPEN_WAGON, &trains::OPEN_WAGON, &trains::OPEN_WAGON]);
     place.put(town, "9", true, &[&trains::FLAT_WAGON; 5]);
-    let to_town = place.put(main, "2", true, &[&trains::ESO_CESKE_DRAHY, &trains::BPEE, &trains::BPEE]);
+    let fast = place.put(main, "3", true, &[&trains::ESO_CESKE_DRAHY, &trains::BPEE, &trains::BPEE]);
     let train = [&trains::VECTRON, coach, coach, coach, coach];
     let express = self::place(&mut place.railway, Vec2::new(246.0, -1898.0), true, &train);
     place.send_to_signal(express, main, "S1");
-    // They pass each other on the way.
-    place.send_to_track(to_town, town, "3");
-    place.send_to_track(from_town, main, "5b");
+
+    // While the local train stands in the main station, the others have the line for themselves.
+    let at = |hour: i64, minute: i64| hour * 60 + minute;
+    place.run_by_timetable(local, ("Os", 4801), at(6, 2), 30, &[(main, 0), (stop, 0), (town, 1)]);
+    place.run_by_timetable(fast, ("R", 661), at(6, 22), 60, &[(main, 0), (town, 1)]);
+    place.run_by_timetable(goods, ("Nákladní", 81001), at(6, 52), 120, &[(town, 0), (main, 54)]);
     (place.railway, SavedView { focus: Vec2::new(520.0, -640.0), size: 420.0 })
 }
 

@@ -503,6 +503,14 @@ impl Fleet {
         let is_inside = !station.is_stop && train.segments().all(|segment| station.segments.contains(&segment));
         let kinds = if is_inside { &[TripKind::Shunting, TripKind::Train][..] } else { &[TripKind::Train] };
         let own: HashSet<i32> = train.segments().collect();
+        // A free place behind a train that stays in the station is no use.
+        let standing: HashSet<i32> = self
+            .trains()
+            .values()
+            .filter(|other| other.id != train.id && other.trip.is_none())
+            .flat_map(|other| other.segments().chain(self.control().fouled_by(other.id)))
+            .filter(|segment| station.segments.contains(segment) && !own.contains(segment))
+            .collect();
         let (mut free, mut others, mut problem) = (Vec::new(), Vec::new(), None);
         for place in &places {
             let plans = kinds.iter().map(|kind| self.plan_for(train, place, Some(*kind)));
@@ -519,7 +527,7 @@ impl Fleet {
             };
             let under = self.under(train, &plan.path, &own);
             let is_taken = |id: &i32| reserved.contains(id) || (!own.contains(id) && self.control().is_taken(*id));
-            if under.iter().any(is_taken) {
+            if under.iter().any(is_taken) || plan.path.iter().any(|t| standing.contains(&t.segment_id)) {
                 others.push(plan);
             } else {
                 free.push(plan);
