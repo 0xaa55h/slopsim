@@ -20,3 +20,5 @@ debug-assertions = false
 
 [profile.dev]
 opt-level = 1
+# Panics still tell files and lines. With everything a debugger could want, each program takes 1.5 GB.
+debug = "line-tables-only"
