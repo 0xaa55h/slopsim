@@ -25,8 +25,9 @@ the order of building, which SŽ D1 does not know.
 
 ## The jerk
 
-- Bodies lean forward while braking, swing back when the train stops, and settle. Vehicles do so one after another.
-- The camera in the cab moves with the body. As strong as the real deceleration, and only in the film view.
+- Bodies are thrown back when the train comes to a stand, swing and settle. Vehicles do so one after another. While it only
+  speeds up or slows down they rest (until later on 2026-12-25 they leaned then).
+- The camera in the cab moves with the body. The harder it braked, the stronger, and only in the film view.
 
 ## Names
 

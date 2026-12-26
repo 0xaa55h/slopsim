@@ -1,5 +1,5 @@
-//! How bodies lean on their springs while trains speed up and brake, and swing when they stop. Only
-//! films are near enough to show it.
+//! How bodies swing on their springs when a train comes to a stand. They do not while it only speeds up
+//! or slows down. Only films are near enough to show it.
 
 use crate::clock::Clock;
 use crate::film::Film;
@@ -12,6 +12,8 @@ use std::f32::consts::TAU;
 /// Swings per second, and how soon they fade: 0 is never, 1 without swinging at all.
 const PACE: f32 = 1.1;
 const FADING: f32 = 0.18;
+/// How much of the braking that ends is felt as a jolt.
+const JOLT: f32 = 0.5;
 /// Seconds from one vehicle to the next, as couplers have some play.
 const DELAY: f32 = 0.09;
 /// Metres that the ends of a body rise or sink, and that it slides on its bogies, for every m/s². More
@@ -32,7 +34,7 @@ const STEP: f32 = 1.0 / 120.0;
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SwaySystems;
 
-/// What the vehicles feel of their trains' speeding up, while a film runs.
+/// What the vehicles feel of their trains' stops, while a film runs.
 #[derive(Resource, Debug, Default)]
 pub struct Sway {
     /// By the numbers of the trains.
@@ -41,39 +43,44 @@ pub struct Sway {
     cars: HashMap<i32, Spring>,
 }
 
-/// How a train sped up lately.
+/// How a train stopped lately.
 #[derive(Debug)]
 struct Pull {
     speed: f32,
-    /// Seconds ago that each part of it began, and the m/s² since then. Latest first.
-    parts: VecDeque<(f32, f32)>,
+    /// How hard it braked in the last moment, in m/s².
+    braking: f32,
+    /// Seconds ago that it came to a stand, and how hard it was braking until then. Latest first.
+    stops: VecDeque<(f32, f32)>,
 }
 
 impl Pull {
     fn new(speed: f32) -> Self {
-        Self { speed, parts: VecDeque::from([(0.0, 0.0)]) }
+        Self { speed, braking: 0.0, stops: VecDeque::new() }
     }
 
     /// Remembers what it has to for a train of so many vehicles.
     fn pass(&mut self, speed: f32, seconds: f32, cars: usize) {
-        let pull = ((speed - self.speed) / seconds).clamp(-MOST, MOST);
-        self.speed = speed;
-        self.parts.iter_mut().for_each(|part| part.0 += seconds);
-        self.parts.push_front((seconds, pull));
-        let longest = cars as f32 * DELAY + seconds;
-        while self.parts.len() > 1 && self.parts[self.parts.len() - 2].0 > longest {
-            self.parts.pop_back();
+        let longest = cars as f32 * DELAY;
+        self.stops.retain(|(ago, _)| *ago <= longest);
+        self.stops.iter_mut().for_each(|(ago, _)| *ago += seconds);
+        let braking = ((self.speed - speed) / seconds).clamp(0.0, MOST);
+        if speed == 0.0 && self.speed > 0.0 {
+            // It may have stood for a part of this moment already.
+            let braking = braking.max(self.braking);
+            let ago = seconds - (self.speed / braking).min(seconds);
+            self.stops.push_front((ago, braking));
         }
+        (self.speed, self.braking) = (speed, braking);
     }
 
-    /// In m/s², so many seconds ago.
-    fn at(&self, ago: f32) -> f32 {
-        let part = self.parts.iter().find(|part| part.0 >= ago);
-        part.or(self.parts.back()).map_or(0.0, |part| part.1)
+    /// The jolt that reached a vehicle in the last moment, if one did: seconds ago, and how hard.
+    fn jolt(&self, delay: f32, seconds: f32) -> Option<(f32, f32)> {
+        let since = self.stops.iter().map(|(ago, braking)| (ago - delay, *braking));
+        since.into_iter().find(|(ago, _)| (0.0..seconds).contains(ago))
     }
 }
 
-/// Follows what pulls at it, but swings.
+/// Rests until it is given a jolt, and then swings.
 #[derive(Clone, Copy, Debug, Default)]
 struct Spring {
     felt: f32,
@@ -81,13 +88,21 @@ struct Spring {
 }
 
 impl Spring {
-    fn pass(&mut self, seconds: f32, pull: impl Fn(f32) -> f32) {
+    fn pass(&mut self, seconds: f32, jolt: Option<(f32, f32)>) {
+        let Some((ago, braking)) = jolt else {
+            return self.swing(seconds);
+        };
+        self.swing(seconds - ago);
+        self.change += JOLT * braking * PACE * TAU;
+        self.swing(ago);
+    }
+
+    fn swing(&mut self, seconds: f32) {
         let steps = (seconds / STEP).ceil().max(1.0);
         let step = seconds / steps;
         let pace = PACE * TAU;
-        for i in 0..steps as u32 {
-            let ago = seconds - (i as f32 + 0.5) * step;
-            self.change += (pace * pace * (pull(ago) - self.felt) - 2.0 * FADING * pace * self.change) * step;
+        for _ in 0..steps as u32 {
+            self.change -= (pace * pace * self.felt + 2.0 * FADING * pace * self.change) * step;
             self.felt += self.change * step;
         }
     }
@@ -108,7 +123,7 @@ impl Sway {
         Transform::from_xyz(0.0, 0.0, DUCK * felt).with_rotation(Quat::from_rotation_x(NOD * felt))
     }
 
-    /// In m/s², less than nothing while braking.
+    /// In m/s², more than nothing when it is thrown back.
     fn felt(&self, car: &Car) -> f32 {
         self.cars.get(&car.id).map_or(0.0, |spring| spring.felt)
     }
@@ -122,7 +137,7 @@ impl Sway {
             for (i, car) in train.cars().iter().enumerate() {
                 let behind = if train.is_reversed() { train.cars().len() - 1 - i } else { i };
                 let delay = behind as f32 * DELAY;
-                self.cars.entry(car.id).or_default().pass(seconds, |ago| pull.at(ago + delay));
+                self.cars.entry(car.id).or_default().pass(seconds, pull.jolt(delay, seconds));
                 present.1.insert(car.id);
             }
         }
@@ -159,17 +174,18 @@ mod tests {
 
     const FRAME: f32 = 1.0 / 60.0;
 
-    /// What the first and the fifth vehicle feel in every frame of a stop from 10 m/s with 0.7 m/s².
-    fn stop() -> Vec<[f32; 2]> {
+    /// What the first and the fifth vehicle feel in every frame while a train brakes from 10 m/s with 0.7 m/s² to a
+    /// lower speed, and then keeps it.
+    fn brake_to(least: f32, frame: f32) -> Vec<[f32; 2]> {
         let mut pull = Pull::new(10.0);
         let mut springs = [Spring::default(); 2];
         let mut speed = 10.0_f32;
         let mut felt = Vec::new();
-        for _ in 0..(25.0 / FRAME) as u32 {
-            speed = (speed - 0.7 * FRAME).max(0.0);
-            pull.pass(speed, FRAME, 5);
+        for _ in 0..(25.0 / frame) as u32 {
+            speed = (speed - 0.7 * frame).max(least);
+            pull.pass(speed, frame, 5);
             for (spring, delay) in springs.iter_mut().zip([0.0, 4.0 * DELAY]) {
-                spring.pass(FRAME, |ago| pull.at(ago + delay));
+                spring.pass(frame, pull.jolt(delay, frame));
             }
             felt.push(springs.map(|spring| spring.felt));
         }
@@ -177,19 +193,28 @@ mod tests {
     }
 
     #[test]
-    fn bodies_swing_back_when_a_train_stops() {
-        let felt = stop();
+    fn bodies_swing_when_a_train_stops() {
+        let felt = brake_to(0.0, FRAME);
         let stands = (10.0 / 0.7 / FRAME) as usize;
-        let before = felt[stands - 10][0];
-        assert!((before + 0.7).abs() < 0.03, "they lean forward while it brakes ({before})");
+        assert!(felt[..stands - 1].iter().all(|cars| *cars == [0.0; 2]), "they rest while it brakes");
         let back = felt[stands..].iter().map(|cars| cars[0]).fold(0.0, f32::max);
-        assert!((0.25..0.6).contains(&back), "then swing past the middle ({back})");
+        assert!((0.2..0.35).contains(&back), "then they are thrown back ({back})");
         assert!(felt[felt.len() - 60..].iter().all(|cars| cars[0].abs() < 0.01), "and settle");
     }
 
     #[test]
+    fn nothing_swings_when_a_train_only_brakes() {
+        assert!(brake_to(3.0, FRAME).iter().all(|cars| *cars == [0.0; 2]));
+        let mut pull = Pull::new(0.0);
+        for i in 1..200 {
+            pull.pass(i as f32 * 0.01, FRAME, 1);
+            assert_eq!(pull.jolt(0.0, FRAME), None, "nor when it sets off");
+        }
+    }
+
+    #[test]
     fn it_goes_through_the_train() {
-        let felt = stop();
+        let felt = brake_to(0.0, FRAME);
         let highest = |car: usize| (0..felt.len()).max_by(|a, b| felt[*a][car].total_cmp(&felt[*b][car])).unwrap();
         let later = (highest(1) - highest(0)) as f32 * FRAME;
         assert!((later - 4.0 * DELAY).abs() < 2.0 * FRAME, "{later} s");
@@ -197,15 +222,10 @@ mod tests {
 
     #[test]
     fn long_frames_change_little() {
-        let run = |frame: f32| {
-            let mut pull = Pull::new(0.0);
-            let mut spring = Spring::default();
-            for i in 1..=(1.2 / frame).round() as u32 {
-                pull.pass(0.5 * i as f32 * frame, frame, 1);
-                spring.pass(frame, |ago| pull.at(ago));
-            }
-            spring.felt
-        };
-        assert!((run(0.4) - run(FRAME)).abs() < 0.02, "{} and {}", run(0.4), run(FRAME));
+        let at = |frame: f32, car: usize| brake_to(0.0, frame)[(14.8 / frame).round() as usize - 1][car];
+        for car in [0, 1] {
+            let (long, short) = (at(0.4, car), at(FRAME, car));
+            assert!((long - short).abs() < 0.03 && short.abs() > 0.02, "{long} and {short}");
+        }
     }
 }
