@@ -1150,8 +1150,8 @@ impl Interlocking {
     }
 
     /// Whether a shunting signal lies on a route for shunting, and has not been passed whole there yet. It is valid for
-    /// shunting only (SŽ D1, article 213), so on a route that a main signal gives to a train it stays as it is
-    /// (SŽ TNŽ 34 2620, 4.15.2 and 9.3.3). A train that has no main signal before it needs its leave to set off.
+    /// shunting only (SŽ D1, articles 213 and 220), so on the route of a train it stays as it is, wherever that begins
+    /// (SŽ TNŽ 34 2620, 4.15.2 and 9.3.3).
     fn allows_shunting(&self, signal: &TrackSignal) -> bool {
         if self.route_from(signal.id).is_some() {
             return self.may_pass(signal);
@@ -1160,7 +1160,7 @@ impl Interlocking {
             return true;
         }
         let beyond = self.network.departures(signal);
-        let mut shunting = self.routes.iter().filter(|r| r.is_shunting || r.start_signal.is_none());
+        let mut shunting = self.routes.iter().filter(|r| r.is_shunting);
         shunting.any(|r| {
             let is_left = |id: i32| r.used.contains(&id) && !self.is_occupied(id);
             let is_before = |pair: &[TrackTravel]| {

@@ -76,8 +76,8 @@ Still open after the comparison of 2026-12-23:
   or removed track, cancels it.
 - A route ending at a shunting signal, or starting from one, is a shunting route
   and may end on occupied track.
-- A shunting signal is white for any route that leads past it, also one a train sets off on without a
-  main signal, until the train passes it.
+- A shunting signal is white only for shunting, until the whole of it has passed. Trains are not told anything by it, so it
+  stays blue for them, also if they set off without a main signal (SŽ D1, article 220).
 - Models follow photographs the player sent: rounded heads with hoods over the lenses, a grey
   round mast with rungs and a bent pipe, and the coloured bands on a board of their own. Hoods
   hide the lenses from above, so each light's glow hangs before its hood and fades out near the camera.

@@ -5,7 +5,7 @@ use sim::math::{min_by_key, vec2};
 use sim::signals::{SignalAspect, SignalType, TrackSignal};
 use sim::stations::{PlatformWish, StationStyle, plan_platform};
 use sim::tracks::{TrackAnchor, TrackCurve, TrackEquipment, TrackNetwork, TrackTravel};
-use sim::trains::{Destination, Fleet, VECTRON, Vehicle, VehicleType};
+use sim::trains::{Destination, Fleet, TripKind, VECTRON, Vehicle, VehicleType};
 
 const ARRIVED: Option<&str> = Some("V cíli");
 
@@ -415,8 +415,13 @@ fn in_siding() -> (Station, i32, TrackSignal) {
     (s, train, shunt)
 }
 
-/// A shunting signal is white for a train until the whole of it has passed (SŽ TNŽ 34 2620, 9.4.1).
-fn check_passing(mut s: Station, train: i32, shunt: TrackSignal) {
+/// A shunting signal is white for shunting until the whole of it has passed (SŽ TNŽ 34 2620, 9.4.1).
+#[test]
+fn shunting_past_a_shunting_signal() {
+    let (mut s, train, shunt) = in_siding();
+    s.signal(480.0, 0.0, WEST, SignalType::Entry);
+    let there = s.spot(425.0);
+    assert!(s.send_as(train, &there, TripKind::Shunting).is_valid());
     let place = s.network().nodes()[&shunt.node_id].position.x;
     let length = s.train(train).length();
     let (mut white_before, mut blue_beside, mut white_behind) = (false, false, false);
@@ -442,7 +447,18 @@ fn past_a_shunting_signal_out_of_a_siding() {
     assert_eq!(s.shows(shunt), "Posun zakázán", "it is blue while the train has no trip");
     let there = to_signal(s.block1);
     s.send(train, &there);
-    check_passing(s, train, shunt);
+    check_train_passing(s, train, shunt);
+}
+
+/// It is not valid for trains, so it stays blue (SŽ D1, article 220).
+fn check_train_passing(mut s: Station, train: i32, shunt: TrackSignal) {
+    let mut is_blue = true;
+    let arrived = follow(&mut s, train, 200.0, |fleet| {
+        is_blue &= fleet.control().aspect_of(&shunt).describe() == "Posun zakázán";
+    });
+    assert!(arrived && s.train(train).notice() == ARRIVED, "the train arrives ({:?})", problem(&s, train));
+    assert!(is_blue, "it is never white for a train");
+    assert!(s.control().routes().is_empty(), "no route is left");
 }
 
 /// On the way of a route from a main signal, a few segments behind it.
@@ -469,7 +485,9 @@ fn past_a_shunting_signal_along_a_route_set_by_hand() {
     assert!(s.set(shunt, block).is_valid());
     assert_eq!(s.shows(shunt), "Posun dovolen", "a route out of a siding turns its signal white");
     s.send(train, &to_signal(block));
-    check_passing(s, train, shunt);
+    // It takes over the route when it sets off.
+    s.advance(TICK);
+    check_train_passing(s, train, shunt);
 }
 
 /// Sends the train and tells whether it arrives.
