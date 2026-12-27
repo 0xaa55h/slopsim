@@ -15,7 +15,7 @@ The interface is made with egui: close to the old look, not the same to the pixe
   numbers, not by events.
 - `crates/game` is what is seen, heard and clicked. Everything goes through `Railway`, the one resource with the game in it.
   Files of `assets/` are built into the program.
-- `tests/golden` holds what the C# version computed and drew, `tests/data` a real station.
+- `tests/golden` holds what the C# version computed, `tests/data` a real station.
 
 ## Commands
 

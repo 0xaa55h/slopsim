@@ -1,4 +1,4 @@
-//! Takes the same pictures as the C# version did for tests/golden/pictures:
+//! Takes pictures of the demo scenes, to be compared by eye before and after a change:
 //! cargo run --example pictures -- /some/folder [beginnings of names]
 
 #[allow(dead_code, reason = "each example uses other parts of it")]
