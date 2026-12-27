@@ -161,6 +161,9 @@ fn show_models(network: &TrackNetwork, overheads: &Overheads, scenery: &mut Scen
     let mut before = std::mem::take(shown);
     for signal in network.signals().values() {
         let (on_track, heading) = (network.nodes()[&signal.node_id].position, network.heading_of(signal));
+        if !network.map().has(on_track, 0.0) {
+            continue;
+        }
         // It may stand on a platform, below its roof.
         let foot = on_track + right_of(heading) * SIDE_OFFSET;
         let room = room_at(network, foot);
@@ -225,7 +228,8 @@ fn show_ribbons(
         (false, true) => Some(false),
         (false, false) => None,
     };
-    let segments = control.network().segments().values();
+    let network = control.network();
+    let segments = network.segments().values().filter(|segment| !network.is_beyond(segment));
     let marked: Vec<_> = segments.filter_map(|s| mark(s.id).map(|is_occupied| (s.curve, is_occupied))).collect();
     if *shown == marked {
         return;
@@ -323,7 +327,8 @@ fn show_limit_signs(
         return;
     }
     *built = Some(version);
-    let signs = limits_for::plan(railway.network());
+    let mut signs = limits_for::plan(railway.network());
+    signs.retain(|sign| railway.map().has(sign.on_track, 0.0));
     if shown.0 == signs {
         return;
     }

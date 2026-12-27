@@ -294,7 +294,8 @@ fn show_trip(
     if is_same && shown.from == from {
         return;
     }
-    let mut draw = |curves: Vec<TrackCurve>| {
+    let mut draw = |mut curves: Vec<TrackCurve>| {
+        curves.retain(|curve| network.map().has(curve.point_at(curve.length / 2.0), 0.0));
         let look = |mesh| {
             (Name::new("Trip"), Mesh3d(mesh), glows.material(Glow::Guide), NotShadowCaster, Detail::from_above())
         };

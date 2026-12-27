@@ -10,12 +10,12 @@ use bevy::color::Color;
 use glam::{Affine3A, Vec2, Vec3, Vec3Swizzles, vec2, vec3};
 use sim::map::Tunnel;
 use sim::math::lerp;
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::iter::successors;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
-// The arch inside: half its width, where it begins to bend, and its height in the middle.
-const HALF_WIDTH: f32 = 5.8;
+// The arch inside: where it begins to bend, and its height in the middle.
 const SPRING: f32 = 3.4;
 const HEIGHT: f32 = 9.5;
 const LINING: f32 = 0.75;
@@ -38,19 +38,22 @@ const RIM: Color = Color::srgb(0.82, 0.82, 0.80);
 const BLACK: Color = Color::srgb(0.015, 0.015, 0.02);
 const LAMP: Color = Color::srgb(1.0, 0.95, 0.8);
 
-pub fn model() -> &'static Model {
-    static MODEL: LazyLock<Model> = LazyLock::new(|| {
-        let mut model = build_tube();
-        model.push((Paint::Turf, build_hill()));
-        model
-    });
-    &MODEL
+/// Each is made once, for all tunnels of the same shape.
+pub fn model(tunnel: &Tunnel) -> &'static Model {
+    static MODELS: LazyLock<Mutex<HashMap<[u32; 3], &'static Model>>> = LazyLock::new(Mutex::default);
+    let shape = [tunnel.half_width, tunnel.length, tunnel.slant].map(f32::to_bits);
+    let mut models = MODELS.lock().expect("never poisoned");
+    models.entry(shape).or_insert_with(|| {
+        let mut model = build_tube(tunnel.half_width);
+        model.push((Paint::Turf, build_hill(tunnel)));
+        Box::leak(Box::new(model))
+    })
 }
 
 /// The arch from its left foot over the top to its right foot, so many metres outside of the
 /// lining's inner side.
-fn arch(beyond: f32) -> Vec<Vec2> {
-    let (half, rise) = (HALF_WIDTH + beyond, HEIGHT + beyond - SPRING);
+fn arch(half_width: f32, beyond: f32) -> Vec<Vec2> {
+    let (half, rise) = (half_width + beyond, HEIGHT + beyond - SPRING);
     let top = (0..=ARCH_PIECES).map(|i| {
         let (sin, cos) = (PI * i as f32 / ARCH_PIECES as f32).sin_cos();
         vec2(-cos * half, SPRING + sin * rise)
@@ -65,12 +68,14 @@ fn cut_at(height: f32) -> f32 {
     SLANT * (height / (HEIGHT + LINING)).clamp(0.0, 1.0).powf(1.3)
 }
 
-fn hill_at(x: f32, behind: f32) -> f32 {
+fn hill_at(half_width: f32, x: f32, behind: f32) -> f32 {
     let bulge = |part: f32| {
         let part = part.clamp(0.0, 1.0);
         part * part * (3.0 - 2.0 * part)
     };
-    let beside = bulge((x.abs() - HILL_TOP) / (Tunnel::HILL_HALF_WIDTH - HILL_TOP));
+    // It has to cover all of a tube that is wider than usual.
+    let top = HILL_TOP + (half_width - Tunnel::HALF_WIDTH).max(0.0);
+    let beside = bulge((x.abs() - top) / (half_width + Tunnel::HILL_BESIDE - top));
     HILL_HEIGHT * bulge(behind / HILL_RISE) * (1.0 - beside)
 }
 
@@ -79,12 +84,12 @@ fn shade(color: Color, part: f32) -> Color {
     color.toward(BLACK, 1.0 - (1.0 - part.clamp(0.0, 1.0)).powf(1.6))
 }
 
-fn build_tube() -> Model {
+fn build_tube(half_width: f32) -> Model {
     /// How far inside it gets darker, from its opening to where it is black.
     const ROWS: [f32; 6] = [0.0, 0.12, 0.27, 0.45, 0.7, 1.0];
     let rows = || ROWS.windows(2).map(|row| (row[0], row[1], f32::midpoint(row[0], row[1])));
     let mut b = ModelBuilder::new();
-    let (inner, outer) = (arch(0.0), arch(LINING));
+    let (inner, outer) = (arch(half_width, 0.0), arch(half_width, LINING));
     let cut = |point: Vec2| point.extend(cut_at(point.y));
     for (inside, outside) in inner.windows(2).zip(outer.windows(2)) {
         let (a, b_, c, d) = (inside[0], inside[1], outside[0], outside[1]);
@@ -109,28 +114,30 @@ fn build_tube() -> Model {
         let floor = |left: f32, right: f32, up: f32| {
             [vec3(left, up, from), vec3(right, up, from), vec3(right, up, to), vec3(left, up, to)]
         };
-        b.glowing_face(floor(-HALF_WIDTH, HALF_WIDTH, 0.04), Vec3::Y, shade(CONCRETE.darkened(0.45), middle));
+        b.glowing_face(floor(-half_width, half_width, 0.04), Vec3::Y, shade(CONCRETE.darkened(0.45), middle));
         // A walkway along both walls.
         for side in [-1.0, 1.0] {
-            let edge = side * (HALF_WIDTH - 0.9);
+            let edge = side * (half_width - 0.9);
             let color = shade(CONCRETE, middle);
-            b.glowing_face(floor(side * HALF_WIDTH, edge, 0.55), Vec3::Y, color);
+            b.glowing_face(floor(side * half_width, edge, 0.55), Vec3::Y, color);
             let step = [vec3(edge, 0.0, from), vec3(edge, 0.55, from), vec3(edge, 0.55, to), vec3(edge, 0.0, to)];
             b.glowing_face(step, Vec3::NEG_X * side, color.darkened(0.2));
         }
     }
     for along in steps(4.5, 3.0, DEPTH - 1.0) {
         for side in [-1.0, 1.0] {
-            let x = side * (HALF_WIDTH - 0.06);
+            let x = side * (half_width - 0.06);
             let lamp = [(3.0, -0.4), (3.0, 0.4), (3.16, 0.4), (3.16, -0.4)].map(|(up, z)| vec3(x, up, along + z));
             b.glowing_face(lamp, Vec3::NEG_X * side, shade(LAMP, along / DEPTH * 0.35));
         }
     }
-    let end = [(-1.0, 0.0), (1.0, 0.0), (1.0, HEIGHT), (-1.0, HEIGHT)].map(|(x, up)| vec3(x * HALF_WIDTH, up, DEPTH));
-    b.glowing_face(end, Vec3::NEG_Z, BLACK);
+    for pair in inner.windows(2).filter(|pair| pair[1].x - pair[0].x > 1e-3) {
+        let end = [pair[0].with_y(0.0), pair[1].with_y(0.0), pair[1], pair[0]].map(|point| point.extend(DEPTH));
+        b.glowing_face(end, Vec3::NEG_Z, BLACK);
+    }
     // A low kerb leads the ground up to the tube.
     for side in [-1.0, 1.0] {
-        let place = Affine3A::from_translation(Vec3::X * side * (HALF_WIDTH + LINING + 0.35));
+        let place = Affine3A::from_translation(Vec3::X * side * (half_width + LINING + 0.35));
         b.slab_at(place, &rounded_rect(0.2, vec2(0.0, 0.3), vec2(0.7, 0.6)), 0.0, HILL_RISE / 2.0, CONCRETE, true);
     }
     b.build()
@@ -143,21 +150,22 @@ fn steps(first: f32, apart: f32, limit: f32) -> impl Iterator<Item = f32> {
 
 /// In columns from the front to the map's edge. Those over the tube begin where the tube comes out
 /// of the slope.
-fn build_hill() -> Shape {
-    let half = HALF_WIDTH + LINING;
+fn build_hill(tunnel: &Tunnel) -> Shape {
+    let half_width = tunnel.half_width;
+    let half = half_width + LINING;
     let column = |x: f32, behind: f32, height: f32| -> Vec<Vec3> {
         let row = |i: usize| {
             // Closer together where it is steep.
-            let at = lerp(behind, Tunnel::HILL_LENGTH, (i as f32 / HILL_ROWS as f32).powf(1.6));
-            vec3(x, hill_at(x, at), at)
+            let at = lerp(behind, tunnel.length + tunnel.slant * x, (i as f32 / HILL_ROWS as f32).powf(1.6));
+            vec3(x, hill_at(half_width, x, at), at)
         };
         [vec3(x, height, behind)].into_iter().chain((1..=HILL_ROWS).map(row)).collect()
     };
     let beside = |side: f32, i: usize| {
-        column(side * lerp(half, Tunnel::HILL_HALF_WIDTH, i as f32 / HILL_COLUMNS as f32), 0.0, 0.0)
+        column(side * lerp(half, half_width + Tunnel::HILL_BESIDE, i as f32 / HILL_COLUMNS as f32), 0.0, 0.0)
     };
     let left = (1..=HILL_COLUMNS).rev().map(|i| beside(-1.0, i));
-    let over = arch(LINING).into_iter().map(|point| column(point.x, slope_at(point), point.y));
+    let over = arch(half_width, LINING).into_iter().map(|point| column(point.x, slope_at(half_width, point), point.y));
     let right = (1..=HILL_COLUMNS).map(|i| beside(1.0, i));
     let columns: Vec<Vec<Vec3>> = left.chain(over).chain(right).collect();
 
@@ -207,11 +215,11 @@ fn build_hill() -> Shape {
 }
 
 /// Metres behind the opening to where the hill is as high as a point of the tube.
-fn slope_at(point: Vec2) -> f32 {
+fn slope_at(half_width: f32, point: Vec2) -> f32 {
     let (mut low, mut high) = (0.0, HILL_RISE);
     for _ in 0..24 {
         let middle = f32::midpoint(low, high);
-        if hill_at(point.x, middle) < point.y {
+        if hill_at(half_width, point.x, middle) < point.y {
             low = middle;
         } else {
             high = middle;
@@ -227,23 +235,29 @@ mod tests {
 
     #[test]
     fn hill_and_tube_are_whole() {
-        for (paint, shape) in build_tube() {
-            check_faces(&format!("{paint:?}"), &shape);
+        for half_width in [3.3, Tunnel::HALF_WIDTH, 22.0] {
+            for (paint, shape) in build_tube(half_width) {
+                check_faces(&format!("{paint:?} of {half_width} m"), &shape);
+            }
         }
         // Where columns begin above each other the hill is folded, but it is seen from both sides.
-        let hill = build_hill();
-        assert_eq!(hill.uvs.len(), hill.vertices.len());
-        assert!(hill.normals.iter().all(|normal| (normal.length() - 1.0).abs() < 1e-3 && normal.y >= 0.0));
-        let bounds = hill.bounds();
-        assert!((bounds.max().y - HILL_HEIGHT).abs() < 1e-3 && bounds.min().y.abs() < 1e-3);
+        for (half_width, length, slant) in [(Tunnel::HALF_WIDTH, Tunnel::HILL_LENGTH, 0.0), (22.0, 70.0, 1.35)] {
+            let hill = build_hill(&Tunnel { portal: Vec2::ZERO, heading: 0.0, half_width, length, slant });
+            assert_eq!(hill.uvs.len(), hill.vertices.len());
+            assert!(hill.normals.iter().all(|normal| (normal.length() - 1.0).abs() < 1e-3 && normal.y >= 0.0));
+            let bounds = hill.bounds();
+            assert!((bounds.max().y - HILL_HEIGHT).abs() < 1e-3 && bounds.min().y.abs() < 1e-3);
+        }
     }
 
     #[test]
     fn the_hill_begins_where_the_tube_comes_out_of_it() {
-        for point in arch(LINING) {
-            let behind = slope_at(point);
-            assert!((hill_at(point.x, behind) - point.y).abs() < 0.01);
-            assert!(behind <= HILL_RISE);
+        for half_width in [3.3, Tunnel::HALF_WIDTH, 22.0] {
+            for point in arch(half_width, LINING) {
+                let behind = slope_at(half_width, point);
+                assert!((hill_at(half_width, point.x, behind) - point.y).abs() < 0.01, "{point} of {half_width} m");
+                assert!(behind <= HILL_RISE);
+            }
         }
     }
 }

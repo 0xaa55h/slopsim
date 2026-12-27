@@ -1,10 +1,42 @@
 //! When a train is to be where.
 
-use super::{Destination, Trip};
-use serde::{Deserialize, Serialize};
+use super::{Destination, Trip, Vehicle, vehicle_named};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// Minutes.
 pub const DAY: i64 = 24 * 60;
+
+/// A locomotive, by its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Engine(&'static str);
+
+impl Engine {
+    /// None if it is no vehicle that can move others.
+    pub fn named(icon: &str) -> Option<Self> {
+        vehicle_named(icon).filter(|vehicle| vehicle.is_powered() && vehicle.trailing.is_empty()).map(|v| Self(v.icon))
+    }
+
+    pub fn icon(self) -> &'static str {
+        self.0
+    }
+
+    pub fn vehicle(self) -> Vehicle {
+        vehicle_named(self.0).expect("only those that exist are made")
+    }
+}
+
+impl Serialize for Engine {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for Engine {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let icon = String::deserialize(deserializer)?;
+        Self::named(&icon).ok_or_else(|| serde::de::Error::custom(format!("there is no locomotive {icon}")))
+    }
+}
 
 /// A stop of a train in a station.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -20,6 +52,9 @@ pub struct Call {
     pub departure: i64,
     /// The least it stays when it is late, in seconds.
     pub stay: i64,
+    /// The locomotive that takes it on from here, if that is another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<Engine>,
 }
 
 impl Call {
@@ -41,6 +76,13 @@ pub struct Timetable {
     /// From the last station it goes back to the first one the same way.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub goes_back: bool,
+    /// The pictures of the vehicles that a train of it consists of, the leading one first. Given that, and a first station
+    /// beyond the map, its trains appear there by themselves.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vehicles: Vec<String>,
+    /// The timetable its train goes on by after the last station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<i32>,
 }
 
 impl Timetable {
@@ -60,6 +102,8 @@ impl Timetable {
             let back = calls[..calls.len() - 1].iter().rev().map(|call| Call {
                 arrival: last.departure + last.arrival - call.departure,
                 departure: last.departure + last.arrival - call.arrival,
+                // It keeps the one it has.
+                engine: None,
                 ..*call
             });
             calls.extend(back.collect::<Vec<_>>());

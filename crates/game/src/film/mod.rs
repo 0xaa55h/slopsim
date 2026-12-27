@@ -13,7 +13,7 @@ use crate::tracks::to_world;
 use crate::vehicles::{Cab, Sway, cab_of, stand};
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
-use sim::math::right_of;
+use sim::math::{direction, min_by_key, right_of};
 use sim::stations::ground_height_at;
 use sim::trains::{Car, Fleet, Stance, Train};
 use std::f32::consts::PI;
@@ -194,7 +194,12 @@ fn roll(
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let fleet = &railway.fleet;
-    let is_over = film.train().is_some_and(|id| !fleet.trains().contains_key(&id));
+    // It is over as well when all of the train has left the map.
+    let is_there = |id: i32| {
+        let train = fleet.trains().get(&id);
+        train.is_some_and(|train| fleet.stances_of(train).iter().any(|at| railway.map().has(at.middle(), 0.0)))
+    };
+    let is_over = film.train().is_some_and(|id| !is_there(id));
     if is_over {
         film.stop();
         redraw.write(RequestRedraw);
@@ -234,6 +239,17 @@ fn roll(
     let place = if shot == Shot::Cab { place * sway.of_head(leading_car(train)) } else { place };
 
     let (camera, mut projection) = camera.into_inner();
+    let place = match reel.seat {
+        // Where a train goes into a tunnel, the camera stays before it and looks after it.
+        _ if shot == Shot::Cab || can_stand(&railway, place.translation) => place,
+        Some(before) if can_stand(&railway, before.place) => {
+            let stances = fleet.stances_of(train);
+            let nearest = min_by_key(stances.iter().map(Stance::middle), |at| at.distance(before.place.xz()));
+            let at = to_world(nearest.unwrap_or_default(), 2.6);
+            Transform::from_translation(before.place).looking_at(at, Vec3::Y)
+        }
+        _ => before_tunnel(&railway, fleet.stances_of(train)[0].middle()).unwrap_or(place),
+    };
     if let Ok(mut transform) = transforms.get_mut(camera) {
         *transform = place;
     }
@@ -241,6 +257,20 @@ fn roll(
         Projection::Perspective(PerspectiveProjection { fov: fov.to_radians(), near: 0.1, far: 5000.0, ..default() });
     let closeness = if shot == Shot::Trackside { LONG_LENS } else { 1.0 };
     reel.seat = Some(Seat { place: place.translation, right: *place.right(), closeness });
+}
+
+/// The view of the nearest tunnel, for a train that is just coming out of it.
+fn before_tunnel(railway: &Railway, train: Vec2) -> Option<Transform> {
+    let tunnels = railway.map().tunnels().into_iter().chain(railway.network().tunnels().iter().copied());
+    let tunnel = min_by_key(tunnels, |tunnel| tunnel.portal.distance(train))?;
+    let from = tunnel.portal + direction(tunnel.heading) * 38.0 + right_of(tunnel.heading) * (tunnel.half_width + 5.0);
+    Some(Transform::from_translation(to_world(from, 4.0)).looking_at(to_world(tunnel.portal, 3.5), Vec3::Y))
+}
+
+/// Whether a camera is on the map there and not inside a hill.
+fn can_stand(railway: &Railway, place: Vec3) -> bool {
+    let at = place.xz();
+    railway.map().has(at, 0.0) && !railway.network().obstacles().iter().any(|hill| hill.contains(at))
 }
 
 fn leading_car(train: &Train) -> &Car {

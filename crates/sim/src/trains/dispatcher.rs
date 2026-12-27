@@ -533,6 +533,11 @@ impl Fleet {
     ) -> bool {
         let (kept, rest) = trip.path.split_at(at + 1);
         let longest = sum(rest.iter().map(|t| self.length_of(*t))) * DETOUR_FACTOR + DETOUR_METRES;
+        // A train to couple to is reached at one of its ends, not through it.
+        let target = trip.destination.couple_to.and_then(|id| self.trains().get(&id));
+        let is_through = |t: TrackTravel| {
+            target.is_some_and(|other| other.is_on(t.segment_id)) && !self.is_goal(t, &trip.destination)
+        };
         let mut avoided: HashSet<i32> = HashSet::new();
         let mut leg = self.leg_from(trip, at + 1);
         for _ in 0..MOST_DETOURS {
@@ -544,7 +549,7 @@ impl Fleet {
             let found = self.search_goal(
                 self.network().continuations(kept[at]),
                 slice::from_ref(&trip.destination),
-                |t| avoided.contains(&t.segment_id) || self.is_dark(train, t),
+                |t| avoided.contains(&t.segment_id) || is_through(t) || self.is_dark(train, t),
                 longest,
             );
             let Some(found) = found else {
@@ -638,7 +643,7 @@ impl Fleet {
     }
 
     /// Every segment that a way to a destination can end with. Not all of them have to do.
-    fn ends_at(&self, destination: &Destination) -> Vec<TrackTravel> {
+    pub(super) fn ends_at(&self, destination: &Destination) -> Vec<TrackTravel> {
         if let Some(node) = destination.node_id {
             let ways = self.network().segments_at(node).iter();
             return ways

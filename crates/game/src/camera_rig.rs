@@ -115,8 +115,15 @@ impl CameraRig {
         self.target_yaw += quarters as f32 * FRAC_PI_2;
     }
 
+    /// Metres from the middle of the map to its edges.
+    pub fn limit(&self) -> f32 {
+        self.limit
+    }
+
     /// Looks at another place at once, without panning there. Without a size it keeps the one it has.
     pub fn jump_to(&mut self, focus: Vec2, size: Option<f32>) {
+        // What lies off the map cannot be seen.
+        let focus = focus.clamp(Vec2::splat(-self.limit), Vec2::splat(self.limit));
         (self.focus, self.target_focus) = (focus, focus);
         if let Some(size) = size {
             self.target_size = size.clamp(MIN_SIZE, MAX_SIZE);

@@ -49,6 +49,7 @@ impl Railway {
             arrival: 360 + arrival,
             departure: 360 + departure,
             stay: 30,
+            engine: None,
         });
         let calls = calls.collect();
         let id = self.fleet().add_timetable();
@@ -93,7 +94,8 @@ fn a_timetable_has_to_make_sense() {
     let mut table = r.fleet().timetables()[&id].clone();
     assert!(table.find_problem().is_some(), "it is empty");
     let [a, b] = [r.stations[0], r.stations[1]];
-    let call = |station, arrival, departure| Call { station, platform: None, arrival, departure, stay: 30 };
+    let call =
+        |station, arrival, departure| Call { station, platform: None, arrival, departure, stay: 30, engine: None };
     let mut judge = |calls: &[Call]| {
         table.calls = calls.to_vec();
         table.find_problem().map(|(i, _)| i)

@@ -1,10 +1,14 @@
 //! Uses every tool as a player would, and checks what comes of it.
 
-use super::{fleet, look_at, with_rig, zoom};
+use super::{film, fleet, look_at, pass as pass_until, with_rig, zoom};
 use crate::common::player::Step::{self, Click, Drag, Frame, Point, PointAt, RightClick, Tap, TapWith, Wait, Write};
 use crate::common::player::{act, press, shoot, then};
 use bevy::ecs::message::MessageCursor;
+use bevy::input::ButtonState;
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::input::touch::TouchPhase;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use bevy_egui::EguiManagedTextures;
 use game::camera_rig::{CameraRig, MAX_SIZE, MIN_SIZE};
 use game::clock::Clock;
@@ -705,6 +709,154 @@ fn ranking() -> Vec<Step> {
         check("the list is as it was", |w| *trains(w).categories() == trains::Categories::default()),
         press("CloseCategories"),
     ]
+}
+
+/// Trains that leave the map through a tunnel and come out of one, from above and in films.
+pub fn tunnels() -> (Railway, Vec<Step>) {
+    let find = |name: &str| game::scenarios::SCENARIOS.iter().find(|own| own.name == name).expect("it is there");
+    let (railway, view) = find("Jihlava – obě nádraží").begin();
+    let map = *railway.map();
+    let of = |fleet: &Fleet, number: i32| {
+        let timetable = fleet.timetables().values().find(|own| own.number == number).expect("it is there").id;
+        fleet.trains_of(timetable).next().map(|train| (train.id(), fleet.stances_of(train)[0].middle()))
+    };
+    let is_on = |fleet: &Fleet, at: Vec2| fleet.network().map().has(at, 0.0);
+    let eye_is_outside = |w: &mut World| {
+        let mut cameras = w.query_filtered::<(&Transform, &Camera), With<Camera3d>>();
+        let eyes: Vec<Vec2> = cameras.iter(w).filter(|(_, c)| c.is_active).map(|(at, _)| at.translation.xz()).collect();
+        let network = network(w);
+        eyes.into_iter().all(|eye| network.map().has(eye, 0.0) && !network.obstacles().iter().any(|o| o.contains(eye)))
+    };
+    let timetables = railway.fleet.timetables().values();
+    let changing = timetables.into_iter().find(|own| own.number == 664).expect("it changes its locomotive").id;
+    let mut steps = vec![
+        with_rig(move |rig| rig.enter(&map, view)),
+        // The express goes west.
+        pass_until(7200.0, move |fleet| {
+            let train = of(fleet, 664).map(|(id, _)| fleet.train(id));
+            train.is_some_and(|train| fleet.stances_of(train).iter().any(|stance| stance.middle().x < -1830.0))
+        }),
+        film(move |world| of(&fleet(world), 664).expect("it is under way").0),
+        Wait(1.0),
+    ];
+    for (key, name) in [
+        (KeyCode::Digit3, "leaving_chase"),
+        (KeyCode::Digit4, "leaving_side"),
+        (KeyCode::Digit5, "leaving_trackside"),
+        (KeyCode::Digit6, "leaving_drone"),
+    ] {
+        steps.extend([
+            Tap(key),
+            Wait(1.5),
+            check("the camera stays on the map and out of the hill", eye_is_outside),
+            shoot(name),
+        ]);
+    }
+    steps.extend([
+        check("the film goes on while some of the train is there", |w| w.resource::<Film>().is_on()),
+        Wait(12.0),
+        check("it is over when the train has left the map", |w| !w.resource::<Film>().is_on()),
+        pass_until(120.0, move |fleet| of(fleet, 664).is_none()),
+        check("then the train is gone", move |w| of(trains(w), 664).is_none()),
+        // The next local train comes from there.
+        pass_until(3600.0, move |fleet| of(fleet, 1902).is_some()),
+        act(move |world| {
+            let (id, _) = of(trains(world), 1902).expect("it is there");
+            let car = trains(world).train(id).cars()[0].id;
+            world.resource_mut::<game::tools::Wishes>().0.push(game::tools::Wish::ShowCar(id, car));
+        }),
+        Wait(0.5),
+        press("FilmTrain"),
+        Frame,
+        check("nothing is filmed beyond the map", |w| !w.resource::<Film>().is_on()),
+        shoot("waiting_beyond"),
+        pass_until(600.0, move |fleet| of(fleet, 1902).is_some_and(|(_, at)| is_on(fleet, at))),
+        press("FilmTrain"),
+        Wait(0.3),
+        check("a train that comes out can be filmed", |w| w.resource::<Film>().is_on()),
+        check("from before the tunnel", eye_is_outside),
+        shoot("coming"),
+        Wait(3.0),
+        shoot("coming_later"),
+        check("and later", eye_is_outside),
+        press("LeaveFilm"),
+        Tap(KeyCode::Escape),
+        press("OpenTimetables"),
+        Frame,
+        shoot("list"),
+        // It is far down in the list.
+        act(move |world| world.resource_mut::<Interface>().open_timetables(Some(changing))),
+        Frame,
+        Frame,
+        shoot("timetable"),
+    ]);
+    (railway, steps)
+}
+
+/// The graph of all trains between two stations.
+pub fn graph() -> (Railway, Vec<Step>) {
+    let find = |name: &str| game::scenarios::SCENARIOS.iter().find(|own| own.name == name).expect("it is there");
+    let mut railway = find("Jihlava – obě nádraží").begin().0;
+    while railway.fleet.time().minute() < 8 * 60 + 25 {
+        railway.fleet.advance(0.1);
+    }
+    let is_open = |w: &mut World| w.resource::<Interface>().is_graph_open();
+    let (place, on_line) = (Vec2::new(620.0, 330.0), Vec2::new(1047.0, 220.0));
+    let turn = |lines: f32| {
+        act(move |world| {
+            let window = world.query_filtered::<Entity, With<PrimaryWindow>>().single(world).expect("it is there");
+            let (unit, phase) = (MouseScrollUnit::Line, TouchPhase::Moved);
+            world.write_message(MouseWheel { unit, x: 0.0, y: lines, window, phase });
+        })
+    };
+    let steps = vec![
+        press("OpenTimetables"),
+        press("ShowGraph"),
+        check("the graph takes the place of the list", is_open),
+        shoot("graph"),
+        press("GraphLine1"),
+        shoot("other_line"),
+        press("GraphLine0"),
+        press("GraphSpan60"),
+        shoot("one_hour"),
+        press("GraphSpan1440"),
+        shoot("whole_day"),
+        press("GraphSpan180"),
+        Step::MoveTo(Some(place)),
+        Frame,
+        shoot("pointed_at"),
+        turn(5.0),
+        Wait(0.5),
+        shoot("zoomed"),
+        Step::Button(ButtonState::Pressed),
+        Step::MoveTo(Some(place - Vec2::new(150.0, 0.0))),
+        Frame,
+        Step::MoveTo(Some(place - Vec2::new(300.0, 0.0))),
+        Frame,
+        Step::Button(ButtonState::Released),
+        Frame,
+        shoot("dragged"),
+        press("GraphNow"),
+        press("GraphSpan180"),
+        // On the line of R 655.
+        Step::MoveTo(Some(on_line + 1.0)),
+        Frame,
+        Step::MoveTo(Some(on_line)),
+        Wait(1.5),
+        shoot("train"),
+        Step::Button(ButtonState::Pressed),
+        Step::Button(ButtonState::Released),
+        Frame,
+        check("a click opens its timetable", |w| {
+            let open = w.resource::<Interface>().open_timetable();
+            open.is_some_and(|id| trains(w).timetables()[&id].number == 655)
+        }),
+        shoot("train_open"),
+        Step::MoveTo(None),
+        Tap(KeyCode::Escape),
+        check("Escape closes it", move |w| !is_open(w)),
+    ];
+    (railway, steps)
 }
 
 /// Two stations on one line, and a train that is to run between them.

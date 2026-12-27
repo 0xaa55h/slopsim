@@ -26,6 +26,8 @@ pub struct Scene<'a> {
     pub signs: &'a ElectricSigns,
     pub limits: &'a LimitSigns,
     pub sight: Sight,
+    /// Metres from the middle of the map to its edges.
+    pub limit: f32,
     /// In pixels of the interface.
     pub mouse: Vec2,
     pub is_ctrl: bool,
@@ -33,9 +35,9 @@ pub struct Scene<'a> {
 }
 
 impl Scene<'_> {
-    /// What the mouse points at.
+    /// What the mouse points at. Where there is no map, that is its edge.
     pub fn ground(&self) -> Vec2 {
-        self.sight.ground_at(self.mouse)
+        self.sight.ground_at(self.mouse).clamp(Vec2::splat(-self.limit), Vec2::splat(self.limit))
     }
 
     /// Things are easier to hit when zoomed out.

@@ -1,4 +1,5 @@
-//! Plays the scenarios that come with the game until every train is where it was sent.
+//! Plays the scenarios that come with the game until every train is where it was sent. Those with a timetable never are: they
+//! have a test of their own.
 
 use game::scenarios::SCENARIOS;
 use std::time::Instant;
@@ -13,6 +14,9 @@ fn every_train_arrives() {
         let clock = Instant::now();
         let (mut railway, _) = scenario.begin();
         let fleet = &mut railway.fleet;
+        if !fleet.timetables().is_empty() {
+            continue;
+        }
         let sent: Vec<i32> = fleet.trains().values().filter(|t| t.trip().is_some()).map(|t| t.id()).collect();
         println!("{}: loaded in {:.0} ms, {} trips", scenario.name, clock.elapsed().as_secs_f32() * 1000.0, sent.len());
         assert!(!sent.is_empty(), "{} has trains under way", scenario.name);

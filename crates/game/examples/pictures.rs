@@ -113,7 +113,10 @@ fn take(world: &mut World) {
         let is_turned = matches!(view, View::Above { quarters, .. } if quarters != shots.quarters_turned);
         let is_new = scene.is_some() || is_turned || is_film && !shots.has_filmed || is_flat && !shots.has_flattened;
         if let Some(scene) = scene {
-            world.insert_resource((scene.railway)());
+            let railway = (scene.railway)();
+            let mut rigs = world.query::<&mut CameraRig>();
+            rigs.iter_mut(world).for_each(|mut rig| rig.enter(railway.map(), None));
+            world.insert_resource(railway);
             let gone = std::mem::take(&mut shots.props);
             shots.props = world.run_system_cached_with(set_up, (gone, scene.props)).expect("a scene can be set up");
         }

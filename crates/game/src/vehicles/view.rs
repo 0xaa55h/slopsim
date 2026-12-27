@@ -46,6 +46,8 @@ pub struct Shown {
     parts: [Entity; 3],
     /// Its lowered and its raised pantograph.
     pantographs: Option<[Entity; 2]>,
+    /// It has left the map, or has not come yet.
+    is_beyond: bool,
 }
 
 impl Shown {
@@ -55,11 +57,19 @@ impl Shown {
         let bogie: &'static crate::model::Model = model.bogie;
         let parts = [body, scenery.add_movable("Bogie", bogie, front), scenery.add_movable("Bogie", bogie, rear)];
         let pantographs = model.pantograph.as_ref().map(|p| [&p.lowered, &p.raised].map(|p| scenery.dress(body, p)));
-        Self { parts, pantographs }
+        Self { parts, pantographs, is_beyond: false }
     }
 
     pub fn remove(self, scenery: &mut Scenery) {
         self.parts.into_iter().for_each(|part| scenery.remove(part));
+    }
+
+    /// Hides it where there is no map.
+    fn set_beyond(&mut self, is_beyond: bool, scenery: &mut Scenery) {
+        if self.is_beyond != is_beyond {
+            self.is_beyond = is_beyond;
+            self.parts.into_iter().for_each(|part| scenery.show(part, !is_beyond));
+        }
     }
 
     /// Lifts its pantograph or lowers it, if it has one.
@@ -125,7 +135,8 @@ fn show(
         // One that moves is coasting through a neutral section.
         if train.is_powered() && train.speed() == 0.0 && !fleet.has_power(train) {
             let powered = train.vehicles().zip(&stances).filter(|(vehicle, _)| vehicle.is_powered());
-            let over = powered.map(|(_, stance)| to_world(stance.middle(), WARNING_HEIGHT));
+            let seen = powered.filter(|(_, stance)| railway.map().has(stance.middle(), 0.0));
+            let over = seen.map(|(_, stance)| to_world(stance.middle(), WARNING_HEIGHT));
             warnings.insert(train.id(), over.map(|place| commands.spawn(signs.sign(place)).id()).collect());
         }
         shown_at.insert(train.id(), stances);
@@ -161,6 +172,7 @@ fn show_train(
     for (i, (car, stance)) in train.cars().iter().zip(stances).enumerate() {
         let places = stand(&if car.is_turned { stance.turned() } else { *stance });
         let vehicle = shown.entry(car.id).or_insert_with(|| Shown::add(model_of(car.vehicle), places, scenery));
+        vehicle.set_beyond(!fleet.network().map().has(stance.middle(), 0.0), scenery);
         for (part, place) in vehicle.parts.into_iter().zip(places) {
             if let Ok(mut transform) = transforms.get_mut(part) {
                 *transform = place;

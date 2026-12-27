@@ -1,0 +1,839 @@
+# The timetable of the scenario "Jihlava – obě nádraží", as crates/sim/src/trains/timetable_file.rs reads it.
+# The passenger trains are those of Wednesday 13 January 2027, as Správa železnic publishes them (CZPTT, by way of
+# api.transitous.org). What they consist of is as near as the vehicles of the game come. The goods trains and
+# the empty ones (Sv) are made up.
+
+stock Sp = 8142_cd
+stock Os = 8142_cd
+stock Nákladní = 193_db eas_cdc eas_cdc eas_cdc eas_cdc eas_cdc eas_cdc
+stock R 1437 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1400 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14803 = 814_cd
+stock Os 14800 = 814_cd
+stock Os 18440 = 814_cd
+stock R 1404 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 22817 = 814_cd
+stock R 666 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14802 = 814_cd
+stock R 651 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18443 = 814_cd
+stock Os 14807 = 814_cd
+stock Os 14804 = 814_cd
+stock Os 18402 = 814_cd
+stock R 1410 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 664 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 653 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 22808 = 814_cd
+stock R 1403 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18411 = 814_cd
+stock Os 18404 = 814_cd
+stock R 1414 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 662 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14813 = 814_cd
+stock R 655 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1407 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18413 = 814_cd
+stock Os 14812 = 814_cd
+stock Os 18406 = 814_cd
+stock R 1418 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 660 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14815 = 814_cd
+stock R 657 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1411 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18415 = 814_cd
+stock Os 22818 = 814_cd
+stock Os 18408 = 814_cd
+stock R 1422 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 658 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14819 = 814_cd
+stock R 659 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1415 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18417 = 814_cd
+stock Os 14825 = 814_cd
+stock Os 14818 = 814_cd
+stock Os 18410 = 814_cd
+stock R 1426 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 656 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14829 = 814_cd
+stock R 661 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 22822 = 814_cd
+stock R 1419 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18419 = 814_cd
+stock Os 14831 = 814_cd
+stock Os 14824 = 814_cd
+stock Os 18414 = 814_cd
+stock R 1432 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 654 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14839 = 814_cd
+stock R 663 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1423 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18421 = 814_cd
+stock Os 14828 = 814_cd
+stock Os 18416 = 814_cd
+stock R 1436 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 652 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14841 = 814_cd
+stock R 665 = 362_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1427 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 18449 = 814_cd
+stock Os 22834 = 814_cd
+stock R 650 = 754_cd bpee_cd bpee_cd bpee_cd bpee_cd
+stock R 1431 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Os 14845 = 814_cd
+stock Os 14834 = 814_cd
+stock Sv 11404 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Sv 11410 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Sv 11427 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+stock Sv 11431 = 362_regiojet bpee_cd bpee_cd bpee_cd bpee_cd
+
+train R 1437
+Havlíčkův Brod
+Jihlava 0:18 0:19 4
+Jihlava město 0:23
+
+train R 1400
+Jihlava město 3:35
+Jihlava 3:38 3:39 2
+Havlíčkův Brod
+
+train Os 8340
+Jihlava město 4:22
+Jihlava 4:25 4:26 5
+Havlíčkův Brod
+
+train Os 14803
+Jihlava 4:40 5
+Třebíč
+
+train Os 14800
+Třebíč
+Jihlava 5:04 5
+
+train Os 18440
+Horní Cerekev
+Jihlava-Staré Hory 5:12
+Jihlava město 5:14 5:17
+Jihlava 5:20 5:24 5
+Havlíčkův Brod
+
+train Os 28300
+Horní Cerekev
+Jihlava-Staré Hory 5:19 5:20
+Jihlava město 5:22
+
+train Os 5931
+Havlíčkův Brod
+Jihlava 5:23 5:24 4
+Jihlava město 5:27
+
+train Os 28301
+Jihlava město 5:29
+Jihlava-Staré Hory 5:30 5:31
+Horní Cerekev
+
+train R 1404
+Jihlava město 5:31
+Jihlava 5:34 5:35 4
+Havlíčkův Brod
+
+train Os 22817
+Jihlava 5:37 5
+Třebíč
+
+train R 666
+Jihlava 5:39 2
+engine 362_cd
+Jihlava město 5:42 5:45
+Horní Cerekev
+
+train Os 8342
+Jihlava město 5:43
+Jihlava 5:46 5:47 4
+Havlíčkův Brod
+
+train Os 14802
+Třebíč
+Jihlava 6:05 5
+
+train Os 8343
+Havlíčkův Brod
+Jihlava 6:09 4
+Jihlava město 6:12
+
+train R 651
+Horní Cerekev
+Jihlava město 6:11 6:13
+Jihlava 6:17 6:26 2
+engine 754_cd
+Třebíč
+
+train Sp 1901
+Havlíčkův Brod
+Jihlava 6:20 6:21 4
+Jihlava město 6:24 6:28
+Jihlava-Staré Hory 6:30 6:31
+Horní Cerekev
+
+train Sp 1930
+Třebíč
+Jihlava 6:24 2
+
+train Sp 1900
+Horní Cerekev
+Jihlava-Staré Hory 6:25 6:26
+Jihlava město 6:28 6:29
+Jihlava 6:32 6:37 2
+Havlíčkův Brod
+
+train Os 18443
+Havlíčkův Brod
+Jihlava 6:33 6:34 4
+Jihlava město 6:37 6:38
+Jihlava-Staré Hory 6:40
+Horní Cerekev
+
+train Os 14807
+Jihlava 6:43 5
+Třebíč
+
+train Os 8346
+Jihlava město 6:44
+Jihlava 6:47 6:48 4
+Havlíčkův Brod
+
+train Os 8345
+Havlíčkův Brod
+Jihlava 7:10 4
+Jihlava město 7:13
+
+train Os 14804
+Třebíč
+Jihlava 7:12 5
+
+train Os 18402
+Horní Cerekev
+Jihlava-Staré Hory 7:18
+Jihlava město 7:20 7:21
+Jihlava 7:24 5
+
+train Sp 1903
+Havlíčkův Brod
+Jihlava 7:23 7:25 4
+Jihlava město 7:28 7:29
+Horní Cerekev
+
+train Os 28302
+Horní Cerekev
+Jihlava město 7:26
+
+train R 1410
+Jihlava město 7:32
+Jihlava 7:35 7:36 4
+Havlíčkův Brod
+
+train R 664
+Třebíč
+Jihlava 7:33 7:40 2
+engine 362_cd
+Jihlava město 7:43 7:45
+Horní Cerekev
+
+train Os 8348
+Jihlava město 7:44
+Jihlava 7:47 7:48 4
+Havlíčkův Brod
+
+train Os 8349
+Havlíčkův Brod
+Jihlava 8:10 4
+Jihlava město 8:13
+
+train R 653
+Horní Cerekev
+Jihlava město 8:11 8:14
+Jihlava 8:18 8:26 2
+engine 754_cd
+Třebíč
+
+train Os 22808
+Třebíč
+Jihlava 8:16 5
+
+train R 1403
+Havlíčkův Brod
+Jihlava 8:21 8:22 4
+Jihlava město 8:26
+
+train Sp 1902
+Horní Cerekev
+Jihlava město 8:27 8:33
+Jihlava 8:36 8:37 4
+Havlíčkův Brod
+
+train Sp 1905
+Jihlava město 8:30
+Horní Cerekev
+
+train Os 18411
+Jihlava 8:37 5
+Jihlava město 8:40 8:41
+Jihlava-Staré Hory 8:43
+Horní Cerekev
+
+train Os 8354
+Jihlava město 8:44
+Jihlava 8:47 8:48 4
+Havlíčkův Brod
+
+train Os 8351
+Havlíčkův Brod
+Jihlava 9:10 4
+Jihlava město 9:13
+
+train Os 18404
+Horní Cerekev
+Jihlava-Staré Hory 9:14
+Jihlava město 9:16 9:17
+Jihlava 9:20 5
+
+train Sp 1907
+Havlíčkův Brod
+Jihlava 9:23 9:24 4
+Jihlava město 9:27
+
+train Os 28304
+Horní Cerekev
+Jihlava-Staré Hory 9:26 9:27
+Jihlava město 9:29
+
+train R 1414
+Jihlava město 9:32
+Jihlava 9:35 9:36 4
+Havlíčkův Brod
+
+train R 662
+Třebíč
+Jihlava 9:33 9:40 2
+engine 362_cd
+Jihlava město 9:43 9:45
+Horní Cerekev
+
+train Os 14813
+Jihlava 9:43 5
+Třebíč
+
+train R 655
+Horní Cerekev
+Jihlava město 10:11 10:14
+Jihlava 10:18 10:26 2
+engine 754_cd
+Třebíč
+
+train R 1407
+Havlíčkův Brod
+Jihlava 10:21 10:22 4
+Jihlava město 10:26
+
+train Os 28303
+Jihlava město 10:29
+Jihlava-Staré Hory 10:31
+Horní Cerekev
+
+train Sp 1904
+Jihlava město 10:33
+Jihlava 10:36 10:37 4
+Havlíčkův Brod
+
+train Os 18413
+Jihlava 10:37 5
+Jihlava město 10:40 10:41
+Jihlava-Staré Hory 10:43
+Horní Cerekev
+
+train Os 8358
+Jihlava město 10:44
+Jihlava 10:47 10:48 4
+Havlíčkův Brod
+
+train Os 8357
+Havlíčkův Brod
+Jihlava 11:10 11:11 4
+Jihlava město 11:14
+
+train Os 14812
+Třebíč
+Jihlava 11:12 5
+
+train Os 18406
+Horní Cerekev
+Jihlava-Staré Hory 11:14
+Jihlava město 11:16 11:17
+Jihlava 11:20 5
+
+train Sp 1909
+Havlíčkův Brod
+Jihlava 11:23 11:24 4
+Jihlava město 11:27
+
+train Os 28306
+Horní Cerekev
+Jihlava město 11:28
+
+train R 1418
+Jihlava město 11:32
+Jihlava 11:36 11:37 4
+Havlíčkův Brod
+
+train R 660
+Třebíč
+Jihlava 11:33 11:41 2
+engine 362_cd
+Jihlava město 11:44 11:45
+Horní Cerekev
+
+train Os 14815
+Jihlava 11:42 5
+Třebíč
+
+train R 657
+Horní Cerekev
+Jihlava město 12:11 12:14
+Jihlava 12:18 12:26 2
+engine 754_cd
+Třebíč
+
+train R 1411
+Havlíčkův Brod
+Jihlava 12:21 12:22 4
+Jihlava město 12:26
+
+train Os 28305
+Jihlava město 12:30
+Horní Cerekev
+
+train Sp 1906
+Jihlava město 12:33
+Jihlava 12:36 12:37 4
+Havlíčkův Brod
+
+train Os 18415
+Jihlava 12:37 5
+Jihlava město 12:40 12:41
+Jihlava-Staré Hory 12:43
+Horní Cerekev
+
+train Os 8362
+Jihlava město 12:44
+Jihlava 12:47 12:48 4
+Havlíčkův Brod
+
+train Os 8361
+Havlíčkův Brod
+Jihlava 13:10 4
+Jihlava město 13:13
+
+train Os 22818
+Třebíč
+Jihlava 13:12 5
+
+train Os 18408
+Horní Cerekev
+Jihlava-Staré Hory 13:14
+Jihlava město 13:16 13:17
+Jihlava 13:20 13:24 5
+Havlíčkův Brod
+
+train Sp 1911
+Havlíčkův Brod
+Jihlava 13:23 13:24 4
+Jihlava město 13:27 13:30
+Horní Cerekev
+
+train Os 28308
+Horní Cerekev
+Jihlava-Staré Hory 13:26 13:27
+Jihlava město 13:29
+
+train R 1422
+Jihlava město 13:32
+Jihlava 13:35 13:36 4
+Havlíčkův Brod
+
+train R 658
+Třebíč
+Jihlava 13:33 13:40 2
+engine 362_cd
+Jihlava město 13:43 13:45
+Horní Cerekev
+
+train Os 14819
+Jihlava 13:42 5
+Třebíč
+
+train Os 8364
+Jihlava město 13:44
+Jihlava 13:47 13:48 4
+Havlíčkův Brod
+
+train Os 8365
+Havlíčkův Brod
+Jihlava 14:10 4
+Jihlava město 14:13
+
+train R 659
+Horní Cerekev
+Jihlava město 14:11 14:14
+Jihlava 14:18 14:26 2
+engine 754_cd
+Třebíč
+
+train R 1415
+Havlíčkův Brod
+Jihlava 14:21 14:22 4
+Jihlava město 14:26
+
+train Sp 1908
+Horní Cerekev
+Jihlava-Staré Hory 14:26 14:27
+Jihlava město 14:28 14:33
+Jihlava 14:36 14:37 4
+Havlíčkův Brod
+
+train Os 28307
+Jihlava město 14:29
+Jihlava-Staré Hory 14:31
+Horní Cerekev
+
+train Os 18417
+Havlíčkův Brod
+Jihlava 14:33 14:37 5
+Jihlava město 14:40 14:41
+Jihlava-Staré Hory 14:43
+Horní Cerekev
+
+train Os 14825
+Jihlava 14:43 5
+Třebíč
+
+train Os 8368
+Jihlava město 14:44
+Jihlava 14:47 14:48 4
+Havlíčkův Brod
+
+train Os 8369
+Havlíčkův Brod
+Jihlava 15:10 4
+Jihlava město 15:13
+
+train Os 14818
+Třebíč
+Jihlava 15:12 5
+
+train Os 18410
+Horní Cerekev
+Jihlava-Staré Hory 15:14
+Jihlava město 15:16 15:17
+Jihlava 15:20 5
+
+train Sp 1913
+Havlíčkův Brod
+Jihlava 15:23 15:24 4
+Jihlava město 15:27 15:29
+Jihlava-Staré Hory 15:31
+Horní Cerekev
+
+train Os 28312
+Horní Cerekev
+Jihlava město 15:28
+
+train R 1426
+Jihlava město 15:32
+Jihlava 15:35 15:36 4
+Havlíčkův Brod
+
+train R 656
+Třebíč
+Jihlava 15:33 15:40 2
+engine 362_cd
+Jihlava město 15:43 15:45
+Horní Cerekev
+
+train Os 8372
+Jihlava město 15:44
+Jihlava 15:47 15:48 4
+Havlíčkův Brod
+
+train Os 14829
+Jihlava 15:55 5
+Třebíč
+
+train Os 8373
+Havlíčkův Brod
+Jihlava 16:10 4
+Jihlava město 16:13
+
+train R 661
+Horní Cerekev
+Jihlava město 16:11 16:14
+Jihlava 16:18 16:26 2
+engine 754_cd
+Třebíč
+
+train Os 22822
+Třebíč
+Jihlava 16:20 5
+
+train R 1419
+Havlíčkův Brod
+Jihlava 16:21 16:22 4
+Jihlava město 16:26
+
+train Sp 1910
+Horní Cerekev
+Jihlava město 16:28 16:31
+Jihlava 16:34 16:35 4
+Havlíčkův Brod
+
+train Os 28309
+Jihlava město 16:30
+Horní Cerekev
+
+train Os 18419
+Jihlava 16:37 5
+Jihlava město 16:40 16:41
+Jihlava-Staré Hory 16:43
+Horní Cerekev
+
+train Os 14831
+Jihlava 16:43 5
+Třebíč
+
+train Os 8376
+Jihlava město 16:44
+Jihlava 16:47 16:48 4
+Havlíčkův Brod
+
+train Os 8375
+Havlíčkův Brod
+Jihlava 17:09 17:10 4
+Jihlava město 17:13
+
+train Os 14824
+Třebíč
+Jihlava 17:12 5
+
+train Os 18414
+Horní Cerekev
+Jihlava-Staré Hory 17:14
+Jihlava město 17:16 17:17
+Jihlava 17:20 5
+
+train Sp 1915
+Havlíčkův Brod
+Jihlava 17:23 17:26 2
+Jihlava město 17:29 17:30
+Horní Cerekev
+
+train Os 28314
+Horní Cerekev
+Jihlava-Staré Hory 17:26 17:27
+Jihlava město 17:29
+
+train R 1432
+Jihlava město 17:32
+Jihlava 17:36 17:37 4
+Havlíčkův Brod
+
+train R 654
+Třebíč
+Jihlava 17:33 17:41 2
+engine 362_cd
+Jihlava město 17:44 17:45
+Horní Cerekev
+
+train Sp 1933
+Jihlava 17:34 2
+Třebíč
+
+train Os 14839
+Jihlava 17:53 5
+Třebíč
+
+train R 663
+Horní Cerekev
+Jihlava město 18:11 18:14
+Jihlava 18:18 18:26 2
+engine 754_cd
+Třebíč
+
+train Os 8381
+Havlíčkův Brod
+Jihlava 18:11 4
+Jihlava město 18:14
+
+train Os 8380
+Jihlava město 18:18
+Jihlava 18:21 18:22 5
+Havlíčkův Brod
+
+train R 1423
+Havlíčkův Brod
+Jihlava 18:21 18:22 4
+Jihlava město 18:26
+
+train Os 28316
+Horní Cerekev
+Jihlava město 18:28 18:30
+Jihlava 18:33 18:36 4
+Havlíčkův Brod  # goes empty to Dobronín, from where it comes back as Os 28317
+
+train Os 28313
+Jihlava město 18:29
+Jihlava-Staré Hory 18:31
+Horní Cerekev
+
+train Os 18421
+Jihlava 18:37 5
+Jihlava město 18:40 18:41
+Jihlava-Staré Hory 18:43
+Horní Cerekev
+
+train Os 14828
+Třebíč
+Jihlava 19:12 5
+
+train Os 18416
+Horní Cerekev
+Jihlava-Staré Hory 19:14
+Jihlava město 19:16 19:17
+Jihlava 19:20 5
+
+train Os 28318
+Horní Cerekev
+Jihlava město 19:28
+
+train R 1436
+Jihlava město 19:32
+Jihlava 19:36 19:37 4
+Havlíčkův Brod
+
+train R 652
+Třebíč
+Jihlava 19:33 19:41 2
+engine 362_cd
+Jihlava město 19:44 19:45
+Horní Cerekev
+
+train Os 8383
+Havlíčkův Brod
+Jihlava 19:35 19:38 5
+Jihlava město 19:41
+
+train Os 14841
+Jihlava 19:43 5
+Třebíč
+
+train R 665
+Horní Cerekev
+Jihlava město 20:11 20:14
+Jihlava 20:18 20:26 2
+engine 754_cd
+Třebíč
+
+train Os 8382
+Jihlava město 20:18
+Jihlava 20:21 20:22 5
+Havlíčkův Brod
+
+train R 1427
+Havlíčkův Brod
+Jihlava 20:21 20:22 4
+Jihlava město 20:26
+
+train Os 28315
+Jihlava město 20:30
+Horní Cerekev
+
+train Os 18449
+Jihlava 20:40 5
+Jihlava město 20:43 20:44
+Jihlava-Staré Hory 20:46
+Horní Cerekev
+
+train Os 22834
+Třebíč
+Jihlava 21:09 5
+
+train Sp 1914
+Horní Cerekev
+Jihlava-Staré Hory 21:28
+Jihlava město 21:30 21:33
+Jihlava 21:36 21:37 5
+Havlíčkův Brod
+
+train R 650
+Třebíč
+Jihlava 21:33 2
+
+train Os 8385
+Havlíčkův Brod
+Jihlava 21:36 21:37 4
+Jihlava město 21:40
+
+train R 1431
+Havlíčkův Brod
+Jihlava 22:23 22:24 4
+Jihlava město 22:28
+
+train Os 8384
+Jihlava město 22:33
+Jihlava 22:36 22:37 5
+Havlíčkův Brod
+
+train Os 28317
+Havlíčkův Brod
+Jihlava 22:36 22:37 4
+Jihlava město 22:40 22:41
+Jihlava-Staré Hory 22:43
+Horní Cerekev
+
+train Os 14845
+Jihlava 22:40 5
+Třebíč
+
+train Os 14834
+Třebíč
+Jihlava 23:30 5
+
+# Only one train of line R9 stays in Jihlava město for the night. These bring and take the others, empty.
+train Sv 11404
+Havlíčkův Brod
+Jihlava 4:47 4:48 4
+Jihlava město 4:52
+
+train Sv 11410
+Havlíčkův Brod
+Jihlava 6:52 6:53 4
+Jihlava město 6:57
+
+train Sv 11427
+Jihlava město 20:50
+Jihlava 20:53 20:54 4
+Havlíčkův Brod
+
+train Sv 11431
+Jihlava město 22:50
+Jihlava 22:53 22:54 4
+Havlíčkův Brod
+
+train Nákladní 81001
+every 240
+Havlíčkův Brod
+Jihlava 7:52 7:54 5
+Horní Cerekev
+
+train Nákladní 81002
+every 240
+Horní Cerekev
+Jihlava 9:58 10:01 5
+Havlíčkův Brod

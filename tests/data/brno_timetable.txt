@@ -1,0 +1,114 @@
+# The timetable of the scenario "Brno", as crates/sim/src/trains/timetable_file.rs reads it.
+# It is made up: only the stations and the lines are real.
+
+stock EC = 193_cd bmpz_cd bmpz_cd bmpz_cd bmpz_cd
+stock R = 362_cd bpee_cd bpee_cd bpee_cd
+stock Sp = 754_cd bpee_cd bpee_cd
+stock Os = 8142_cd
+stock Nákladní = 193_db eas_cdc eas_cdc eas_cdc eas_cdc eas_cdc eas_cdc eas_cdc eas_cdc
+
+train EC 173
+every 60
+Adamov
+Brno hlavní nádraží 6:22 6:25
+Modřice
+
+train EC 172
+every 60
+Modřice
+Brno hlavní nádraží 6:33 6:36
+Adamov
+
+train R 981
+every 60
+Brno-Královo Pole
+Brno hlavní nádraží 6:41
+
+train R 980
+every 60
+Brno hlavní nádraží 6:15
+Brno-Královo Pole
+
+train R 661
+every 60
+Brno hlavní nádraží 6:20
+Střelice
+
+train R 660
+every 60
+Střelice
+Brno hlavní nádraží 6:38
+
+train R 881
+every 60
+Brno hlavní nádraží 6:02
+Brno-Slatina
+
+train R 880
+every 60
+Brno-Slatina
+Brno hlavní nádraží 6:52
+
+train Os 4701
+every 60
+Adamov
+Brno-Židenice 6:05 6:06
+Brno hlavní nádraží 6:11 6:14
+Chrlice
+
+train Os 4702
+every 60
+Chrlice
+Brno hlavní nádraží 6:46 6:49
+Brno-Židenice 6:53 6:54
+Adamov
+
+train Os 4901
+every 60
+Brno-Královo Pole
+Brno-Židenice 6:28 6:29
+Brno hlavní nádraží 6:34 6:37
+Brno-Horní Heršpice 6:41 6:42
+Modřice
+
+train Os 4902
+every 60
+Modřice
+Brno-Horní Heršpice 6:50 6:51
+Brno hlavní nádraží 6:55 6:58
+Brno-Židenice 7:02 7:03
+Brno-Královo Pole
+
+train Os 4801
+every 60
+Brno hlavní nádraží 6:44
+Brno-Horní Heršpice 6:48 6:49
+Střelice
+
+train Os 4802
+every 60
+Střelice
+Brno-Horní Heršpice 6:08 6:09
+Brno hlavní nádraží 6:13
+
+train Sp 1721
+every 60
+Brno hlavní nádraží 6:30
+Brno-Slatina
+
+train Sp 1720
+every 60
+Brno-Slatina
+Brno hlavní nádraží 6:24
+
+train Nákladní 63001
+every 120
+Brno-Maloměřice
+Brno-Horní Heršpice 7:15 7:20
+Modřice, nákladní kolej
+
+train Nákladní 63002
+every 120
+Modřice, nákladní kolej
+Brno-Horní Heršpice 6:15 6:20
+Brno-Maloměřice

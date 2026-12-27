@@ -1,5 +1,6 @@
 //! What the game's track, signals, stations and trains have to do.
 
+mod beyond;
 mod braking;
 mod call_on;
 mod coupling;
@@ -19,6 +20,7 @@ mod station_areas;
 mod stations;
 mod tile_grid;
 mod time;
+mod timetable_file;
 mod timetables;
 mod tracks;
 mod trains;

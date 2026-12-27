@@ -8,9 +8,12 @@ use sim::map::{Map, Vegetation, WOOD_SQUARE, cell_of, square_at};
 use sim::math::{Rect, Vec2, direction, max_by_key, min_by_key, right_of};
 use sim::saves::{SavedGame, SavedView};
 use sim::signals::{NamedPlace, SignalType, TrackSignal};
-use sim::stations::{BuildingKind, PlatformWish, StationStyle, plan_building, plan_platform};
+use sim::stations::{
+    BuildingKind, LENGTH_BEYOND, LineEnd, PlatformWish, StationStyle, add_tunnel, lay_beyond, plan_building,
+    plan_platform,
+};
 use sim::tracks::{Catenary, Sleepers, TrackCurve, TrackEquipment, TrackNetwork, TrackNode, TrackSegment};
-use sim::trains::{self, Destination, Vehicle};
+use sim::trains::{self, Destination, GameTime, Vehicle};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
@@ -66,11 +69,18 @@ fn main() {
         std::fs::write(folder.join(name), game).expect("the file can be written");
     };
     write("jihlava.json", jihlava(include_str!("../../../tests/data/jihlava.json")), None);
-    let (railway, view) = both_of_jihlava(include_str!("../../../tests/data/jihlava_mesto.json"));
+    let (railway, view) = both_of_jihlava(
+        include_str!("../../../tests/data/jihlava_mesto.json"),
+        include_str!("../../../tests/data/jihlava_mesto_timetable.txt"),
+    );
     write("jihlava_mesto.json", railway, Some(view));
-    let (railway, view) = brno(include_str!("../../../tests/data/brno.json"));
+    let (railway, view) =
+        brno(include_str!("../../../tests/data/brno.json"), include_str!("../../../tests/data/brno_timetable.txt"));
     write("brno.json", railway, Some(view));
 }
+
+/// Seconds that trains run before the game begins.
+const WARM_UP: i64 = 3 * 3600;
 
 /// Several stations on ground of their own.
 struct Place {
@@ -127,6 +137,17 @@ impl Place {
         min_by_key(named, |at| at.distance(middle)).unwrap_or_else(|| panic!("{station} has no track {name}"))
     }
 
+    /// Adds a platform beside the track at one place, on this side of it, up to another place.
+    fn add_narrow_platform(&mut self, begin: Vec2, side: Vec2, end: Vec2) {
+        self.railway.fleet.edit(|network| {
+            let start = network.point_at(network.find(begin, 3.0).expect("there is track"));
+            let wish = PlatformWish { style: StationStyle::Old, has_roof: false, width: None };
+            let plan = plan_platform(network, start, side, end, wish);
+            assert!(plan.is_valid(), "{:?}", plan.problem);
+            network.add_platform(plan.platform.expect("it is valid"));
+        });
+    }
+
     fn put(&mut self, station: &str, track: &str, is_south: bool, vehicles: &[Vehicle]) -> i32 {
         let middle = self.track(station, track);
         let network = self.railway.network();
@@ -145,128 +166,112 @@ impl Place {
         panic!("{station}, {track}: {problem}")
     }
 
-    /// There and back again every so many minutes. With each station goes how long the train stays there; without that it
-    /// is as short as it can be.
-    fn run_by_timetable(
-        &mut self,
-        train: i32,
-        (category, number): (&str, i32),
-        departure: i64,
-        every: i64,
-        stations: &[(&str, i64)],
-    ) {
+    /// Lets lines leave the map through tunnels, each of which is for some tracks.
+    fn lay_lines(&mut self, lines: &[LineEnd], tunnels: &[&[Vec2]]) {
+        self.railway.fleet.edit(|network| {
+            for line in lines {
+                lay_beyond(network, line).unwrap_or_else(|why| panic!("{why}"));
+            }
+            for tracks in tunnels {
+                add_tunnel(network, tracks).unwrap_or_else(|why| panic!("{why}"));
+            }
+        });
+    }
+
+    /// Lets trains run by a timetable. The game begins in the morning, when some of them are under way already.
+    fn run_all(&mut self, timetable: &str) {
         let fleet = &mut self.railway.fleet;
-        let id = fleet.add_timetable();
-        let category = fleet.categories().all().iter().find(|own| own.name == category).expect("it is in the list").id;
-        fleet.change_timetable(id, |own| (own.category, own.number, own.every) = (category, number, Some(every)));
-        fleet.give_timetable(train, Some(id));
-        for (i, (name, stay)) in stations.iter().enumerate() {
-            let named = fleet.network().stations().values().find(|station| station.name == *name);
-            let station = named.expect("there is such a station").id;
-            assert!(fleet.add_call(id, station));
-            fleet.change_timetable(id, |own| {
-                if i == 0 {
-                    own.set_departure(0, departure);
-                } else if *stay > 0 {
-                    own.set_departure(i, own.calls[i].arrival + stay);
-                }
-            });
+        let begins = fleet.time();
+        fleet.set_time(GameTime::at(begins.seconds() - WARM_UP));
+        let notes = fleet.read_timetables(timetable).unwrap_or_else(|why| panic!("{why}"));
+        notes.iter().for_each(|note| println!("  {note}"));
+        while fleet.time().seconds() < begins.seconds() {
+            fleet.advance(0.1);
         }
-        let calls = fleet.estimate_times(id).unwrap_or_else(|problem| panic!("{problem}"));
-        fleet.change_timetable(id, |own| own.calls = calls);
-        assert_eq!(fleet.timetables()[&id].find_problem(), None);
-    }
-
-    fn send_to_signal(&mut self, train: i32, station: &str, name: &str) {
-        let middle = self.middle_of(station);
-        let network = self.railway.network();
-        let names = self.railway.fleet.control().names();
-        let named = network.signals().values().filter(|signal| names.signal(signal.id) == Some(name));
-        let joints = named.map(|signal| network.nodes()[&signal.node_id]);
-        let joint = min_by_key(joints, |node| node.position.distance(middle)).expect("there is such a signal");
-        self.send(train, &Destination::joint(joint.id));
-    }
-
-    fn send_to_track(&mut self, train: i32, station: &str, track: &str) {
-        let at = self.railway.network().find(self.track(station, track), 5.0).expect("there is track");
-        let network = self.railway.network();
-        let length = self.railway.fleet.train(train).length();
-        let there = Destination::at_platform(network, network.point_at(at), Some(at), length);
-        let there = there.unwrap_or_else(|| Destination::on_track(network, at));
-        self.send(train, &there);
-    }
-
-    fn send(&mut self, train: i32, there: &Destination) {
-        let plan = self.railway.fleet.send(train, there);
-        assert!(plan.is_valid(), "{}: {:?}", self.railway.fleet.train(train).name(), plan.problem);
+        fleet.set_time(begins);
     }
 }
 
-/// The main station and that of the town, with the line between them and three trains that run by a timetable. That is
-/// made up: only the stations are real.
-fn both_of_jihlava(text: &str) -> (Railway, SavedView) {
+/// The main station and that of the town, with the line between them and the lines out of both. The trains run by a timetable
+/// from tests/data.
+fn both_of_jihlava(text: &str, timetable: &str) -> (Railway, SavedView) {
     let mut place = Place::new(text, Map::TILES);
-    let (main, stop, town) = ("Jihlava", "Jihlava-Staré Hory", "Jihlava město");
+    let main = "Jihlava";
+    // By the timetable passengers board at tracks 1 and 4 of the main station, and at four tracks in the town. The survey
+    // knows no platforms there, or too few.
+    let begin = place.track(main, "1");
+    place.add_narrow_platform(begin, Vec2::X, begin + Vec2::new(35.0, 170.0));
+    place.add_narrow_platform(Vec2::new(-735.0, 609.0), -Vec2::Y, Vec2::new(-605.0, 577.0));
     let old = place.station.buildings.iter().find(|house| house.id == STATION_BUILDING).expect("the station is there");
     place.finish(&[
         (bounds(&old.outline).center(), BuildingKind::Town),
         (Vec2::new(-565.0, 597.0), BuildingKind::Country),
     ]);
-    let coach = &trains::BMPZ;
-    // The railcar from track 9 is the local train on track 5b, where another one makes room for it.
-    for (track, vehicles) in trains_of_jihlava().into_iter().filter(|(track, _)| *track != "9") {
-        place.put(main, if track == "5b" { "9" } else { track }, true, &vehicles);
+    let [north, east, west] = [(236.8, -2029.3), (2027.2, 293.1), (-2026.1, -105.7)].map(|(x, z)| [Vec2::new(x, z)]);
+    // It runs beside the line to the north and ends there.
+    let siding = Vec2::new(242.5, -2038.0);
+    let line = |name, ends| LineEnd { name, ends, aside: 0.0, after: 0.0 };
+    let lines = [line("Havlíčkův Brod", &north), line("Třebíč", &east), line("Horní Cerekev", &west)];
+    place.lay_lines(&lines, &[&[north[0], siding], &east, &west]);
+    // The trains of the timetable need the tracks at the platforms.
+    let is_in_way = |track: &str| ["5b", "7", "9", "11", "13"].contains(&track);
+    for (track, vehicles) in trains_of_jihlava().into_iter().filter(|(track, _)| !is_in_way(track)) {
+        place.put(main, track, true, &vehicles);
     }
-    let local = place.put(main, "5b", true, &trains::REGIONOVA_TRIO.unit());
-    let goods =
-        place.put(town, "7", true, &[&trains::KOCOUR, &trains::OPEN_WAGON, &trains::OPEN_WAGON, &trains::OPEN_WAGON]);
-    place.put(town, "9", true, &[&trains::FLAT_WAGON; 5]);
-    let fast = place.put(main, "3", true, &[&trains::ESO_CESKE_DRAHY, &trains::BPEE, &trains::BPEE]);
-    let train = [&trains::VECTRON, coach, coach, coach, coach];
-    let express = self::place(&mut place.railway, Vec2::new(246.0, -1898.0), true, &train);
-    place.send_to_signal(express, main, "S1");
-
-    // While the local train stands in the main station, the others have the line for themselves.
-    let at = |hour: i64, minute: i64| hour * 60 + minute;
-    place.run_by_timetable(local, ("Os", 4801), at(6, 2), 30, &[(main, 0), (stop, 0), (town, 1)]);
-    place.run_by_timetable(fast, ("R", 661), at(6, 22), 60, &[(main, 0), (town, 1)]);
-    place.run_by_timetable(goods, ("Nákladní", 81001), at(6, 52), 120, &[(town, 0), (main, 54)]);
+    // Trains that go empty to where they are needed.
+    place.railway.fleet.change_categories(|list| list.add("Sv")).expect("there is no such category");
+    place.run_all(timetable);
     (place.railway, SavedView { focus: Vec2::new(520.0, -640.0), size: 420.0 })
 }
 
-/// From Židenice through the main and the lower station to Horní Heršpice.
-fn brno(text: &str) -> (Railway, SavedView) {
+/// The lines out of Brno. In the north that to Královo Pole has its tracks on both sides of that to Adamov.
+fn lay_lines_of_brno(place: &mut Place) {
+    let at = |x: f32, z: f32| Vec2::new(x, z);
+    let tisnov = [at(1324.4, -3038.6), at(1335.0, -3029.7)];
+    let trebova = [at(1328.1, -3035.4), at(1331.4, -3032.8)];
+    let goods_north = [at(1341.9, -3029.3), at(1390.5, -3057.5)];
+    let modrice = [at(-1074.2, 2969.1), at(-1070.0, 2969.0)];
+    let goods_south = [at(-1045.2, 3051.9)];
+    let strelice = [at(-2996.0, 2153.9), at(-2995.6, 2158.1)];
+    let chrlice = [at(1958.1, 3037.9)];
+    let slatina = [at(3055.0, -181.3), at(3057.7, -184.6)];
+    let line = |name, ends| LineEnd { name, ends, aside: 0.0, after: 0.0 };
+    let lines = [
+        line("Adamov", &trebova),
+        LineEnd { after: LENGTH_BEYOND, ..line("Brno-Královo Pole", &tisnov) },
+        line("Brno-Maloměřice", &goods_north),
+        line("Modřice", &modrice),
+        line("Modřice, nákladní kolej", &goods_south),
+        line("Střelice", &strelice),
+        line("Chrlice", &chrlice),
+        line("Brno-Slatina", &slatina),
+    ];
+    // Sidings end in some of the tunnels.
+    let north = [&tisnov[..], &trebova, &goods_north, &[at(1399.5, -3045.3)]].concat();
+    let south = [&goods_south[..], &[at(-1040.0, 3052.0), at(-1037.3, 3059.4)]].concat();
+    place.lay_lines(&lines, &[&north, &modrice, &south, &strelice, &chrlice, &slatina]);
+}
+
+/// From Židenice through the main and the lower station to Horní Heršpice, and the lines out of the city. The trains run by a
+/// timetable from tests/data.
+fn brno(text: &str, timetable: &str) -> (Railway, SavedView) {
     let mut place = Place::new(text, 1536);
-    let (main, lower, north, south) =
-        ("Brno hlavní nádraží", "Brno dolní nádraží", "Brno-Židenice", "Brno-Horní Heršpice");
+    let (lower, north, south) = ("Brno dolní nádraží", "Brno-Židenice", "Brno-Horní Heršpice");
     place.finish(&[
         (Vec2::new(-610.0, -1032.0), BuildingKind::Town),
         (Vec2::new(-483.0, -96.0), BuildingKind::Country),
         (Vec2::new(1116.0, -2484.0), BuildingKind::Modern),
         (Vec2::new(-1100.0, 1601.0), BuildingKind::SignalBox),
     ]);
+    lay_lines_of_brno(&mut place);
     use trains::*;
-    let (coach, fast, open, flat): (Vehicle, Vehicle, Vehicle, Vehicle) = (&BPEE, &BMPZ, &OPEN_WAGON, &FLAT_WAGON);
-    let to_prague = place.put(main, "1", false, &[&VECTRON_CITIES, fast, fast, fast, fast]);
-    place.put(main, "2", true, &[&ESO_REGIOJET, fast, fast, fast]);
-    place.put(main, "4", true, &[&ESO_CESKE_DRAHY, coach, coach]);
-    place.put(main, "6", true, &REGIONOVA_TRIO.unit());
-    place.put(main, "5", true, &[&BREJLOVEC_CESKE_DRAHY, coach, coach]);
-    let goods = place.put(lower, "10", true, &[&VECTRON_DB, open, open, open, open, open, open, open, open]);
+    let (open, flat): (Vehicle, Vehicle) = (&OPEN_WAGON, &FLAT_WAGON);
     place.put(lower, "12", true, &[flat; 8]);
     place.put(lower, "14", true, &[open, open, flat, flat, open, open]);
     place.put(lower, "26", true, &[&KOCOUR_REBUILT]);
-    let local = place.put(lower, "2", true, &REGIONOVA_814.unit());
-    let from_north = place.put(north, "2", true, &[&ESO_CESKE_DRAHY, coach, coach, coach]);
     place.put(north, "6", true, &[&ESO_ORIGINAL, flat, flat, flat, flat, flat]);
-    let from_south = place.put(south, "2", false, &[&VECTRON, fast, fast, fast, fast]);
     place.put(south, "711", true, &[&KOCOUR]);
-    place.send_to_track(to_prague, north, "1");
-    place.send_to_track(local, "Brno-Černovice", "1");
-    place.send_to_track(from_south, main, "3");
-    // By the line for goods trains, which passes that station.
-    place.send_to_track(from_north, main, "2");
-    place.send_to_track(goods, south, "604A");
+    place.run_all(timetable);
     (place.railway, SavedView { focus: Vec2::new(-700.0, -920.0), size: 500.0 })
 }
 

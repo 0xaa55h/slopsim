@@ -61,7 +61,9 @@ fn show_areas(
     let network = railway.network();
     let mut wanted: BTreeMap<i32, &StationLayout> = BTreeMap::new();
     if is_any {
-        let is_wanted = |station: &&StationLayout| interface.is_list_of_stations_open() || selected == Some(station.id);
+        let is_wanted = |station: &&StationLayout| {
+            !station.is_beyond && (interface.is_list_of_stations_open() || selected == Some(station.id))
+        };
         let stations = railway.fleet.control().stations().iter().filter(is_wanted);
         wanted.extend(stations.map(|station| (station.id, station)));
     }
@@ -116,7 +118,7 @@ fn show_signs(
         Selection::Station(id) if !film.is_on() => railway.fleet.control().station(id),
         _ => None,
     };
-    let station = station.filter(|station| !station.entries.is_empty());
+    let station = station.filter(|station| !station.entries.is_empty() && !station.is_beyond);
     if shown.as_ref().map(|(id, of, _)| (*id, *of)) == station.map(|station| (station.id, version)) {
         return;
     }

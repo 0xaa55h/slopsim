@@ -90,7 +90,9 @@ impl Fleet {
         if let Some(plan) = now {
             self.set_out(id, &plan);
         }
-        self.train_mut(id).orders = orders;
+        let train = self.train_mut(id);
+        train.orders = orders;
+        train.is_spare = false;
         self.put_aside(id);
         true
     }
@@ -106,6 +108,10 @@ impl Fleet {
     pub(super) fn go_on(&mut self, id: i32) {
         while !self.train(id).orders.is_empty() {
             let order = self.train_mut(id).orders.remove(0);
+            if self.train(id).is_spare {
+                self.train_mut(id).orders.clear();
+                return self.shunt_on(id, &order.destination);
+            }
             let plan = self.plan_order(self.train(id), &HashSet::new(), &order);
             if plan.is_valid() {
                 self.set_out(id, &plan);
@@ -122,7 +128,7 @@ impl Fleet {
 
     fn plan_order(&self, train: &Train, used: &HashSet<i32>, order: &Order) -> TripPlan {
         match order.destination.couple_to {
-            Some(other) => self.plan_coupling_from(train, used, other),
+            Some(other) => self.plan_coupling_again(train, used, other, &order.destination),
             None => self.plan_from(train, used, &order.destination, Some(order.kind)),
         }
     }

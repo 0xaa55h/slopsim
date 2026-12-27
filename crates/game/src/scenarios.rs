@@ -20,12 +20,12 @@ pub const SCENARIOS: [Scenario; 3] = [
     },
     Scenario {
         name: "Jihlava – obě nádraží",
-        about: "Hlavní nádraží a Jihlava město s tratí mezi nimi. Osobní vlak, rychlík i nákladní vlak mezi nimi jezdí podle jízdního řádu.",
+        about: "Hlavní nádraží a Jihlava město s tratí mezi nimi. Vlaky přijíždějí tunely od Havlíčkova Brodu, Třebíče a Horní Cerekve a jezdí podle jízdního řádu.",
         game: include_str!("../../../assets/scenarios/jihlava_mesto.json"),
     },
     Scenario {
         name: "Brno",
-        about: "Židenice, hlavní a dolní nádraží, Horní Heršpice a všechny spojky mezi nimi. Mapa 6 × 6 km, 115 km kolejí.",
+        about: "Židenice, hlavní a dolní nádraží, Horní Heršpice a všechny spojky mezi nimi. Z osmi směrů přijíždějí tunely vlaky podle jízdního řádu. Mapa 6 × 6 km, 115 km kolejí.",
         game: include_str!("../../../assets/scenarios/brno.json"),
     },
 ];

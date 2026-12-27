@@ -184,7 +184,7 @@ fn show_departure(ui: &mut Ui, fleet: &Fleet, i: usize, departure: &Departure, w
     let (rect, is_clicked, ink) = line(ui, &name, tooltip);
     let from = |x: f32| Rect::from_min_max(rect.min + vec2(x, 0.0), rect.max);
     let train = &fleet.timetables()[&departure.timetable];
-    let to = fleet.network().stations().get(&departure.to).map_or("", |station| &station.name);
+    let to = fleet.station_named(departure.to).unwrap_or_default();
     write(ui, rect, Align2::LEFT_CENTER, &show_minute(departure.minute), bold_font(), ink(IVORY));
     write(ui, from(PLACES[0]), Align2::LEFT_CENTER, &fleet.name_of_timetable(train), text_font(), ink(IVORY));
     let to = cut_text(ui, to, text_font(), ink(IVORY), PLACES[2] - PLACES[1] - 6.0);
@@ -195,6 +195,7 @@ fn show_departure(ui: &mut Ui, fleet: &Fleet, i: usize, departure: &Departure, w
     }
     let (state, color) = match (departure.train, departure.delay / 60) {
         // Those there are take the later ones as well, if they are enough.
+        (None, _) if !train.vehicles.is_empty() => (String::new(), MUTED),
         (None, _) if fleet.trains_of(train.id).count() as i64 >= train.trains_needed() => (String::new(), MUTED),
         (None, _) => ("bez vlaku".into(), MUTED),
         (Some(_), 0) => ("včas".into(), GOING),

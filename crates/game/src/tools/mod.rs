@@ -43,7 +43,6 @@ use scene::{Preview, Scene, TRAIN_PICK};
 use signal_tool::{IN_NEUTRAL, SignalTool, find_signal};
 use sim::math::min_by_key;
 use sim::signals::{LimitSign, SignalType, TrackSignal};
-use sim::stations::NamedStation;
 use sim::tracks::electrification;
 use sim::trains::{Fleet, Timetable, find_uncoupling_problem};
 use station_tool::{StationTool, find_building, find_platform};
@@ -91,6 +90,7 @@ pub enum Wish {
     /// For the selected train. None lets it go by its vehicles.
     GiveCategory(Option<i32>),
     ToggleTimetables,
+    ToggleGraph,
     OpenTimetable(i32),
     AddTimetable,
     /// Takes the place of the one with its number.
@@ -357,7 +357,7 @@ impl Tools {
             TrackMode::Off => match self.collects_for {
                 Some(timetable) => {
                     if let Ok(station) = find_station(fleet, scene) {
-                        fleet.add_call(timetable, station.id);
+                        fleet.add_call(timetable, station);
                     }
                 }
                 None => self.select(fleet, scene),
@@ -418,7 +418,10 @@ impl Tools {
         let (network, options) = (fleet.network(), &self.options);
         match self.mode {
             TrackMode::Off if self.collects_for.is_some() => match find_station(fleet, scene) {
-                Ok(station) => format!("{}. Klepnutím ji přidáš do jízdního řádu", station.name),
+                Ok(station) => {
+                    let name = fleet.station_named(station).unwrap_or_default();
+                    format!("{name}. Klepnutím ji přidáš do jízdního řádu")
+                }
                 Err(problem) => problem.into(),
             },
             TrackMode::Off => describe(fleet, scene),
@@ -499,10 +502,16 @@ impl Tools {
 }
 
 /// The station under the mouse, or why no train can call there.
-fn find_station<'a>(fleet: &'a Fleet, scene: &Scene) -> Result<&'a NamedStation, &'static str> {
+fn find_station(fleet: &Fleet, scene: &Scene) -> Result<i32, &'static str> {
     /// Metres from the nearest track.
     const NEAR: f32 = 30.0;
     let (network, ground) = (fleet.network(), scene.ground());
+    // A tunnel stands for the station that its line leads to.
+    if let Some(tunnel) = network.tunnels().iter().find(|tunnel| tunnel.hill().contains(ground)) {
+        let beyond = fleet.control().stations().iter().filter(|station| station.is_beyond);
+        let nearest = min_by_key(beyond, |station| station.middle(network).distance(tunnel.portal));
+        return nearest.map(|station| station.id).ok_or("Z tohohle tunelu žádné vlaky nejezdí");
+    }
     let platform = find_platform(network, ground).map(|platform| platform.station_id);
     let id = platform.or_else(|| find_building(network, ground).map(|building| building.station_id)).or_else(|| {
         let segment = network.find(ground, NEAR)?.segment_id;
@@ -511,7 +520,7 @@ fn find_station<'a>(fleet: &'a Fleet, scene: &Scene) -> Result<&'a NamedStation,
         min_by_key(there, |station| station.middle(network).distance(ground)).map(|station| station.id)
     });
     let id = id.ok_or("Klepni na stanici, její kolej nebo nástupiště")?;
-    network.stations().get(&id).ok_or("Tahle stanice nemá nástupiště ani budovu")
+    network.stations().contains_key(&id).then_some(id).ok_or("Tahle stanice nemá nástupiště ani budovu")
 }
 
 /// What is under the mouse while no tool is chosen.
@@ -574,6 +583,7 @@ impl Hands<'_, '_> {
             signs: &land.signs,
             limits: &land.limits,
             sight: rig.sight(screen),
+            limit: rig.limit(),
             mouse,
             is_ctrl: self.is_ctrl(),
             is_shift: self.is_shift(),
@@ -688,10 +698,11 @@ fn act(
             Wish::ToggleCategories => interface.toggle_categories(),
             Wish::ToggleStations => interface.toggle_stations(),
             Wish::ToggleTimetables => interface.toggle_timetables(),
+            Wish::ToggleGraph => interface.toggle_graph(),
             Wish::OpenTimetable(id) => interface.open_timetables(Some(id)),
             Wish::ToggleDiagram(id) => interface.toggle_diagram(id),
             Wish::ShowNextTunnel => {
-                let tunnels = game.map().tunnels();
+                let tunnels = [game.map().tunnels(), game.network().tunnels().to_vec()].concat();
                 if !tunnels.is_empty() {
                     rig.jump_to(tunnels[hand.next_tunnel % tunnels.len()].portal, None);
                     hand.next_tunnel += 1;
@@ -700,7 +711,12 @@ fn act(
             Wish::Film => {
                 if let Selection::Train(id, _) = hand.selection.still_in(&game.fleet) {
                     hand.set_mode(TrackMode::Off);
-                    film.start(id);
+                    let mut stances = game.fleet.stances_of(game.fleet.train(id)).into_iter();
+                    if stances.any(|at| game.map().has(at.middle(), 0.0)) {
+                        film.start(id);
+                    } else {
+                        interface.announce("Vlak je ještě za tunelem. Počkej, až vyjede".into(), hand.mode);
+                    }
                 }
             }
             Wish::Menu(MenuWish::Open) => {

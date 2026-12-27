@@ -182,12 +182,19 @@ pub fn explain(response: &Response, tooltip: &str) {
         return;
     }
     let shown = if response.enabled() { Tooltip::for_enabled(response) } else { Tooltip::for_disabled(response) };
-    shown.gap(4.0).show(|ui| {
-        let edges = ui.painter().add(Shape::Noop);
-        ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
-        let text = ui.label(tooltip).rect;
-        ui.painter().set(edges, Face::raised(super::theme::INK).edges(text.expand2(vec2(8.0, 5.0))));
-    });
+    shown.gap(4.0).show(|ui| write_tooltip(ui, tooltip));
+}
+
+/// The same beside the mouse, for something large with many things in it.
+pub fn explain_at_mouse(response: &Response, tooltip: &str) {
+    Tooltip::for_enabled(response).at_pointer().gap(14.0).show(|ui| write_tooltip(ui, tooltip));
+}
+
+fn write_tooltip(ui: &mut Ui, tooltip: &str) {
+    let edges = ui.painter().add(Shape::Noop);
+    ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
+    let text = ui.label(tooltip).rect;
+    ui.painter().set(edges, Face::raised(super::theme::INK).edges(text.expand2(vec2(8.0, 5.0))));
 }
 
 /// How wide a text is in the usual font.

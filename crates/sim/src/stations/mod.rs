@@ -1,6 +1,7 @@
 //! Platforms, buildings and ways for people, and the stations they belong to.
 
 mod area;
+pub mod beyond;
 mod building;
 mod crosswalk;
 pub mod diagram;
@@ -10,6 +11,7 @@ pub mod platform;
 pub mod platform_planner;
 
 pub use area::StationArea;
+pub use beyond::{LENGTH_BEYOND, LineEnd, add_tunnel, lay_beyond};
 pub use building::{BuildingKind, BuildingPlan, StationBuilding, plan_building};
 pub use crosswalk::{Crosswalk, CrosswalkPlan, TrackMeeting, plan_crosswalk};
 pub use layout::{StationLayout, StationTrack};

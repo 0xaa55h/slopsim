@@ -88,7 +88,7 @@ fn refresh(
             overheads.0.clear();
         }
         models.version = Some(version);
-        models.tracks.plan(&mut scenery, network.segments().values());
+        models.tracks.plan(&mut scenery, network.segments().values().filter(|segment| !network.is_beyond(segment)));
         models.has_masts_due = true;
     }
     if models.has_masts_due {
@@ -98,6 +98,7 @@ fn refresh(
             // Masts are shared between tracks, so all are planned at once; only what differs is built.
             if let Some(lines) = plans.plan_anew(network) {
                 overheads.0 = lines;
+                overheads.0.retain(|_, line| !network.is_beyond(&line.segment));
                 models.overheads.plan(&mut scenery, overheads.0.values());
             }
         }

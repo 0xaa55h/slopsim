@@ -3,6 +3,7 @@ use crate::signals::TrackSignal;
 use crate::stations::Platform;
 use crate::tracks::{TrackNetwork, TrackPosition, TrackTravel};
 use serde::{Deserialize, Serialize};
+use std::iter;
 
 /// Where the leading end of a train that comes this way stops.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,13 +73,20 @@ impl Destination {
         None
     }
 
-    /// The stops of a train of this length in the middle of a platform, on each side that has a track.
+    /// The stops of a train of this length in the middle of a platform, on each side that has a track. Where the track is beside
+    /// only a part of the platform, as near the middle as it can stand there.
     pub(super) fn along(network: &TrackNetwork, platform: &Platform, train_length: f32) -> Vec<Self> {
+        /// Metres from one place to the next that is tried.
+        const STEP: f32 = 10.0;
         let middle = platform.length() / 2.0;
-        [false, true]
-            .into_iter()
-            .filter_map(|is_far| edge_at(network, platform, is_far, middle, train_length))
-            .collect()
+        let room = ((platform.length() - train_length) / 2.0).max(0.0);
+        let steps = (room / STEP) as i32;
+        let places = || iter::once(0).chain((1..=steps).flat_map(|i| [i, -i])).map(|i| middle + i as f32 * STEP);
+        let stops_on = |is_far: bool| {
+            let at = |middle: f32| edge_at(network, platform, is_far, middle, train_length);
+            places().filter_map(at).find(|there| there.stops.len() == 2).or_else(|| at(middle))
+        };
+        [false, true].into_iter().filter_map(stops_on).collect()
     }
 }
 

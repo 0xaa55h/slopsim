@@ -1,9 +1,10 @@
 use super::dispatcher::{end_trip, stops};
 use super::driver::Progress;
+use super::engine_change::WORK;
 use super::train::SwitchLimit;
 use super::{
-    Car, Categories, Destination, GameTime, Order, Run, Stance, StopPoint, Timetable, Train, TrainStep, Trip, TripKind,
-    TripPlan, Vehicle, vehicle_named,
+    Car, Categories, Destination, GameTime, Order, Passage, PassedStop, Run, Stance, StopPoint, Timetable, Train,
+    TrainStep, Trip, TripKind, TripPlan, Vehicle, vehicle_named,
 };
 use crate::math::{Vec2, normalized, sum};
 use crate::signals::{Fouled, Interlocking, NamedPlace, TrackSignal};
@@ -28,6 +29,11 @@ pub struct SavedFleet {
     pub time: Option<GameTime>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timetables: Vec<Timetable>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub appeared: BTreeMap<i32, i64>,
+    /// When trains came and went within the last day.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passages: Vec<Passage>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -68,6 +74,8 @@ pub struct SavedTrain {
     pub category: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<Run>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_spare: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -132,6 +140,10 @@ pub struct Fleet {
     trains: BTreeMap<i32, Train>,
     pub(super) categories: Categories,
     pub(super) timetables: BTreeMap<i32, Timetable>,
+    /// The last turn of each timetable for which a train has appeared beyond the map.
+    pub(super) appeared: BTreeMap<i32, i64>,
+    /// The stops that trains have made, by their timetable and its turn.
+    pub(super) passages: BTreeMap<(i32, i64), Vec<PassedStop>>,
     time: GameTime,
     next_id: i32,
     next_car: i32,
@@ -152,6 +164,8 @@ impl Fleet {
             trains: BTreeMap::new(),
             categories: Categories::default(),
             timetables: BTreeMap::new(),
+            appeared: BTreeMap::new(),
+            passages: BTreeMap::new(),
             time: GameTime::default(),
             next_id: 1,
             next_car: 1,
@@ -267,6 +281,7 @@ impl Fleet {
             orders: t.orders.clone(),
             category: t.category,
             run: t.run.clone(),
+            is_spare: t.is_spare,
         };
         SavedFleet {
             trains: self.trains.values().map(saved).collect(),
@@ -275,6 +290,12 @@ impl Fleet {
             categories: Some(&self.categories).filter(|list| **list != Categories::default()).cloned(),
             time: Some(self.time).filter(|time| *time != GameTime::default()),
             timetables: self.timetables.values().cloned().collect(),
+            appeared: self.appeared.clone(),
+            passages: self
+                .passages
+                .iter()
+                .map(|(&(timetable, turn), stops)| Passage { timetable, turn, stops: stops.clone() })
+                .collect(),
         }
     }
 
@@ -291,6 +312,8 @@ impl Fleet {
         self.categories = saved.categories.unwrap_or_default();
         self.time = saved.time.unwrap_or_default();
         self.timetables = saved.timetables.into_iter().map(|timetable| (timetable.id, timetable)).collect();
+        self.appeared = saved.appeared;
+        self.passages = saved.passages.into_iter().map(|own| ((own.timetable, own.turn), own.stops)).collect();
         for known in saved.trains {
             let car = |c: SavedCar| Car {
                 id: c.id,
@@ -331,6 +354,7 @@ impl Fleet {
             train.switches = known.limits.iter().map(|l| SwitchLimit { speed: l.speed, end: l.end }).collect();
             train.trip = trip;
             train.orders = known.orders;
+            train.is_spare = known.is_spare;
             train.run = known.run.filter(|run| self.timetables.contains_key(&run.timetable));
             train.category = known.category.filter(|id| self.categories.get(*id).is_some());
             self.trains.insert(train.id, train);
@@ -457,6 +481,20 @@ impl Fleet {
         Ok(other_id)
     }
 
+    /// Takes the locomotive off a standing train, before the vehicle with this index or up to it. The coaches stay the train it
+    /// was. Returns the locomotive's number, or why it cannot be done.
+    pub(super) fn take_engine_off(&mut self, id: i32, before: usize) -> Result<i32, &'static str> {
+        let other = self.uncouple(id, before)?;
+        let mut parts = [id, other].map(|part| self.trains.remove(&part).expect("they were parted a moment ago"));
+        let [engine, coaches] = &mut parts;
+        (engine.id, coaches.id) = (other, id);
+        (coaches.run, coaches.category) = (engine.run.take(), engine.category.take());
+        engine.is_spare = true;
+        self.trains.extend(parts.map(|part| (part.id, part)));
+        self.report();
+        Ok(other)
+    }
+
     /// A trip to the nearer end of a standing train, or why the two cannot be joined.
     pub fn plan_coupling(&self, id: i32, other_id: i32) -> TripPlan {
         self.plan_coupling_from(&self.trains[&id], &HashSet::new(), other_id)
@@ -480,7 +518,33 @@ impl Fleet {
     }
 
     pub(super) fn plan_coupling_from(&self, train: &Train, used: &HashSet<i32>, other_id: i32) -> TripPlan {
-        let destination = self.ends_of(other_id);
+        self.plan_coupling_to(train, used, other_id, self.ends_of(other_id))
+    }
+
+    /// The same for one that has been told which end to go to.
+    pub(super) fn plan_coupling_again(
+        &self,
+        train: &Train,
+        used: &HashSet<i32>,
+        other_id: i32,
+        known: &Destination,
+    ) -> TripPlan {
+        let mut destination = self.ends_of(other_id);
+        if let [end] = known.stops[..]
+            && destination.stops.iter().any(|stop| stop.travel == end.travel)
+        {
+            destination.stops.retain(|stop| stop.travel == end.travel);
+        }
+        self.plan_coupling_to(train, used, other_id, destination)
+    }
+
+    fn plan_coupling_to(
+        &self,
+        train: &Train,
+        used: &HashSet<i32>,
+        other_id: i32,
+        destination: Destination,
+    ) -> TripPlan {
         let Some(other) = self.trains.get(&other_id) else {
             return TripPlan::refused(destination, "Vozy už tam nestojí".into());
         };
@@ -494,7 +558,8 @@ impl Fleet {
         TripPlan::refused(destination, problem)
     }
 
-    /// Joins a train to the one whose end it has reached. The one that came keeps its number.
+    /// Joins a train to the one whose end it has reached. The one that came keeps its number, unless it is the locomotive that
+    /// coaches with a timetable have waited for.
     fn couple(&mut self, id: i32, other_id: i32) {
         let mut train = self.trains.remove(&id).expect("it has just arrived");
         let other = self.trains.remove(&other_id).expect("trips to trains that are gone are abandoned");
@@ -524,10 +589,21 @@ impl Fleet {
         );
         self.trim_tail(&mut train);
         self.settle(&mut train);
-        self.trains.insert(id, train);
+        train.is_spare = false;
+        let takes_over = train.run.is_none() && other.run.is_some() && !other.is_powered();
+        if takes_over {
+            (train.id, train.run, train.category) = (other_id, other.run, other.category);
+            if let Some(run) = &mut train.run {
+                run.again_at = self.time.seconds() + WORK;
+            }
+        }
+        self.trains.insert(train.id, train);
         self.abandon(other_id);
         self.report();
         self.recouplings += 1;
+        if takes_over {
+            self.plan_legs(other_id);
+        }
     }
 
     /// Ends the trips of trains that were to be coupled to this one.
@@ -604,7 +680,9 @@ impl Fleet {
 
     fn follow_plan(&mut self, id: i32, plan: TripPlan) -> TripPlan {
         if plan.is_valid() {
-            self.train_mut(id).orders.clear();
+            let train = self.train_mut(id);
+            train.orders.clear();
+            train.is_spare = false;
             self.set_out(id, &plan);
             self.put_aside(id);
         }
@@ -646,7 +724,7 @@ impl Fleet {
         }
     }
 
-    fn end(&mut self, id: i32, notice: Option<String>) {
+    pub(super) fn end(&mut self, id: i32, notice: Option<String>) {
         if let Some(train) = self.trains.get_mut(&id) {
             end_trip(&mut self.control, train, notice);
         }
@@ -885,6 +963,11 @@ impl Fleet {
         Place { point: curve.point_at(at), heading: curve.heading_at(at) + turned, segment_id: travel.segment_id }
     }
 
+    /// A train as it would stand somewhere, without putting it there.
+    pub(super) fn stand(&self, middle: TrackPosition, vehicles: &[Vehicle]) -> Option<Train> {
+        self.assemble(0, middle, true, vehicles)
+    }
+
     /// Lays a train out along the track as the switches lie. None if the track ends under it.
     fn assemble(&self, id: i32, middle: TrackPosition, forward: bool, vehicles: &[Vehicle]) -> Option<Train> {
         let cars = vehicles.iter().map(|vehicle| Car { id: 0, vehicle, is_turned: false }).collect();
@@ -983,7 +1066,7 @@ impl Fleet {
     }
 
     /// What nothing can pass because the train stands on the other leg of a switch, too close to it.
-    fn fouled_by(&self, train: &Train) -> Vec<Fouled> {
+    pub(super) fn fouled_by(&self, train: &Train) -> Vec<Fouled> {
         let mut fouled = Vec::new();
         for (i, step) in train.steps.iter().enumerate() {
             let behind = if i == 0 { self.tail_of(train).max(0.0) } else { 0.0 };

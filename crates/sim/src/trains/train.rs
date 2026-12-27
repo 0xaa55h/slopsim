@@ -185,6 +185,8 @@ pub struct Train {
     pub(super) category: Option<i32>,
     /// How far it has got with its timetable, if it has one.
     pub(super) run: Option<Run>,
+    /// A locomotive without a train of its own. It waits in a station for one that changes its locomotive.
+    pub(super) is_spare: bool,
     pub(super) driven: f32,
     pub(super) driving_time: f32,
     pub(super) notice: Option<String>,
@@ -309,6 +311,11 @@ impl Train {
     /// The points it goes to after its trip.
     pub fn orders(&self) -> &[Order] {
         &self.orders
+    }
+
+    /// Whether it waits aside: a locomotive for a train that is to take it on, or a train for its next departure.
+    pub fn is_spare(&self) -> bool {
+        self.is_spare
     }
 
     /// The category the player has given it.

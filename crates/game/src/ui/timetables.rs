@@ -96,6 +96,11 @@ impl TimetablesWindow {
             if Button::text("AddTimetable", "Nový jízdní řád").show(ui).clicked() {
                 wishes.push(Wish::AddTimetable);
             }
+            let graph =
+                Button::text("ShowGraph", "Grafikon").tooltip("Kdy je který vlak kde, podle řádu a ve skutečnosti");
+            if graph.show(ui).clicked() {
+                wishes.push(Wish::ToggleGraph);
+            }
             let button = Button::text("ShowCategories", "Priority").tooltip("Kterým vlakům dávají ostatní přednost");
             if button.show(ui).clicked() {
                 wishes.push(Wish::ToggleCategories);
@@ -136,6 +141,9 @@ impl TimetablesWindow {
                 note(ui, &format!("Zpátky jede v {leaves}, ve stanici {name} je v {ends}"));
             }
             note(ui, &count_trains(fleet, timetable));
+            if let Some(next) = timetable.next.and_then(|next| fleet.timetables().get(&next)) {
+                note(ui, &format!("Z poslední stanice jede dál jako {}", fleet.name_of_timetable(next)));
+            }
         }
         show_trains(ui, fleet, timetable, wishes);
         row(ui, 2.0, ROW_HEIGHT, |ui| {
@@ -275,6 +283,18 @@ impl TimetablesWindow {
                 action = Some((i, false));
             }
         });
+        if let Some(engine) = call.engine {
+            row(ui, 2.0, 18.0, |ui| {
+                let (_, rect) = ui.allocate_space(vec2(WIDTH - 60.0, 18.0));
+                let text = format!("odsud s lokomotivou {}", engine.vehicle().class);
+                write(ui, rect, Align2::LEFT_CENTER, &text, small_font(), MUTED);
+                let key = format!("KeepEngine{i}");
+                let tooltip = "Neměnit tu lokomotivu";
+                if Button::icon(&key, pictures.icon("remove"), 18.0, tooltip).icon_size(10.0).show(ui).clicked() {
+                    timetable.calls[i].engine = None;
+                }
+            });
+        }
         action
     }
 
@@ -302,6 +322,8 @@ impl TimetablesWindow {
             let stations = fleet.network().stations().values();
             let served = stations.filter(|station| fleet.control().station(station.id).is_some());
             let mut all: Vec<(i32, &str)> = served.map(|station| (station.id, station.name.as_str())).collect();
+            let beyond = fleet.control().stations().iter().filter(|station| station.is_beyond);
+            all.extend(beyond.map(|station| (station.id, station.shown_name())));
             all.sort_by_key(|(_, name)| *name);
             if all.is_empty() {
                 note(ui, "Žádná stanice s nástupištěm nebo budovou na mapě není.");
@@ -334,7 +356,7 @@ fn read_number(text: &str) -> Option<i32> {
 }
 
 fn name_of(fleet: &Fleet, station: i32) -> &str {
-    fleet.network().stations().get(&station).map_or("Zrušená stanice", |station| &station.name)
+    fleet.station_named(station).unwrap_or("Zrušená stanice")
 }
 
 /// The numbers of its platforms, the smallest first.
@@ -349,6 +371,9 @@ fn platforms_of(fleet: &Fleet, station: i32) -> Vec<i32> {
 /// Czech has another form for two to four, and one for more.
 fn count_trains(fleet: &Fleet, timetable: &Timetable) -> String {
     let there = fleet.trains_of(timetable.id).count();
+    if !timetable.vehicles.is_empty() {
+        return format!("Vlaky samy přijíždějí z tunelu, teď jich jede: {there}");
+    }
     let needed = timetable.trains_needed();
     format!("Potřebných vlaků: {needed}, přidělených: {there}")
 }
@@ -369,9 +394,17 @@ fn show_row(ui: &mut Ui, fleet: &Fleet, timetable: &Timetable) -> bool {
 
     let (state, color) = match timetable.find_problem() {
         Some(_) => ("Není hotový".to_owned(), WAITING),
+        None if !timetable.vehicles.is_empty() => match fleet.trains_of(timetable.id).count() {
+            0 => ("Přijede tunelem".to_owned(), MUTED),
+            there => (format!("Vlaků: {there}"), GOING),
+        },
         None => {
             let (there, needed) = (fleet.trains_of(timetable.id).count(), timetable.trains_needed());
-            (format!("Vlaků: {there} z {needed}"), if there == 0 { STANDING } else { GOING })
+            let before = fleet.timetables().values().find(|other| other.next == Some(timetable.id));
+            match before.filter(|_| there == 0) {
+                Some(before) => (format!("Naváže na {}", fleet.name_of_timetable(before)), MUTED),
+                None => (format!("Vlaků: {there} z {needed}"), if there == 0 { STANDING } else { GOING }),
+            }
         }
     };
     let color = if is_light { INK } else { color };

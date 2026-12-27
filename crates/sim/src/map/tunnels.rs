@@ -2,21 +2,34 @@ use super::Map;
 use crate::math::{Rect, Vec2, direction, right_of};
 use crate::random::SeededRandom;
 use crate::tracks::TrackCurve;
+use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI};
 
-/// A double-track tunnel at the map's edge.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A tunnel at the map's edge.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 pub struct Tunnel {
     pub portal: Vec2,
     /// Points out of it, into the map.
     pub heading: f32,
+    /// From its middle to its walls.
+    pub half_width: f32,
+    /// From the portal back to the map's edge, in its middle.
+    pub length: f32,
+    /// How much further that is for every metre to the right, as the edge may run aslant.
+    pub slant: f32,
 }
 
 impl Tunnel {
     pub const TRACK_SPACING: f32 = 5.0;
-    /// From the map's edge to the portal.
+    /// From the map's edge to the portal, at the least.
     pub const HILL_LENGTH: f32 = 40.0;
-    pub const HILL_HALF_WIDTH: f32 = 20.0;
+    /// Of one with two tracks.
+    pub const HALF_WIDTH: f32 = 5.8;
+    /// From its walls to the foot of the hill.
+    pub const HILL_BESIDE: f32 = 14.2;
+    /// From the middle of a track to the wall.
+    pub const TRACK_TO_WALL: f32 = Self::HALF_WIDTH - Self::TRACK_SPACING / 2.0;
     const TRACK_INSIDE: f32 = 15.0;
     pub(super) const TRACK_OUTSIDE: f32 = 30.0;
 
@@ -31,10 +44,11 @@ impl Tunnel {
 
     /// The ground the hill stands on.
     pub fn hill(&self) -> Rect {
-        let back = self.portal - direction(self.heading) * Self::HILL_LENGTH;
-        let side = right_of(self.heading) * Self::HILL_HALF_WIDTH;
-        Rect { position: back - side, size: Vec2::ZERO }
-            .expand(back + side)
+        let beside = self.half_width + Self::HILL_BESIDE;
+        let side = right_of(self.heading) * beside;
+        let back = |right: f32| self.portal - direction(self.heading) * (self.length + self.slant * right);
+        Rect { position: back(-beside) - side, size: Vec2::ZERO }
+            .expand(back(beside) + side)
             .expand(self.portal - side)
             .expand(self.portal + side)
     }
@@ -52,6 +66,12 @@ pub(super) fn generate_tunnels(map: &Map) -> [Tunnel; 2] {
     let first = if is_north_south { FRAC_PI_2 } else { 0.0 };
     [first, first + PI].map(|heading| {
         let sideways = ((random.sample() as f32 * 2.0 - 1.0) * MAX_SIDEWAYS * map.half_size()).round_ties_even();
-        Tunnel { portal: direction(heading) * -distance + right_of(heading) * sideways, heading }
+        Tunnel {
+            portal: direction(heading) * -distance + right_of(heading) * sideways,
+            heading,
+            half_width: Tunnel::HALF_WIDTH,
+            length: Tunnel::HILL_LENGTH,
+            slant: 0.0,
+        }
     })
 }

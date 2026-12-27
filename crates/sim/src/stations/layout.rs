@@ -22,6 +22,8 @@ pub struct StationLayout {
     /// None until somebody names it, or builds a platform.
     pub name: Option<String>,
     pub is_stop: bool,
+    /// It lies off the map, behind a tunnel. Trains appear and vanish in it.
+    pub is_beyond: bool,
     /// Entry signals, by their numbers.
     pub entries: Vec<i32>,
     pub segments: BTreeSet<i32>,
@@ -176,6 +178,7 @@ impl Maker<'_> {
             id,
             name,
             is_stop: entries.is_empty(),
+            is_beyond: super::beyond::is_beyond(network, &entries),
             tracks: self.tracks_of(&chains, &platforms),
             length: if list.is_empty() { 0.0 } else { to - from },
             switches: nodes.iter().filter(is_switch).count(),
@@ -215,7 +218,14 @@ impl Maker<'_> {
                 }
                 left -= curve.length;
             }
-            let beside = platforms.iter().filter(|id| self.under[id].iter().any(|s| track.segments.contains(s)));
+            // Those between two tracks have an edge along both.
+            let is_at_edge = |id: &i32| {
+                let platform = &network.platforms()[id];
+                points_of(network, &track.segments).any(|point| platform.is_beside(point))
+            };
+            let beside = platforms
+                .iter()
+                .filter(|id| self.under[id].iter().any(|s| track.segments.contains(s)) || is_at_edge(id));
             track.platforms = beside.map(|id| network.platforms()[id].number).collect();
             track.platforms.sort_unstable();
             track.platforms.dedup();
@@ -227,6 +237,15 @@ impl Maker<'_> {
         });
         tracks
     }
+}
+
+/// Places along track, not far from each other.
+fn points_of<'a>(network: &'a TrackNetwork, segments: &'a [i32]) -> impl Iterator<Item = Vec2> + 'a {
+    const STEP: f32 = 20.0;
+    segments.iter().map(|id| network.curve(*id)).flat_map(|curve| {
+        let steps = (curve.length / STEP).ceil().max(1.0) as i32;
+        (0..steps).map(move |i| curve.point_at(curve.length * (i as f32 + 0.5) / steps as f32))
+    })
 }
 
 /// The segments beside every platform, in the order it is walked along.

@@ -56,8 +56,11 @@ fn masts_and_far_sides_follow_every_edit() {
 
 #[test]
 fn a_survey_finds_the_same_names() {
-    let mut fleet = brno();
-    let known = brno();
+    let [mut fleet, mut known] = [brno(), brno()];
+    // Its trains have asked for the stations already. Here all is to be forgotten again.
+    for fleet in [&mut fleet, &mut known] {
+        fleet.edit(|n| lay(n, -2500.0, 100.0, Catenary::None));
+    }
     let findings = fleet.control().survey().expect("nothing is known yet").run();
     fleet.control().learn(findings);
     assert!(fleet.control().survey().is_none());

@@ -85,7 +85,7 @@ impl Fleet {
             .collect();
 
         let last = players.len() - 1;
-        if players.iter().any(|player| !player.onward.is_empty()) {
+        if players.iter().any(|player| !player.onward.is_empty() || self.is_leaving_map(player.train)) {
             // There is more to come after these trips, and those that go on by a timetable do not stay in the way.
             let mut later = players.clone();
             later[last] = self.player(own, to);
@@ -189,7 +189,7 @@ impl Fleet {
             };
             let player = players.remove(i);
             arrived.insert((player.train.id, player.onward.len()));
-            if player.onward.is_empty() && legs_of(player.train).is_empty() {
+            if player.onward.is_empty() && legs_of(player.train).is_empty() && !self.is_leaving_map(player.train) {
                 fixed.extend(under);
             } else {
                 // By its timetable it goes on, though it may not be known yet when and how.

@@ -1,8 +1,7 @@
 use super::nearby::{SegmentSquares, Surroundings};
 use super::path_finder::{self, Distances, Question, TrackPath};
 use super::{TrackCurve, TrackEquipment, TrackGuide};
-use crate::map::Map;
-use crate::map::{Cell, Plant, cell_of};
+use crate::map::{Cell, Map, Plant, Tunnel, cell_of};
 use crate::math::{Rect, Vec2, min_by_key};
 use crate::signals::{NamedPlace, SignalType, TrackSignal};
 use crate::stations::{Crosswalk, NamedStation, Platform, StationBuilding, next_station_name};
@@ -159,6 +158,8 @@ pub struct SavedNetwork {
     /// Of stations without a platform or a building.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub station_names: Vec<NamedPlace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tunnels: Vec<Tunnel>,
 }
 
 /// What happened to a network, for those who keep something about it.
@@ -187,6 +188,7 @@ struct State {
     signal_names: OrdMap<i32, String>,
     track_names: Vec<NamedPlace>,
     station_names: Vec<NamedPlace>,
+    tunnels: Vec<Tunnel>,
 }
 
 impl State {
@@ -357,6 +359,16 @@ impl TrackNetwork {
         &self.state.station_names
     }
 
+    /// Those that lines of real places leave the map through. The map may have others of its own.
+    pub fn tunnels(&self) -> &[Tunnel] {
+        &self.state.tunnels
+    }
+
+    /// Whether a segment lies off the map, where nobody sees it.
+    pub fn is_beyond(&self, segment: &TrackSegment) -> bool {
+        !self.map.has(segment.curve.point_at(segment.curve.length / 2.0), 0.0)
+    }
+
     pub fn segment(&self, id: i32) -> &TrackSegment {
         &self.state.segments[&id]
     }
@@ -383,6 +395,27 @@ impl TrackNetwork {
 
     pub fn add_obstacle(&mut self, area: Rect) {
         self.obstacles.push(area);
+    }
+
+    fn add_hill(&mut self, hill: Rect) {
+        if !self.obstacles.contains(&hill) {
+            self.obstacles.push(hill);
+        }
+    }
+
+    pub(crate) fn add_tunnel(&mut self, tunnel: Tunnel) {
+        self.state_mut().tunnels.push(tunnel);
+        self.add_hill(tunnel.hill());
+        self.announce();
+    }
+
+    /// Makes track a part of the map, so that the player cannot remove it.
+    pub(crate) fn fix(&mut self, segments: &[i32]) {
+        let state = self.state_mut();
+        for id in segments {
+            state.segments[id].fixed = true;
+        }
+        self.announce();
     }
 
     /// Adds track that belongs to the map. It cannot be undone or removed.
@@ -412,6 +445,7 @@ impl TrackNetwork {
             signal_names: names.map(|(id, name)| (*id, name.clone())).collect(),
             track_names: state.track_names.clone(),
             station_names: state.station_names.clone(),
+            tunnels: state.tunnels.clone(),
         }
     }
 
@@ -434,7 +468,11 @@ impl TrackNetwork {
             signal_names: saved.signal_names.into_iter().collect(),
             track_names: saved.track_names,
             station_names: saved.station_names,
+            tunnels: saved.tunnels,
         };
+        for hill in self.state.tunnels.iter().map(Tunnel::hill).collect::<Vec<_>>() {
+            self.add_hill(hill);
+        }
         self.last_id = saved.next_id - 1;
         self.announce();
     }
@@ -611,7 +649,8 @@ impl TrackNetwork {
         for node in self.state.nodes.values() {
             let ahead = self.segments_on_side(node, true);
             let behind = self.segments_on_side(node, false);
-            if ahead.is_empty() == behind.is_empty() || self.obstacles.iter().any(|o| o.contains(node.position)) {
+            let is_out = !self.map.has(node.position, 0.0) || self.obstacles.iter().any(|o| o.contains(node.position));
+            if ahead.is_empty() == behind.is_empty() || is_out {
                 continue;
             }
             let last = ahead.first().or(behind.first()).expect("one side has track");

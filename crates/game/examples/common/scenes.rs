@@ -132,6 +132,38 @@ pub fn all() -> Vec<Scene> {
                 film("jihlava_near_north", [-170.0, 16.0, -740.0], [-120.0, 0.0, -560.0], 55.0),
             ],
         },
+        Scene {
+            railway: || begin("Brno"),
+            props: none,
+            views: vec![
+                above("brno_north", 1340.0, -3000.0, 220.0, 0),
+                above("brno_south", -1058.0, 3010.0, 220.0, 0),
+                film("brno_near_north", [1250.0, 14.0, -2925.0], [1335.0, 2.0, -3010.0], 55.0),
+                film("brno_near_south", [-1062.0, 12.0, 2930.0], [-1055.0, 2.0, 3020.0], 55.0),
+            ],
+        },
+        Scene {
+            railway: change_of_engines,
+            props: none,
+            views: vec![
+                above("engine_change", 510.0, -870.0, 160.0, 0),
+                above("engine_change_town", -650.0, 600.0, 160.0, 0),
+                film("engine_change_near", [535.0, 5.0, -800.0], [508.0, 2.0, -865.0], 50.0),
+            ],
+        },
+        Scene {
+            railway: train_from_tunnel,
+            props: none,
+            views: vec![
+                above("beyond_north", 240.0, -1990.0, 130.0, 0),
+                above("beyond_east", 1990.0, 278.0, 130.0, 0),
+                above("beyond_west", -1990.0, -98.0, 130.0, 0),
+                above("beyond_corner", 240.0, -2048.0, 700.0, 0),
+                film("beyond_near_north", [252.0, 4.0, -1950.0], [240.0, 3.0, -2008.0], 55.0),
+                film("beyond_near_behind", [200.0, 30.0, -1960.0], [240.0, 2.0, -2030.0], 55.0),
+                film("beyond_near_east", [1940.0, 4.0, 270.0], [1990.0, 3.0, 278.0], 55.0),
+            ],
+        },
     ];
     scenes.extend(trains::all());
     scenes
@@ -181,6 +213,28 @@ pub fn flat(name: &'static str, middle: [f32; 3], distance: f32, width: f32) -> 
 /// The height of the view after so many turns of the wheel.
 pub fn zoomed(steps: i32) -> f32 {
     90.0 * 1.15f32.powi(steps)
+}
+
+fn begin(scenario: &str) -> Railway {
+    game::scenarios::SCENARIOS.iter().find(|own| own.name == scenario).expect("it is there").begin().0
+}
+
+/// The express has just come out of the tunnel in the north of the scenario with both stations of Jihlava.
+fn train_from_tunnel() -> Railway {
+    both_of_jihlava_at(8 * 3600 + 18 * 60 + 5)
+}
+
+/// The locomotive that has brought an express has gone, and the one that takes it on comes to the coaches.
+fn change_of_engines() -> Railway {
+    both_of_jihlava_at(6 * 3600 + 21 * 60)
+}
+
+fn both_of_jihlava_at(seconds: i64) -> Railway {
+    let mut railway = begin("Jihlava – obě nádraží");
+    while railway.fleet.time().seconds() < seconds {
+        railway.fleet.advance(0.1);
+    }
+    railway
 }
 
 /// The main station of Jihlava with its trains.

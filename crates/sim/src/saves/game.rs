@@ -174,6 +174,7 @@ impl SavedGame {
         self.fleet.categories.as_ref().is_none_or(|list| list.is_whole())
             && self.fleet.time.is_none_or(|time| time.is_whole())
             && are_unique(self.fleet.timetables.iter().map(|timetable| timetable.id))
+            && self.fleet.timetables.iter().flat_map(|own| &own.vehicles).all(|name| vehicle_named(name).is_some())
             && are_unique(trains.iter().map(|t| t.id))
             && are_unique(trains.iter().flat_map(|t| &t.cars).map(|c| c.id))
             && trains.iter().all(|t| {

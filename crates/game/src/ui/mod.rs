@@ -8,6 +8,7 @@ mod categories;
 mod consist;
 mod diagram;
 mod film;
+mod graph;
 mod info;
 mod menu;
 mod offers;
@@ -40,6 +41,7 @@ use bevy::window::{PrimaryWindow, RequestRedraw, WindowResizeConstraints};
 use bevy_egui::egui::{Context, Id, LayerId, Order, Rect, vec2};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 use catalogue::Catalogue;
+use graph::GraphWindow;
 use info::Info;
 use pictures::Pictures;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -90,6 +92,7 @@ pub struct Interface {
     is_choosing_category: bool,
     is_choosing_timetable: bool,
     timetables: TimetablesWindow,
+    graph: GraphWindow,
     /// The station whose large diagram is shown.
     diagram: Option<i32>,
     filter: usize,
@@ -143,6 +146,16 @@ impl Interface {
         self.is_list_of_categories_open = false;
     }
 
+    /// The train graph takes the place of the list, where its button is.
+    pub fn toggle_graph(&mut self) {
+        self.graph.is_open = !self.graph.is_open;
+        self.timetables.is_open = false;
+    }
+
+    pub fn is_graph_open(&self) -> bool {
+        self.graph.is_open
+    }
+
     /// The timetable that can be changed now.
     pub fn open_timetable(&self) -> Option<i32> {
         self.timetables.shown.filter(|_| self.timetables.is_open)
@@ -166,10 +179,11 @@ impl Interface {
             || self.is_list_of_stations_open
             || self.is_list_of_categories_open
             || self.timetables.is_open
+            || self.graph.is_open
             || self.diagram.is_some()
             || self.is_saving();
         (self.is_roster_open, self.is_list_of_stations_open, self.diagram, self.saves) = (false, false, None, None);
-        (self.is_list_of_categories_open, self.timetables.is_open) = (false, false);
+        (self.is_list_of_categories_open, self.timetables.is_open, self.graph.is_open) = (false, false, false);
         was_open
     }
 
@@ -295,6 +309,9 @@ fn draw(
         && categories::show_categories(ctx, &pictures, fleet, interface, &mut wanted)
     {
         interface.is_list_of_categories_open = false;
+    }
+    if interface.graph.is_open && interface.graph.show(ctx, &pictures, fleet, &mut wanted) {
+        interface.graph.is_open = false;
     }
     if interface.timetables.is_open {
         interface.timetables.show(ctx, &pictures, fleet, tools.collects_calls_for(), &mut wanted);
