@@ -1,4 +1,5 @@
 use super::nearby::{SegmentSquares, Surroundings};
+use super::path_finder::{self, Distances, Question, TrackPath};
 use super::{TrackCurve, TrackEquipment, TrackGuide};
 use crate::map::Map;
 use crate::map::{Cell, Plant, cell_of};
@@ -6,11 +7,11 @@ use crate::math::{Rect, Vec2, min_by_key};
 use crate::signals::{NamedPlace, SignalType, TrackSignal};
 use crate::stations::{Crosswalk, NamedStation, Platform, StationBuilding, next_station_name};
 use imbl::{OrdMap, OrdSet};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::f32::consts::PI;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A joint. Its heading splits it into two sides; trains pass from one side to the other.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -244,7 +245,18 @@ pub struct TrackNetwork {
     signals_at: OnceLock<FxHashMap<i32, Vec<TrackSignal>>>,
     squares: OnceLock<SegmentSquares>,
     ends: OnceLock<FxHashMap<TrackTravel, TravelEnd>>,
+    // All track that can be reached from somewhere without turning round.
+    reached: Mutex<FxHashMap<TrackTravel, Arc<FxHashSet<TrackTravel>>>>,
+    // Trains that wait ask for the same ways again and again.
+    ways: Mutex<FxHashMap<Question, Option<TrackPath>>>,
+    // How far it is from everywhere to where trains go.
+    distances: Mutex<FxHashMap<Vec<TrackTravel>, Arc<Distances>>>,
 }
+
+/// From so many places at once it is remembered what can be reached.
+const MOST_REACHED: usize = 128;
+/// So many ways are remembered.
+const MOST_WAYS: usize = 2048;
 
 /// What a train finds at the end of a segment.
 struct TravelEnd {
@@ -252,6 +264,8 @@ struct TravelEnd {
     /// On which side of the joint it goes on.
     ahead: bool,
     onward: Vec<TrackTravel>,
+    /// Of the segment.
+    length: f32,
 }
 
 impl TrackNetwork {
@@ -484,6 +498,76 @@ impl TrackNetwork {
         self.end_of(travel).onward.clone()
     }
 
+    /// The same without a copy, and the length of the segment.
+    pub(super) fn onward(&self, travel: TrackTravel) -> (&[TrackTravel], f32) {
+        let end = self.end_of(travel);
+        (&end.onward, end.length)
+    }
+
+    /// Whether a train could get from one place to any of the others without turning round, whatever stands in its way.
+    /// Quick if it is asked again for the same place.
+    pub fn leads_to(&self, from: TrackTravel, goals: &[TrackTravel]) -> bool {
+        let mut known = self.reached.lock().expect("never poisoned");
+        if known.len() >= MOST_REACHED && !known.contains_key(&from) {
+            known.clear();
+        }
+        let reached = Arc::clone(known.entry(from).or_insert_with(|| Arc::new(self.all_beyond(from))));
+        drop(known);
+        goals.iter().any(|goal| reached.contains(goal))
+    }
+
+    /// The shortest way, if there is any. Quick if the same has been asked for since the track was changed.
+    pub fn shortest_way(&self, question: Question) -> Option<TrackPath> {
+        if !self.leads_to(question.from, &question.goals) {
+            return None;
+        }
+        if let Some(way) = self.ways.lock().expect("never poisoned").get(&question) {
+            return way.clone();
+        }
+        let way = question.answer(self);
+        let mut ways = self.ways.lock().expect("never poisoned");
+        if ways.len() >= MOST_WAYS {
+            ways.clear();
+        }
+        ways.insert(question, way.clone());
+        way
+    }
+
+    /// Metres from everywhere to the nearest of some places. Quick if it is asked again for the same ones.
+    pub fn distances_to(&self, goals: &[TrackTravel]) -> Arc<Distances> {
+        if let Some(known) = self.distances.lock().expect("never poisoned").get(goals) {
+            return Arc::clone(known);
+        }
+        let found = Arc::new(path_finder::distances_to(self, goals));
+        let mut distances = self.distances.lock().expect("never poisoned");
+        if distances.len() >= MOST_REACHED {
+            distances.clear();
+        }
+        distances.insert(goals.to_vec(), Arc::clone(&found));
+        found
+    }
+
+    fn all_beyond(&self, from: TrackTravel) -> FxHashSet<TrackTravel> {
+        let mut reached = FxHashSet::from_iter([from]);
+        let mut open = vec![from];
+        while let Some(travel) = open.pop() {
+            open.extend(self.onward(travel).0.iter().copied().filter(|next| reached.insert(*next)));
+        }
+        reached
+    }
+
+    /// The same track once more, to look at while this one changes. It shares what it consists of.
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            map: self.map,
+            state: self.state.clone(),
+            obstacles: self.obstacles.clone(),
+            last_id: self.last_id,
+            revision: self.revision,
+            ..Self::default()
+        }
+    }
+
     fn end_of(&self, travel: TrackTravel) -> &TravelEnd {
         let ends = self.ends.get_or_init(|| {
             let mut ends = FxHashMap::default();
@@ -494,7 +578,8 @@ impl TrackNetwork {
                     for forward in [true, false].into_iter().filter(|forward| segment.node_at(*forward) == node.id) {
                         let travel = TrackTravel::new(segment.id, forward);
                         let ahead = is_ahead(node, self.heading_at_end(travel));
-                        ends.insert(travel, TravelEnd { node: node.id, ahead, onward: sides[ahead as usize].clone() });
+                        let onward = sides[ahead as usize].clone();
+                        ends.insert(travel, TravelEnd { node: node.id, ahead, onward, length: segment.curve.length });
                     }
                 }
             }
@@ -931,6 +1016,9 @@ impl TrackNetwork {
         self.signals_at.take();
         self.squares.take();
         self.ends.take();
+        self.reached.get_mut().expect("never poisoned").clear();
+        self.ways.get_mut().expect("never poisoned").clear();
+        self.distances.get_mut().expect("never poisoned").clear();
         &mut self.state
     }
 

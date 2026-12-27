@@ -13,6 +13,7 @@ pub mod model;
 pub mod model_builder;
 mod mouse;
 pub mod paint;
+mod parallel;
 pub mod railway;
 mod redraw;
 mod repeated;
@@ -81,7 +82,8 @@ impl Plugin for GamePlugin {
             ))
             .add_systems(
                 PostUpdate,
-                detail::show_details.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
+                (detail::show_details, detail::simplify)
+                    .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
             );
         use_few_threads(app);
     }

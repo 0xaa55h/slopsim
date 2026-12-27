@@ -5,6 +5,7 @@ use crate::signals::{SignalType, TrackSignal};
 use crate::tracks::TrackTravel;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::slice;
 
 /// Metres past a switch or a signal at which a train has cleared it.
 const PAST: f32 = 1.0;
@@ -220,7 +221,7 @@ impl Fleet {
             along += self.length_of(pair[0].travel);
             let back = pair[1].travel.reversed();
             if network.continuations(back).len() < 2
-                || self.search([back], |t| self.is_goal(t, destination), |_| false).is_none()
+                || self.search_goal([back], slice::from_ref(destination), |_| false, f32::INFINITY).is_none()
             {
                 continue;
             }

@@ -6,9 +6,10 @@ use super::{Destination, Fleet, Train, Trip, TripKind, TripPlan};
 use crate::math::sum;
 use crate::signals::limit_signs::{borders, is_on_line};
 use crate::signals::{Interlocking, Route, RouteId, RouteUse, SignalType, TrackSignal};
-use crate::tracks::path_finder::{self, TrackPath};
+use crate::tracks::path_finder::{self, Question, TrackPath};
 use crate::tracks::{TrackNetwork, TrackTravel};
 use std::collections::HashSet;
+use std::slice;
 
 /// Routes are set this many metres before the train would have to brake for the signal.
 const FORESIGHT: f32 = 500.0;
@@ -169,11 +170,13 @@ impl Fleet {
     /// Why there is no way to a destination.
     fn explain(&self, train: &Train, destination: &Destination) -> TripPlan {
         let ahead = self.departure(train, false);
-        let backs = train.speed == 0.0 && self.find_track(train, ahead, destination, |_| false).is_none();
+        let backs = train.speed == 0.0 && self.find_shortest(train, ahead, destination, false).is_none();
         let departure = if backs { self.departure(train, true) } else { ahead };
-        let way = self
-            .find_track(train, departure, destination, |t| self.is_dark(train, t))
-            .or_else(|| self.find_track(train, departure, destination, |_| false));
+        let lit = || self.find_shortest(train, departure, destination, true);
+        let way = (!self.is_dark(train, departure.from))
+            .then(lit)
+            .flatten()
+            .or_else(|| self.find_shortest(train, departure, destination, false));
         let Some(way) = way else {
             return TripPlan::refused(destination.clone(), "Tam se vlak odsud nedostane".into());
         };
@@ -499,10 +502,11 @@ impl Fleet {
             path.extend(&route.path[..=goal]);
         } else {
             let end = route.path[route.path.len() - 1];
-            let onward = self.search(
+            let onward = self.search_goal(
                 self.network().continuations(end),
-                |t| self.is_goal(t, &trip.destination),
+                slice::from_ref(&trip.destination),
                 |t| self.is_dark(train, t),
+                f32::INFINITY,
             );
             let Some(onward) = onward else {
                 return false;
@@ -537,12 +541,13 @@ impl Fleet {
             if avoided.len() == before {
                 avoided.extend(leg.last().map(|t| t.segment_id));
             }
-            let found = self.search(
+            let found = self.search_goal(
                 self.network().continuations(kept[at]),
-                |t| self.is_goal(t, &trip.destination),
+                slice::from_ref(&trip.destination),
                 |t| avoided.contains(&t.segment_id) || self.is_dark(train, t),
+                longest,
             );
-            let Some(found) = found.filter(|f| f.length <= longest) else {
+            let Some(found) = found else {
                 return false;
             };
             let path = [kept, &found.travels].concat();
@@ -574,41 +579,76 @@ impl Fleet {
         // The leading end itself may be without a wire, if a locomotive pushes from behind.
         let is_avoided = |t: TrackTravel| t != departure.from && self.is_dark(train, t);
         let shortest = self
-            .find_track(train, departure, destination, is_avoided)
+            .find_shortest(train, departure, destination, true)
             .filter(works)
-            .or_else(|| self.find_track(train, departure, destination, |_| false).filter(works))?;
-        let free = self
-            .find_track(train, departure, destination, |t| self.is_taken(t.segment_id, own) || is_avoided(t))
-            .filter(works)
-            .filter(|free| free.length <= shortest.length * DETOUR_FACTOR + DETOUR_METRES);
-        Some(free.unwrap_or(shortest).travels)
+            .or_else(|| self.find_shortest(train, departure, destination, false).filter(works))?;
+        let taken = self.control().all_taken();
+        let is_taken = |id: &i32| !own.contains(id) && taken.contains(id);
+        // The shortest way is the best free one, too.
+        if !shortest.travels.iter().any(|t| is_taken(&t.segment_id) || is_avoided(*t)) {
+            return Some(shortest.travels);
+        }
+        let longest = shortest.length * DETOUR_FACTOR + DETOUR_METRES;
+        let is_blocked = |t: TrackTravel| is_taken(&t.segment_id) || is_avoided(t);
+        let goals = self.goals_from(train, departure, destination);
+        let free = path_finder::search_within(self.network(), &[departure.from], &goals, is_blocked, longest);
+        Some(free.filter(works).unwrap_or(shortest).travels)
     }
 
-    /// The shortest way along the track, with or without power.
-    fn find_track(
+    /// The shortest way along the track, with power all the way but for where it begins, or with or without.
+    fn find_shortest(
         &self,
         train: &Train,
         departure: Departure,
         destination: &Destination,
-        is_blocked: impl Fn(TrackTravel) -> bool,
+        needs_power: bool,
     ) -> Option<TrackPath> {
-        debug_assert!(train.is_on(departure.from.segment_id));
-        // A train standing a little too far is there all the same.
-        let is_end = |t: TrackTravel| {
-            self.stop_on(t, destination, train.length()).is_some_and(|stop| {
-                t != departure.from || stop > departure.passed - self.stop_before(t, train.length()) - 0.5
-            })
-        };
-        self.search([departure.from], is_end, is_blocked)
+        let wires = needs_power.then(|| self.usable_wires(train));
+        let goals = self.goals_from(train, departure, destination);
+        self.network().shortest_way(Question { from: departure.from, goals, wires })
     }
 
-    pub(super) fn search(
+    /// Every segment on which a way of a train to a destination may end.
+    fn goals_from(&self, train: &Train, departure: Departure, destination: &Destination) -> Vec<TrackTravel> {
+        debug_assert!(train.is_on(departure.from.segment_id));
+        let mut goals = self.ends_at(destination);
+        goals.retain(|t| {
+            self.stop_on(*t, destination, train.length()).is_some_and(|stop| {
+                // A train standing a little too far is there all the same.
+                *t != departure.from || stop > departure.passed - self.stop_before(*t, train.length()) - 0.5
+            })
+        });
+        goals
+    }
+
+    /// The shortest way to any of these destinations that is no longer than this.
+    pub(super) fn search_goal(
         &self,
         first: impl IntoIterator<Item = TrackTravel>,
-        is_goal: impl Fn(TrackTravel) -> bool,
+        destinations: &[Destination],
         is_blocked: impl Fn(TrackTravel) -> bool,
+        longest: f32,
     ) -> Option<TrackPath> {
-        path_finder::search(self.network(), first, is_goal, is_blocked, |t| self.length_of(t))
+        let network = self.network();
+        let mut goals: Vec<TrackTravel> =
+            destinations.iter().flat_map(|destination| self.ends_at(destination)).collect();
+        goals.retain(|t| destinations.iter().any(|destination| self.is_goal(*t, destination)));
+        let first: Vec<TrackTravel> = first.into_iter().collect();
+        path_finder::search_within(network, &first, &goals, is_blocked, longest)
+    }
+
+    /// Every segment that a way to a destination can end with. Not all of them have to do.
+    fn ends_at(&self, destination: &Destination) -> Vec<TrackTravel> {
+        if let Some(node) = destination.node_id {
+            let ways = self.network().segments_at(node).iter();
+            return ways
+                .flat_map(|segment| {
+                    let ends = [true, false].into_iter().filter(|forward| segment.node_at(*forward) == node);
+                    ends.map(|forward| TrackTravel::new(segment.id, forward))
+                })
+                .collect();
+        }
+        destination.stops.iter().flat_map(|stop| self.control().current(stop.travel)).collect()
     }
 
     /// Whether no locomotive of the train would work there, nor could it coast.

@@ -4,6 +4,7 @@ use crate::stations::{StationLayout, layout};
 use crate::tracks::planner::CLEARANCE;
 use crate::tracks::{Catenary, NetworkChange, TrackNetwork, TrackTravel, electrification, path_finder};
 use indexmap::IndexSet;
+use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
@@ -185,6 +186,24 @@ pub(crate) struct Fouled {
     pub by: i32,
 }
 
+/// The track as it is at one moment. To name everything on it takes longer than a frame may on a large map, so that can
+/// be done beside the game.
+pub struct Survey(TrackNetwork);
+
+/// What a survey has found out.
+pub struct Findings {
+    revision: u64,
+    names: Names,
+    stations: Vec<StationLayout>,
+}
+
+impl Survey {
+    pub fn run(self) -> Findings {
+        let names = Names::of(&self.0);
+        Findings { revision: self.0.revision(), stations: layout::all(&self.0, &names), names }
+    }
+}
+
 /// Keeps trains apart: sets and releases routes, holds switches, watches occupancy and
 /// decides what every signal shows. Has no visuals, so schedules can use it directly.
 ///
@@ -242,6 +261,20 @@ impl Interlocking {
     /// All stations and stops, by their names.
     pub fn stations(&self) -> &[StationLayout] {
         self.stations.get_or_init(|| layout::all(&self.network, self.names()))
+    }
+
+    /// What there is to find out about names and stations, or none if all of that is known.
+    pub fn survey(&self) -> Option<Survey> {
+        (self.names.get().is_none() || self.stations.get().is_none()).then(|| Survey(self.network.snapshot()))
+    }
+
+    /// Takes over what a survey of this track has found, unless the track has changed since then or somebody could not
+    /// wait for it.
+    pub fn learn(&self, findings: Findings) {
+        if findings.revision == self.network.revision() {
+            self.names.get_or_init(|| findings.names);
+            self.stations.get_or_init(|| findings.stations);
+        }
     }
 
     pub fn station(&self, id: i32) -> Option<&StationLayout> {
@@ -665,6 +698,13 @@ impl Interlocking {
     /// Whether anything keeps a route from being set over a segment.
     pub fn is_taken(&self, segment_id: i32) -> bool {
         self.is_locked(segment_id) || self.is_occupied(segment_id) || self.is_fouled(segment_id)
+    }
+
+    /// Every segment that is taken, to look at many of them.
+    pub(crate) fn all_taken(&self) -> FxHashSet<i32> {
+        let locked = self.routes.iter().flat_map(|route| &route.locked);
+        let fouled = self.fouled.values().flatten().map(|fouled| &fouled.segment_id);
+        locked.chain(fouled).chain(&self.occupied).chain(&self.standing).copied().collect()
     }
 
     /// Metres from a switch within which vehicles on a leg are in the way of the other leg. The leg is given as travel

@@ -12,11 +12,12 @@ use crate::tones::linear;
 use crate::tracks::overhead_model::{BEAM_BOTTOM, BEAM_DEPTH};
 use crate::tracks::{Ends, Overheads, TracksSystems, place, sweep};
 use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use bevy::window::RequestRedraw;
 use glam::Affine3A;
 use sim::math::{min_by_key, right_of};
 use sim::signals::{
-    ElectricSign, Interlocking, Lamp, LimitSign, SignalAspect, TrackSignal, electric_signs as signs_for,
+    ElectricSign, Findings, Interlocking, Lamp, LimitSign, SignalAspect, TrackSignal, electric_signs as signs_for,
     limit_signs as limits_for,
 };
 use sim::stations::{ground_height_at, room_at};
@@ -74,6 +75,35 @@ struct Shown {
     lettering: Option<Entity>,
 }
 
+/// To work out all names takes longer than a frame may on a large map, so it is done beside the game.
+#[derive(Default)]
+enum Naming {
+    #[default]
+    Done,
+    Due,
+    /// For this version of the track.
+    Asked(Version, Task<Findings>),
+}
+
+impl Naming {
+    /// Whether the names are known by now.
+    fn go_on(&mut self, version: Version, control: &Interlocking) -> bool {
+        if let Self::Asked(asked, task) = self
+            && *asked == version
+        {
+            let Some(findings) = block_on(poll_once(task)) else { return false };
+            control.learn(findings);
+        }
+        // Somebody may have been in need of them already.
+        let Some(survey) = control.survey() else {
+            *self = Self::Done;
+            return true;
+        };
+        *self = Self::Asked(version, AsyncComputeTaskPool::get().spawn(async move { survey.run() }));
+        false
+    }
+}
+
 /// The network and the routes that something was built for.
 type Built = Option<(Version, Version)>;
 
@@ -84,23 +114,27 @@ fn show_signals(
     mut flashing: ResMut<Flashing>,
     mut shown: Local<BTreeMap<i32, Shown>>,
     mut built: Local<Built>,
-    mut are_names_due: Local<bool>,
+    mut naming: Local<Naming>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let (control, network) = (railway.fleet.control(), railway.network());
     let now = (railway.network_version(), railway.control_version());
     let is_network_same = built.is_some_and(|built| built.0 == now.0);
-    if is_network_same && std::mem::take(&mut *are_names_due) {
-        show_names(control, &mut scenery, &mut shown);
+    if is_network_same && !matches!(*naming, Naming::Done) {
+        if naming.go_on(now.0, control) {
+            show_names(control, &mut scenery, &mut shown);
+        } else {
+            redraw.write(RequestRedraw);
+        }
     }
-    if *built == Some(now) {
+    // The masts of a new game are planned a little later than its signals are shown.
+    if *built == Some(now) && !overheads.is_changed() {
         return;
     }
     // Trains change routes all the time, but not what signals stand on.
     if !is_network_same || overheads.is_changed() {
         show_models(network, &overheads, &mut scenery, &mut shown);
-        // To work out all names takes as long as everything else on a large map, so they have a frame of their own.
-        *are_names_due = true;
+        *naming = Naming::Due;
         redraw.write(RequestRedraw);
     }
     *built = Some(now);

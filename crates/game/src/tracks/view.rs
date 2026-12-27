@@ -2,12 +2,11 @@
 
 use super::square_models::SquareModels;
 use super::{overhead_model, track_model};
-use crate::railway::{Railway, Version};
+use crate::railway::{Railway, Turn, Version};
 use crate::scenery::Scenery;
 use bevy::prelude::*;
-use imbl::OrdMap;
+use bevy::window::RequestRedraw;
 use sim::signals::TrackSignal;
-use sim::stations::{Crosswalk, Platform, StationBuilding};
 use sim::tracks::overhead::{OverheadLine, OverheadPlans, SignalMount};
 use sim::tracks::{TrackNetwork, TrackSegment};
 use std::collections::BTreeMap;
@@ -19,6 +18,9 @@ impl Plugin for TracksPlugin {
         app.init_resource::<Overheads>().add_systems(Update, refresh.in_set(TracksSystems));
     }
 }
+
+/// Frames after which the masts of a new game are planned.
+const MASTS_AFTER: u32 = 1;
 
 /// Afterwards it is known where masts stand.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -53,6 +55,8 @@ struct Models {
     tracks: SquareModels<TrackSegment>,
     overheads: SquareModels<OverheadLine>,
     version: Option<Version>,
+    /// The track has changed since they were planned.
+    has_masts_due: bool,
 }
 
 impl Default for Models {
@@ -61,6 +65,7 @@ impl Default for Models {
             tracks: SquareModels::new("Track", |segment| segment, track_model::build),
             overheads: SquareModels::new("Overhead", |line| &line.segment, overhead_model::build),
             version: None,
+            has_masts_due: false,
         }
     }
 }
@@ -70,47 +75,35 @@ fn refresh(
     mut scenery: Scenery,
     mut overheads: ResMut<Overheads>,
     mut models: Local<Models>,
-    mut planned_for: Local<Option<MastBase>>,
     mut plans: Local<OverheadPlans>,
+    mut turn: Local<Turn>,
+    mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let network = railway.network();
-    let version = Some(railway.network_version());
-    if models.version == version {
-        return;
-    }
-    models.version = version;
-    models.tracks.show(&mut scenery, network.segments().values());
-
-    // Masts are shared between tracks, so all are planned at once; only what differs is built.
-    let base = MastBase::of(network);
-    if planned_for.as_ref() == Some(&base) {
-        return;
-    }
-    *planned_for = Some(base);
-    overheads.0 = plans.plan(network);
-    models.overheads.show(&mut scenery, overheads.0.values());
-}
-
-/// Everything that masts depend on.
-#[derive(PartialEq)]
-struct MastBase {
-    segments: OrdMap<i32, TrackSegment>,
-    platforms: OrdMap<i32, Platform>,
-    crosswalks: OrdMap<i32, Crosswalk>,
-    buildings: OrdMap<i32, StationBuilding>,
-    bare_spots: Vec<Vec2>,
-    hung: Vec<TrackSignal>,
-}
-
-impl MastBase {
-    fn of(network: &TrackNetwork) -> Self {
-        Self {
-            segments: network.segments().clone(),
-            platforms: network.platforms().clone(),
-            crosswalks: network.crosswalks().clone(),
-            buildings: network.buildings().clone(),
-            bare_spots: network.bare_spots().to_vec(),
-            hung: network.signals().values().filter(|signal| signal.is_hung).cloned().collect(),
+    let version = railway.network_version();
+    if models.version != Some(version) {
+        if models.version.is_none_or(|(game, _)| game != version.0) {
+            models.tracks.clear(&mut scenery);
+            models.overheads.clear(&mut scenery);
+            overheads.0.clear();
         }
+        models.version = Some(version);
+        models.tracks.plan(&mut scenery, network.segments().values());
+        models.has_masts_due = true;
+    }
+    if models.has_masts_due {
+        redraw.write(RequestRedraw);
+        if turn.has_come(version, MASTS_AFTER) {
+            models.has_masts_due = false;
+            // Masts are shared between tracks, so all are planned at once; only what differs is built.
+            if let Some(lines) = plans.plan_anew(network) {
+                overheads.0 = lines;
+                models.overheads.plan(&mut scenery, overheads.0.values());
+            }
+        }
+    }
+    let has_built = [models.tracks.build_some(&mut scenery), models.overheads.build_some(&mut scenery)];
+    if has_built.contains(&true) {
+        redraw.write(RequestRedraw);
     }
 }

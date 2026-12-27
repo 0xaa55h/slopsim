@@ -51,6 +51,55 @@ impl Detail {
     }
 }
 
+/// Something with fewer faces from far away in a film. It keeps its entities, as more of them would cost the processor time
+/// in every frame.
+#[derive(Component, Debug)]
+pub struct Simpler {
+    beyond: f32,
+    bounds: Aabb,
+    is_simple: bool,
+    /// Entities that draw it, each with its usual mesh and the simple one.
+    meshes: Vec<(Entity, [Handle<Mesh>; 2])>,
+}
+
+impl Simpler {
+    /// For something built where it belongs, within these bounds.
+    pub fn new(beyond: f32, bounds: Aabb, meshes: Vec<(Entity, [Handle<Mesh>; 2])>) -> Self {
+        Self { beyond, bounds, is_simple: false, meshes }
+    }
+
+    fn is_simple_from(&self, seat: &Seat) -> bool {
+        let eye = Vec3A::from(seat.place);
+        eye.distance(eye.clamp(self.bounds.min(), self.bounds.max())) / seat.closeness > self.beyond
+    }
+}
+
+/// Changes meshes in films, and back again after them.
+pub fn simplify(
+    film: Res<Film>,
+    mut things: Query<&mut Simpler>,
+    mut drawn: Query<&mut Mesh3d>,
+    mut was_on: Local<bool>,
+) {
+    let seat = film.seat();
+    if seat.is_none() && !std::mem::take(&mut *was_on) {
+        return;
+    }
+    *was_on = seat.is_some();
+    for mut thing in &mut things {
+        let is_simple = seat.is_some_and(|seat| thing.is_simple_from(&seat));
+        if is_simple == thing.is_simple {
+            continue;
+        }
+        thing.is_simple = is_simple;
+        for (entity, meshes) in &thing.meshes {
+            if let Ok(mut mesh) = drawn.get_mut(*entity) {
+                mesh.0 = meshes[usize::from(is_simple)].clone();
+            }
+        }
+    }
+}
+
 impl Seen {
     fn is_within(self, away: f32) -> bool {
         match self {
@@ -134,6 +183,25 @@ mod tests {
             assert!(Seen::Always.from_above(height));
         }
         assert!(Seen::Within(280.0).from_above(335.9));
+    }
+
+    #[test]
+    fn films_simplify_what_is_far_away() {
+        let around = Aabb::from_min_max(Vec3::new(90.0, 0.0, -10.0), Vec3::new(110.0, 5.0, 10.0));
+        let mut world = World::new();
+        let meshes = Assets::<Mesh>::default();
+        let both = [meshes.reserve_handle(), meshes.reserve_handle()];
+        let drawn = world.spawn(Mesh3d(both[0].clone())).id();
+        let sleepers = Simpler::new(40.0, around, vec![(drawn, both.clone())]);
+        let seat = |x: f32, closeness: f32| Seat { place: Vec3::new(x, 2.5, 0.0), right: Vec3::X, closeness };
+        let is_simple = [(49.0, 1.0), (51.0, 1.0), (100.0, 1.0), (151.0, 1.0), (49.0, 2.0)]
+            .map(|(x, closeness)| sleepers.is_simple_from(&seat(x, closeness)));
+        assert_eq!(is_simple, [true, false, false, true, false]);
+        // Without a film it stays as it is.
+        world.spawn(sleepers);
+        world.init_resource::<Film>();
+        world.run_system_cached(simplify).unwrap();
+        assert_eq!(world.get::<Mesh3d>(drawn).unwrap().0, both[0]);
     }
 
     #[test]

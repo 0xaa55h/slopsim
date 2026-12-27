@@ -18,6 +18,26 @@ pub struct Railway {
 /// right as long as it stays the same.
 pub type Version = (u64, u64);
 
+/// Lets what a new game looks like be built one part after the other, as all of it in one frame would hold everything up.
+/// Every system that builds a part has one of its own.
+#[derive(Default)]
+pub struct Turn {
+    game: Option<u64>,
+    waited: u32,
+}
+
+impl Turn {
+    /// Whether so many frames have been drawn of this game. To be asked in every frame until it says so.
+    pub fn has_come(&mut self, version: Version, after: u32) -> bool {
+        if self.game != Some(version.0) {
+            *self = Self { game: Some(version.0), waited: 0 };
+        } else if self.waited < after {
+            self.waited += 1;
+        }
+        self.waited >= after
+    }
+}
+
 impl Default for Railway {
     fn default() -> Self {
         Self::new(Map::default())
@@ -91,6 +111,15 @@ impl Railway {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_of_a_new_game_wait_for_their_turn() {
+        let mut turn = Turn::default();
+        let mut come = |version| turn.has_come(version, 2);
+        assert_eq!([come((7, 0)), come((7, 0)), come((7, 1)), come((7, 2))], [false, false, true, true]);
+        assert_eq!([come((8, 0)), come((8, 0)), come((8, 0))], [false, false, true]);
+        assert!(Turn::default().has_come((7, 0), 0));
+    }
 
     #[test]
     fn a_new_map_has_tunnels() {

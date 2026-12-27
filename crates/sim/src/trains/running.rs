@@ -260,7 +260,7 @@ impl Fleet {
             let from = self.places_at(&calls[i - 1], length, uses_tracks);
             let to = self.places_at(&calls[i], length, uses_tracks);
             let starts = from.iter().flat_map(|place| place.stops.iter().map(|stop| stop.travel));
-            let way = self.search(starts, |t| to.iter().any(|place| self.is_goal(t, place)), |_| false);
+            let way = self.search_goal(starts, &to, |_| false, f32::INFINITY);
             let Some(way) = way else {
                 return Err(format!("Do stanice {} odtud cesta nevede", self.station_name(calls[i].station)));
             };

@@ -1,7 +1,10 @@
-use super::Crosswalk;
+use super::{Crosswalk, StationBuilding};
 use crate::math::{Rect, Vec2, ceil_to_int, direction, least, lerp, most, right_of, sum};
-use crate::tracks::{RAIL_TOP, TrackCurve, TrackNetwork};
+use crate::tracks::{RAIL_TOP, TrackCurve, TrackNetwork, TrackSegment};
+use imbl::OrdMap;
+use imbl::ordmap::DiffItem;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StationStyle {
@@ -18,6 +21,41 @@ pub struct OnPlatform {
     pub along: f32,
     /// Metres across from the edge at that track.
     pub across: f32,
+}
+
+/// The far sides of all platforms. Looks again only where something near has changed.
+#[derive(Debug, Default)]
+pub struct FarSides {
+    known: BTreeMap<i32, (Platform, FarSide)>,
+    segments: OrdMap<i32, TrackSegment>,
+    buildings: OrdMap<i32, StationBuilding>,
+}
+
+impl FarSides {
+    pub fn update(&mut self, network: &TrackNetwork) {
+        if self.buildings != *network.buildings() {
+            self.known.clear();
+        }
+        let mut changed: Vec<TrackCurve> = Vec::new();
+        for change in self.segments.diff(network.segments()) {
+            match change {
+                DiffItem::Add(_, segment) | DiffItem::Remove(_, segment) => changed.push(segment.curve),
+                DiffItem::Update { old, new } => changed.extend([old.1.curve, new.1.curve]),
+            }
+        }
+        let mut before = std::mem::take(&mut self.known);
+        for (id, platform) in network.platforms() {
+            let same =
+                before.remove(id).filter(|(same, _)| same == platform && !changed.iter().any(|c| same.is_near(c)));
+            self.known.insert(*id, same.unwrap_or_else(|| (platform.clone(), platform.far_side(network))));
+        }
+        (self.segments, self.buildings) = (network.segments().clone(), network.buildings().clone());
+    }
+
+    /// Of a platform that was there at the last update.
+    pub fn of(&self, platform: i32) -> &FarSide {
+        &self.known[&platform].1
+    }
 }
 
 /// A platform beside a track. It keeps the shape of the track it was built along, so it stays as
@@ -216,6 +254,12 @@ impl Platform {
             doors: self
                 .parts_of_far_edge(|point| network.buildings().values().any(|b| b.contains(point, BUILDING_WITHIN))),
         }
+    }
+
+    /// Whether a track could be beside it. Never misses one that is.
+    fn is_near(&self, track: &TrackCurve) -> bool {
+        let middle = self.bounds.position + self.bounds.size / 2.0;
+        track.may_be_within(middle, self.bounds.size.length() / 2.0 + self.edge + FarSide::TRACK_WITHIN)
     }
 
     fn parts_of_far_edge(&self, holds: impl Fn(Vec2) -> bool) -> Vec<Vec2> {

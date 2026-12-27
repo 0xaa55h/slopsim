@@ -353,12 +353,13 @@ impl Fleet {
         if player.starts.contains(&player.path[0]) && player.path[1..].iter().all(is_free) {
             return Some(player.path.clone());
         }
-        let found = self.search(
+        let found = self.search_goal(
             player.starts.iter().copied(),
-            |t| player.goals.iter().any(|goal| self.is_goal(t, goal)),
+            player.goals,
             |t| !player.starts.contains(&t) && (!is_free(&t) || self.is_dark(player.train, t)),
+            player.longest,
         )?;
-        (found.length <= player.longest).then_some(found.travels)
+        Some(found.travels)
     }
 }
 

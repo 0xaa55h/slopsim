@@ -104,7 +104,7 @@ impl From<Affine3A> for Place {
     }
 }
 
-/// Things whose places are sent to the graphics card together, all of them whenever one changes.
+/// Things whose places are in one buffer of the graphics card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Crowd {
     /// Everything that is built.
@@ -135,12 +135,14 @@ pub struct Part {
     /// How far away it is made out in a film, if that is different. It is measured to the nearest
     /// end of the part then, not to its middle.
     pub in_film: Option<Seen>,
+    /// What takes its place in a film from so many metres on. It needs the same paints in the same order.
+    pub simple: Option<(&'static Model, f32)>,
     pub has_shadow: bool,
 }
 
 impl Part {
     pub fn own(paint: Paint, shape: Shape) -> Self {
-        Self { look: Look::Own(paint, shape), seen: Seen::Always, in_film: None, has_shadow: true }
+        Self { look: Look::Own(paint, shape), seen: Seen::Always, in_film: None, simple: None, has_shadow: true }
     }
 
     /// All that was built for one place.
@@ -153,7 +155,13 @@ impl Part {
     }
 
     pub fn crowd(model: &'static Model, places: Vec<Place>, crowd: Crowd) -> Self {
-        Self { look: Look::Shared(model, places, crowd), seen: Seen::Always, in_film: None, has_shadow: true }
+        Self {
+            look: Look::Shared(model, places, crowd),
+            seen: Seen::Always,
+            in_film: None,
+            simple: None,
+            has_shadow: true,
+        }
     }
 
     pub fn seen(self, seen: Seen) -> Self {
@@ -162,6 +170,10 @@ impl Part {
 
     pub fn in_film(self, seen: Seen) -> Self {
         Self { in_film: Some(seen), ..self }
+    }
+
+    pub fn simpler(self, model: &'static Model, beyond: f32) -> Self {
+        Self { simple: Some((model, beyond)), ..self }
     }
 
     /// For things that are too low or too thin for a shadow that would be noticed.

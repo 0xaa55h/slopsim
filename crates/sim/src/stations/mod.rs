@@ -14,7 +14,7 @@ pub use building::{BuildingKind, BuildingPlan, StationBuilding, plan_building};
 pub use crosswalk::{Crosswalk, CrosswalkPlan, TrackMeeting, plan_crosswalk};
 pub use layout::{StationLayout, StationTrack};
 pub use named_station::{NamedStation, next_station_name, station_near};
-pub use platform::{FarSide, OnPlatform, Platform, StationStyle, ground_height_at, room_at};
+pub use platform::{FarSide, FarSides, OnPlatform, Platform, StationStyle, ground_height_at, room_at};
 pub use platform_planner::{PlatformPlan, PlatformWish, plan_platform};
 
 /// Metres from the end of a track to the buffers of the buffer stop there.

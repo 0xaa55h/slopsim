@@ -6,7 +6,9 @@ use sim::math::{ceil_to_int, direction, right_of};
 use sim::tracks::TrackCurve;
 use std::f32::consts::PI;
 
-const MAX_STEP: f32 = 3.0;
+/// Curves are made of straight pieces that lie at most so far beside them, but none is made shorter than this.
+const MOST_ASIDE: f32 = 0.003;
+const LEAST_STEP: f32 = 3.0;
 /// Straight track needs no more pieces for its shape, but textures jitter on very long triangles.
 const MAX_STRAIGHT_STEP: f32 = 20.0;
 
@@ -42,7 +44,7 @@ pub enum Ends {
 pub fn sweep<'a>(curves: impl IntoIterator<Item = &'a TrackCurve>, ends: Ends, outlines: &[&[Vec2]]) -> Shape {
     let mut shape = Shape { has_tangents: true, ..Shape::default() };
     for curve in curves {
-        let longest = if curve.is_straight() { MAX_STRAIGHT_STEP } else { MAX_STEP };
+        let longest = longest_step(curve);
         let steps = ceil_to_int(curve.length / longest).max(1) as u32;
         let frames: Vec<Affine3A> =
             (0..=steps).map(|i| place(curve, curve.length * i as f32 / steps as f32, 0.0, 0.0)).collect();
@@ -61,6 +63,14 @@ pub fn sweep<'a>(curves: impl IntoIterator<Item = &'a TrackCurve>, ends: Ends, o
         }
     }
     shape
+}
+
+/// How long the pieces of a curve may be.
+fn longest_step(curve: &TrackCurve) -> f32 {
+    if curve.is_straight() {
+        return MAX_STRAIGHT_STEP;
+    }
+    (8.0 * MOST_ASIDE / curve.curvature.abs()).sqrt().clamp(LEAST_STEP, MAX_STRAIGHT_STEP)
 }
 
 /// One edge of an outline along the whole curve.
@@ -152,6 +162,16 @@ mod tests {
             })
             .fold(0.0, f32::max);
         assert!(longest <= 21.0, "a piece is {longest} m long");
+    }
+
+    #[test]
+    fn wide_curves_are_made_of_longer_pieces() {
+        let step = |radius: f32| longest_step(&TrackCurve::new(Vec2::ZERO, 0.0, 100.0, 1.0 / radius));
+        assert_eq!(step(190.0), LEAST_STEP);
+        for radius in [500.0, -1500.0, 5000.0] {
+            let aside = step(radius).powi(2) / radius.abs() / 8.0;
+            assert!(step(radius) > LEAST_STEP && aside < MOST_ASIDE + 1e-5, "{aside} at {radius}");
+        }
     }
 
     #[test]

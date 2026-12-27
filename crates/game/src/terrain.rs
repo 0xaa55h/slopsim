@@ -194,6 +194,10 @@ fn tile_image(grid: &TileGrid) -> Image {
 
 /// Marks the tiles that have another type beside them.
 fn shader_tiles(types: &[u8], size: usize) -> Vec<u8> {
+    // Without any borders there is nothing to mark.
+    if types.iter().all(|kind| *kind == types[0]) {
+        return types.to_vec();
+    }
     let around = |at: usize| at.saturating_sub(1)..=(at + 1).min(size - 1);
     let mut tiles = Vec::with_capacity(types.len());
     for y in 0..size {

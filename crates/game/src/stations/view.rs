@@ -5,12 +5,14 @@ use super::building_model;
 use super::crosswalk_model::{self, CrosswalkLayout};
 use super::platform_model::PlatformLook;
 use crate::model::Part;
-use crate::railway::{Railway, Version};
+use crate::parallel;
+use crate::railway::{Railway, Turn, Version};
 use crate::scenery::Scenery;
 use crate::tracks::place;
 use bevy::prelude::*;
+use bevy::window::RequestRedraw;
 use glam::Affine3A;
-use sim::stations::{Crosswalk, StationBuilding};
+use sim::stations::{Crosswalk, FarSides, StationBuilding};
 use sim::tracks::{Sleepers, TrackCurve, TrackNetwork};
 use std::collections::BTreeMap;
 
@@ -31,28 +33,37 @@ impl<T> Default for Shown<T> {
     }
 }
 
-impl<T: PartialEq> Shown<T> {
+impl<T: PartialEq + Sync> Shown<T> {
+    fn clear(&mut self, scenery: &mut Scenery) {
+        for (_, model) in std::mem::take(&mut self.0).into_values() {
+            scenery.remove(model);
+        }
+    }
+
     /// Builds what is new or has changed, and removes what is gone.
     fn update(
         &mut self,
         wanted: impl Iterator<Item = (i32, T)>,
         scenery: &mut Scenery,
         name: &'static str,
-        build: impl Fn(&T) -> Vec<Part>,
+        build: impl Fn(&T) -> Vec<Part> + Send + Sync,
     ) {
         let mut before = std::mem::take(&mut self.0);
+        let mut new = Vec::new();
         for (id, wanted) in wanted {
-            let now = match before.remove(&id) {
-                Some(same) if same.0 == wanted => same,
+            match before.remove(&id) {
+                Some(same) if same.0 == wanted => _ = self.0.insert(id, same),
                 other => {
                     if let Some((_, model)) = other {
                         scenery.remove(model);
                     }
-                    let model = scenery.add(name, build(&wanted));
-                    (wanted, model)
+                    new.push((id, wanted));
                 }
-            };
-            self.0.insert(id, now);
+            }
+        }
+        let built = parallel::map(&new, |(_, wanted)| build(wanted));
+        for ((id, wanted), parts) in new.into_iter().zip(built) {
+            self.0.insert(id, (wanted, scenery.add(name, parts)));
         }
         for (_, model) in before.into_values() {
             scenery.remove(model);
@@ -63,6 +74,7 @@ impl<T: PartialEq> Shown<T> {
 #[derive(Default)]
 struct Models {
     version: Option<Version>,
+    far_sides: FarSides,
     platforms: Shown<PlatformLook>,
     buildings: Shown<(StationBuilding, f32, String)>,
     crosswalks: Shown<(Crosswalk, CrosswalkLayout)>,
@@ -70,22 +82,42 @@ struct Models {
     stops: Shown<(bool, Vec<Affine3A>)>,
 }
 
-fn show(railway: Res<Railway>, mut scenery: Scenery, mut models: Local<Models>) {
+/// Frames after which the stations of a new game are built.
+const AFTER: u32 = 2;
+
+fn show(
+    railway: Res<Railway>,
+    mut scenery: Scenery,
+    mut models: Local<Models>,
+    mut turn: Local<Turn>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
     let version = Some(railway.network_version());
     if models.version == version {
         return;
     }
     let network = railway.network();
     let models = &mut *models;
+    if !turn.has_come(railway.network_version(), AFTER) {
+        // Those of the last game do not stay so long.
+        models.platforms.clear(&mut scenery);
+        models.buildings.clear(&mut scenery);
+        models.crosswalks.clear(&mut scenery);
+        models.stops.clear(&mut scenery);
+        redraw.write(RequestRedraw);
+        return;
+    }
     models.version = version;
 
     let name_of = |station: i32| network.stations().get(&station).map(|s| s.name.clone()).unwrap_or_default();
+    models.far_sides.update(network);
+    let far_sides = &models.far_sides;
     // Track beside them may have come or gone, and their station may have another name.
     let platforms = network.platforms().values().map(|platform| {
         let look = PlatformLook {
             platform: platform.clone(),
             dips: platform.dips_at(network.crosswalks().values()),
-            far: platform.far_side(network),
+            far: far_sides.of(platform.id).clone(),
             station: name_of(platform.station_id),
         };
         (platform.id, look)

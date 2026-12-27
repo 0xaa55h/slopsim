@@ -5,7 +5,7 @@ use super::mesher::{Ends, place, sweep, upright};
 use crate::detail::rows;
 use crate::model::{Model, Part, Seen, Shape};
 use crate::paint::Paint;
-use glam::{Vec2, Vec3};
+use glam::{Affine3A, Vec2, Vec3};
 use sim::tracks::{RAIL_TOP, Sleepers, TrackBed, TrackCurve, TrackEquipment, TrackSegment, spread};
 use std::sync::LazyLock;
 
@@ -23,6 +23,12 @@ const END_SLOPE: f32 = 0.7;
 const SLEEPERS_SEEN: f32 = 280.0;
 /// Metres up to which clips and bolts are larger than a pixel.
 const FASTENINGS_SEEN: f32 = 120.0;
+/// The same in films, where it is measured to the nearest end of the track that is shown as one.
+const SLEEPERS_IN_FILM: f32 = 220.0;
+const FASTENINGS_IN_FILM: f32 = 60.0;
+/// Further away in a film sleepers and fastenings have fewer faces, as what is left out is smaller than a pixel. Films see
+/// a whole station at once, and that would be a million faces.
+const EDGES_IN_FILM: f32 = 40.0;
 const BALISE_SPACING: f32 = 100.0;
 const BALISE_HEIGHT: f32 = 0.41;
 
@@ -33,9 +39,24 @@ const SLAB: [Vec2; 4] = upright(0.0, 3.0, 0.0, BED_TOP + 0.01);
 const FAR_SLEEPERS: [Vec2; 2] = flat(0.0, 1.3, BED_TOP + 0.02);
 
 static CONCRETE_SLEEPER: LazyLock<Model> = LazyLock::new(concrete_sleeper);
-static CLIPS: LazyLock<Model> = LazyLock::new(clips);
-static WOODEN_SLEEPER: LazyLock<Model> = LazyLock::new(wooden_sleeper);
-static BOLTS: LazyLock<Model> = LazyLock::new(bolts);
+static CLIPS: LazyLock<Model> = LazyLock::new(|| vec![(Paint::Rust, blocks(&beside_rails(clip)))]);
+static WOODEN_SLEEPER: LazyLock<Model> =
+    LazyLock::new(|| vec![(Paint::SleeperWood, blocks(&[beam()])), (Paint::Rust, blocks(&plates()))]);
+static BOLTS: LazyLock<Model> = LazyLock::new(|| vec![(Paint::Rust, blocks(&beside_rails(bolt)))]);
+static SIMPLE_CONCRETE_SLEEPER: LazyLock<Model> = LazyLock::new(|| {
+    let whole = Block {
+        centre: Vec2::ZERO,
+        bottom: Vec2::new(2.60, 0.28),
+        top: Vec2::new(2.56, 0.205),
+        from: SLEEPER_BOTTOM,
+        to: RAIL_BOTTOM - 0.01,
+    };
+    vec![(Paint::Concrete, blocks(&[whole]))]
+});
+static SIMPLE_CLIPS: LazyLock<Model> = LazyLock::new(|| vec![(Paint::Rust, tops(&beside_rails(clip)))]);
+static SIMPLE_WOODEN_SLEEPER: LazyLock<Model> =
+    LazyLock::new(|| vec![(Paint::SleeperWood, blocks(&[beam()])), (Paint::Rust, tops(&plates()))]);
+static SIMPLE_BOLTS: LazyLock<Model> = LazyLock::new(|| vec![(Paint::Rust, tops(&beside_rails(bolt)))]);
 static BALISE: LazyLock<Model> = LazyLock::new(|| {
     let size = Vec2::new(0.5, 0.7);
     vec![(Paint::Balise, blocks(&[Block { centre: Vec2::ZERO, bottom: size, top: size, from: -0.05, to: 0.05 }]))]
@@ -47,7 +68,12 @@ pub fn build(segments: &[TrackSegment]) -> Vec<Part> {
     let mut add = |paint: Paint, ends: Ends, outlines: &[&[Vec2]], which: fn(&TrackEquipment) -> bool, seen: Seen| {
         let shape = sweep(segments.iter().filter(|s| which(&s.equipment)).map(|s| &s.curve), ends, outlines);
         if !shape.is_empty() {
-            parts.push(Part::own(paint, shape).seen(seen).shadowless());
+            let part = Part::own(paint, shape).seen(seen).shadowless();
+            parts.push(match seen {
+                Seen::Within(_) => part.in_film(Seen::Within(SLEEPERS_IN_FILM)),
+                Seen::Beyond(_) => part.in_film(Seen::Beyond(SLEEPERS_IN_FILM)),
+                _ => part,
+            });
         }
     };
     let (left, right) = (rail_sides(-RAIL_CENTRE), rail_sides(RAIL_CENTRE));
@@ -64,7 +90,7 @@ pub fn build(segments: &[TrackSegment]) -> Vec<Part> {
     let is_pale: fn(&TrackEquipment) -> bool = |e| e.sleepers != Sleepers::Wood;
     add(Paint::FarSleepers, Ends::Open, &[&FAR_SLEEPERS], is_pale, Seen::Beyond(SLEEPERS_SEEN));
 
-    let mut add_rows = |models: &[(&'static Model, f32)],
+    let mut add_rows = |models: &[fn(Vec<Affine3A>) -> Part],
                         which: fn(&TrackEquipment) -> bool,
                         alongs: fn(&TrackCurve) -> Vec<f32>,
                         height| {
@@ -77,18 +103,31 @@ pub fn build(segments: &[TrackSegment]) -> Vec<Part> {
             })
             .collect();
         for row in rows(&tracks) {
-            for (model, metres) in models {
-                parts.push(Part::shared(model, row.clone()).seen(Seen::Within(*metres)).shadowless());
-            }
+            parts.extend(models.iter().map(|model| model(row.clone()).shadowless()));
         }
     };
     let sleepers: fn(&TrackCurve) -> Vec<f32> = |curve| spread(curve.length, SLEEPER_SPACING).collect();
-    let wooden = [(&*WOODEN_SLEEPER, SLEEPERS_SEEN), (&*BOLTS, FASTENINGS_SEEN)];
+    let wooden: [fn(Vec<Affine3A>) -> Part; 2] = [
+        |places| sleeper(&WOODEN_SLEEPER, places).simpler(&SIMPLE_WOODEN_SLEEPER, EDGES_IN_FILM),
+        |places| fastening(&BOLTS, places).simpler(&SIMPLE_BOLTS, EDGES_IN_FILM),
+    ];
     add_rows(&wooden, |e| e.sleepers == Sleepers::Wood, sleepers, 0.0);
-    let concrete = [(&*CONCRETE_SLEEPER, SLEEPERS_SEEN), (&*CLIPS, FASTENINGS_SEEN)];
+    let concrete: [fn(Vec<Affine3A>) -> Part; 2] = [
+        |places| sleeper(&CONCRETE_SLEEPER, places).simpler(&SIMPLE_CONCRETE_SLEEPER, EDGES_IN_FILM),
+        |places| fastening(&CLIPS, places).simpler(&SIMPLE_CLIPS, EDGES_IN_FILM),
+    ];
     add_rows(&concrete, is_pale, sleepers, 0.0);
-    add_rows(&[(&*BALISE, SLEEPERS_SEEN)], |e| e.etcs, balises, BALISE_HEIGHT);
+    add_rows(&[|places| sleeper(&BALISE, places)], |e| e.etcs, balises, BALISE_HEIGHT);
     parts
+}
+
+/// Sleepers, or what else is seen from as far away.
+fn sleeper(model: &'static Model, places: Vec<Affine3A>) -> Part {
+    Part::shared(model, places).seen(Seen::Within(SLEEPERS_SEEN)).in_film(Seen::Within(SLEEPERS_IN_FILM))
+}
+
+fn fastening(model: &'static Model, places: Vec<Affine3A>) -> Part {
+    Part::shared(model, places).seen(Seen::Within(FASTENINGS_SEEN)).in_film(Seen::Within(FASTENINGS_IN_FILM))
 }
 
 /// Pairs, so a train can tell which way it is going.
@@ -146,51 +185,53 @@ fn concrete_sleeper() -> Model {
 }
 
 /// What holds the rails on concrete.
-fn clips() -> Model {
-    beside_rails(|centre| Block {
+fn clip(centre: Vec2) -> Block {
+    Block {
         centre,
         bottom: Vec2::new(0.085, 0.13),
         top: Vec2::new(0.055, 0.10),
         from: RAIL_BOTTOM,
         to: RAIL_BOTTOM + 0.035,
-    })
+    }
 }
 
 /// What holds the rails on wood.
-fn bolts() -> Model {
-    beside_rails(|centre| Block {
+fn bolt(centre: Vec2) -> Block {
+    Block {
         centre,
         bottom: Vec2::new(0.055, 0.09),
         top: Vec2::new(0.035, 0.05),
         from: RAIL_BOTTOM,
         to: RAIL_BOTTOM + 0.05,
-    })
+    }
 }
 
 /// The same piece of steel on either side of each rail.
-fn beside_rails(piece: impl Fn(Vec2) -> Block) -> Model {
+fn beside_rails(piece: impl Fn(Vec2) -> Block) -> Vec<Block> {
     let places = [-1.0, 1.0].map(|side| [-1.0, 1.0].map(|edge| Vec2::new(side * RAIL_CENTRE + edge * 0.105, 0.0)));
-    let pieces: Vec<Block> = places.into_iter().flatten().map(piece).collect();
-    vec![(Paint::Rust, blocks(&pieces))]
+    places.into_iter().flatten().map(piece).collect()
 }
 
-/// A beam with steel plates under the rails.
-fn wooden_sleeper() -> Model {
-    let beam = Block {
+/// A wooden sleeper.
+fn beam() -> Block {
+    Block {
         centre: Vec2::ZERO,
         bottom: Vec2::new(2.6, 0.26),
         top: Vec2::new(2.58, 0.235),
         from: SLEEPER_BOTTOM,
         to: RAIL_BOTTOM - 0.012,
-    };
-    let plates = [-1.0, 1.0].map(|side| Block {
+    }
+}
+
+/// The steel between that and the rails.
+fn plates() -> [Block; 2] {
+    [-1.0, 1.0].map(|side| Block {
         centre: Vec2::new(side * RAIL_CENTRE, 0.0),
         bottom: Vec2::new(0.36, 0.17),
         top: Vec2::new(0.35, 0.16),
         from: RAIL_BOTTOM - 0.014,
         to: RAIL_BOTTOM + 0.003,
-    });
-    vec![(Paint::SleeperWood, blocks(&[beam])), (Paint::Rust, blocks(&plates))]
+    })
 }
 
 /// Narrows towards the top. Sizes are (across the track, along it).
@@ -204,6 +245,16 @@ struct Block {
 
 /// Blocks without the faces they stand on. Their texture coordinates are metres.
 fn blocks(blocks: &[Block]) -> Shape {
+    faces(blocks, true)
+}
+
+/// Only the faces on top of them, as wide as at the bottom.
+fn tops(blocks: &[Block]) -> Shape {
+    let whole: Vec<Block> = blocks.iter().map(|block| Block { top: block.bottom, ..*block }).collect();
+    faces(&whole, false)
+}
+
+fn faces(blocks: &[Block], has_sides: bool) -> Shape {
     let mut shape = Shape::default();
     for block in blocks {
         let corner = |is_top: bool, x: f32, z: f32| {
@@ -226,6 +277,9 @@ fn blocks(blocks: &[Block]) -> Shape {
             shape.fan(first, 4);
         };
         face([corner(true, -1.0, 1.0), corner(true, 1.0, 1.0), corner(true, 1.0, -1.0), corner(true, -1.0, -1.0)]);
+        if !has_sides {
+            continue;
+        }
         let round = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)];
         for side in round.windows(2) {
             let ((x1, z1), (x2, z2)) = (side[0], side[1]);
@@ -256,7 +310,8 @@ mod tests {
 
     #[test]
     fn faces_look_outwards() {
-        for model in [&CONCRETE_SLEEPER, &CLIPS, &WOODEN_SLEEPER, &BOLTS, &BALISE] {
+        let simple = [&SIMPLE_CONCRETE_SLEEPER, &SIMPLE_CLIPS, &SIMPLE_WOODEN_SLEEPER, &SIMPLE_BOLTS];
+        for model in [&CONCRETE_SLEEPER, &CLIPS, &WOODEN_SLEEPER, &BOLTS, &BALISE].into_iter().chain(simple) {
             for (paint, shape) in model.iter() {
                 check_faces(&format!("{paint:?}"), shape);
             }
@@ -268,6 +323,18 @@ mod tests {
                     check_faces(&format!("{paint:?}"), &shape);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn simple_versions_have_the_same_paints() {
+        let old = TrackEquipment { sleepers: Sleepers::Wood, ..TrackEquipment::default() };
+        for part in [TrackEquipment::default(), old].iter().flat_map(|equipment| build(&[segment(*equipment)])) {
+            let (Look::Shared(model, ..), Some((simple, _))) = (part.look, part.simple) else { continue };
+            let paints = |model: &Model| model.iter().map(|(paint, _)| *paint as usize).collect::<Vec<_>>();
+            let faces = |model: &Model| model.iter().map(|(_, shape)| shape.indices.len()).sum::<usize>();
+            assert_eq!(paints(model), paints(simple));
+            assert!(faces(simple) * 2 < faces(model), "that is worth it");
         }
     }
 

@@ -5,10 +5,12 @@ use super::plant_models::{detailed, place_of, simple};
 use crate::camera_rig::{CameraRig, Sight, distance_to_line};
 use crate::film::Film;
 use crate::model::{Crowd, Part, Seen};
-use crate::railway::{Railway, Version};
+use crate::parallel;
+use crate::railway::{Railway, Turn, Version};
 use crate::scenery::Scenery;
 use crate::tracks::to_world;
 use bevy::prelude::*;
+use bevy::window::RequestRedraw;
 use glam::Vec2;
 use imbl::ordmap::DiffItem;
 use imbl::{OrdMap, OrdSet};
@@ -31,6 +33,11 @@ const DETAILED_IN_FILM: f32 = 60.0;
 const BUSHES_IN_FILM: f32 = 500.0;
 /// Metres of grass around the camera of a film.
 const GRASS_IN_FILM: f32 = 110.0;
+/// So many squares of grass, and of trees, are built in one frame. All at once would hold up the view for a moment.
+const GRASS_AT_ONCE: usize = 16;
+const WOODS_AT_ONCE: usize = 24;
+/// Frames after which it is found out where the trees of a new game are.
+const TREES_AFTER: u32 = 3;
 /// Metres around something built within which plants may have to go.
 const REACH: f32 = 27.0;
 
@@ -50,6 +57,9 @@ pub struct Plants {
     woods: BTreeMap<Cell, Wood>,
     cleared: ClearedFor,
     grass: BTreeMap<Cell, Entity>,
+    /// Squares whose trees and grass are still to be shown, or to be shown anew. Until then the old ones stay.
+    woods_due: BTreeSet<Cell>,
+    grass_due: BTreeSet<Cell>,
     /// Where grass was shown last, and how far around.
     grass_around: Option<(Vec2, f32)>,
 }
@@ -142,6 +152,15 @@ fn squares_under(areas: &[Rect], side: f32) -> BTreeSet<Cell> {
 }
 
 impl Plants {
+    /// Leaves everything out, for another map.
+    fn clear(&mut self, scenery: &mut Scenery) {
+        let old = std::mem::take(self);
+        let woods = old.woods.into_values().filter_map(|wood| wood.model);
+        for model in woods.chain(old.grass.into_values()) {
+            scenery.remove(model);
+        }
+    }
+
     /// How many trees and bushes stand on the map.
     pub fn tree_count(&self) -> usize {
         self.woods.values().map(|wood| wood.plants.len()).sum()
@@ -184,12 +203,25 @@ impl Plants {
 }
 
 /// Lets trees go, or grow back, around whatever has changed.
-pub(super) fn show_trees(railway: Res<Railway>, mut plants: ResMut<Plants>, mut scenery: Scenery) {
+pub(super) fn show_trees(
+    railway: Res<Railway>,
+    mut plants: ResMut<Plants>,
+    mut scenery: Scenery,
+    mut turn: Local<Turn>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
     let version = Some(railway.network_version());
     if plants.built_for == version {
         return;
     }
     let plants = &mut *plants;
+    if plants.map.is_some_and(|map| map != *railway.map()) {
+        plants.clear(&mut scenery);
+    }
+    if !turn.has_come(railway.network_version(), TREES_AFTER) {
+        redraw.write(RequestRedraw);
+        return;
+    }
     plants.built_for = version;
     let network = railway.network();
 
@@ -200,37 +232,71 @@ pub(super) fn show_trees(railway: Res<Railway>, mut plants: ResMut<Plants>, mut 
         let half = ceil_to_int(railway.map().half_size() / WOOD_SQUARE);
         let vegetation = Vegetation { map: *railway.map() };
         squares.extend((-half..half).flat_map(|y| (-half..half).map(move |x| (x, y))));
-        plants.grown = squares.iter().map(|square| (*square, vegetation.trees_in(*square))).collect();
-        for grass in std::mem::take(&mut plants.grass).into_values() {
-            scenery.remove(grass);
-        }
-        plants.grass_around = None;
+        let all: Vec<Cell> = squares.iter().copied().collect();
+        let grown = parallel::map(&all, |square| vegetation.trees_in(*square));
+        plants.grown = all.into_iter().zip(grown).collect();
     } else {
         let areas = plants.cleared.areas_changed(&now);
         squares.extend(squares_under(&areas, WOOD_SQUARE));
         squares.extend(plants.cleared.squares_changed(&now));
         squares.retain(|square| plants.grown.contains_key(square));
         for square in squares_under(&areas, GRASS_SQUARE) {
-            if let Some(grass) = plants.grass.remove(&square) {
-                scenery.remove(grass);
-                plants.grass_around = None;
+            if plants.grass.contains_key(&square) {
+                plants.grass_due.insert(square);
             }
         }
     }
     plants.cleared = now;
 
-    for square in squares {
-        let standing = plants.standing_in(network, square);
+    let squares: Vec<Cell> = squares.into_iter().collect();
+    let standing = parallel::map(&squares, |square| plants.standing_in(network, *square));
+    for (square, standing) in squares.into_iter().zip(standing) {
+        let wood = plants.woods.entry(square).or_insert(Wood { plants: Vec::new(), model: None });
         // Most changes, like refitting track, leave all plants where they are.
-        if plants.woods.get(&square).is_some_and(|wood| wood.plants == standing) {
-            continue;
+        if wood.plants != standing {
+            wood.plants = standing;
+            plants.woods_due.insert(square);
         }
-        if let Some(model) = plants.woods.remove(&square).and_then(|wood| wood.model) {
-            scenery.remove(model);
-        }
-        let model = (!standing.is_empty()).then(|| scenery.add("Trees", trees(&standing)));
-        plants.woods.insert(square, Wood { plants: standing, model });
     }
+}
+
+/// Shows what trees are due, the nearest first.
+pub(super) fn build_woods(mut plants: ResMut<Plants>, mut scenery: Scenery, mut redraw: MessageWriter<RequestRedraw>) {
+    if plants.woods_due.is_empty() {
+        return;
+    }
+    let plants = &mut *plants;
+    let squares = take_nearest(&mut plants.woods_due, scenery.focus(), WOOD_SQUARE, WOODS_AT_ONCE);
+    let built = parallel::map(&squares, |square| trees(&plants.woods[square].plants));
+    for (square, parts) in squares.into_iter().zip(built) {
+        let model = (!parts.is_empty()).then(|| scenery.add("Trees", parts));
+        let wood = plants.woods.get_mut(&square).expect("only squares with a wood are due");
+        if let Some(old) = std::mem::replace(&mut wood.model, model) {
+            scenery.remove(old);
+        }
+    }
+    redraw.write(RequestRedraw);
+}
+
+/// Takes at most so many squares out, those nearest to a place.
+fn take_nearest(squares: &mut BTreeSet<Cell>, to: Vec2, side: f32, most: usize) -> Vec<Cell> {
+    if squares.len() <= most {
+        return std::mem::take(squares).into_iter().collect();
+    }
+    let mut nearest: Vec<Cell> = squares.iter().copied().collect();
+    nearest.sort_by(|a, b| {
+        let away = |square: &Cell| middle_of(*square, side).distance_squared(to);
+        away(a).total_cmp(&away(b))
+    });
+    nearest.truncate(most);
+    for square in &nearest {
+        squares.remove(square);
+    }
+    nearest
+}
+
+fn middle_of(square: Cell, side: f32) -> Vec2 {
+    (Vec2::new(square.0 as f32, square.1 as f32) + 0.5) * side
 }
 
 fn trees(plants: &[Plant]) -> Vec<Part> {
@@ -250,12 +316,14 @@ fn trees(plants: &[Plant]) -> Vec<Part> {
     parts
 }
 
+/// Decides where there is to be grass, and shows some of what is due, the nearest first.
 pub(super) fn show_grass(
     railway: Res<Railway>,
     rig: Single<&CameraRig>,
     film: Res<Film>,
     mut plants: ResMut<Plants>,
     mut scenery: Scenery,
+    mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let (middle, radius) = match film.seat() {
         Some(seat) => (seat.place.xz(), GRASS_IN_FILM),
@@ -270,15 +338,42 @@ pub(super) fn show_grass(
             place.distance(middle) < GRASS_MOVES && (radius - 1.0..radius * 1.5).contains(&reach)
         }
     });
-    if is_enough {
+    if is_enough && plants.grass_due.is_empty() {
         return;
     }
     let plants = &mut *plants;
-    plants.grass_around = Some((middle, radius));
+    if !is_enough {
+        plants.grass_around = Some((middle, radius));
+        plan_grass(plants, *railway.map(), middle, radius, &mut scenery);
+    }
 
+    let squares = take_nearest(&mut plants.grass_due, middle, GRASS_SQUARE, GRASS_AT_ONCE);
+    let network = railway.network();
+    let vegetation = Vegetation { map: *railway.map() };
+    let tufts = parallel::map(&squares, |square| {
+        let clearing = Clearing::in_square(network, *square, GRASS_SQUARE);
+        let grown = vegetation.grass_in(*square);
+        grown.iter().filter(|plant| clearing.is_free(plant)).map(place_of).collect::<Vec<_>>()
+    });
+    for (square, places) in squares.into_iter().zip(tufts) {
+        let parts = if places.is_empty() {
+            Vec::new()
+        } else {
+            vec![Part::crowd(detailed(PlantKind::Grass), places, Crowd::Grass).shadowless()]
+        };
+        if let Some(old) = plants.grass.insert(square, scenery.add("Grass", parts)) {
+            scenery.remove(old);
+        }
+    }
+    if !plants.grass_due.is_empty() {
+        redraw.write(RequestRedraw);
+    }
+}
+
+/// Lets grass go that is too far from a place now, and notes what is missing around it.
+fn plan_grass(plants: &mut Plants, map: Map, middle: Vec2, radius: f32, scenery: &mut Scenery) {
     let is_near = |square: Cell, more: f32| {
-        let centre = (Vec2::new(square.0 as f32, square.1 as f32) + 0.5) * GRASS_SQUARE;
-        radius > 0.0 && centre.distance(middle) < radius + GRASS_SQUARE * 0.71 + more
+        radius > 0.0 && middle_of(square, GRASS_SQUARE).distance(middle) < radius + GRASS_SQUARE * 0.71 + more
     };
     plants.grass.retain(|square, grass| {
         let stays = is_near(*square, GRASS_SQUARE);
@@ -287,27 +382,15 @@ pub(super) fn show_grass(
         }
         stays
     });
-    if radius == 0.0 {
-        return;
-    }
-    let network = railway.network();
-    let vegetation = Vegetation { map: *railway.map() };
+    // Of what was due, only squares that are to be shown anew still are.
+    plants.grass_due.retain(|square| plants.grass.contains_key(square));
     let around = Rect { position: middle, size: Vec2::ZERO }.grow(radius);
-    let most = (railway.map().half_size() / GRASS_SQUARE) as i32;
+    let most = (map.half_size() / GRASS_SQUARE) as i32;
     for square in squares_under(&[around], GRASS_SQUARE) {
         let is_on_map = [square.0, square.1].into_iter().all(|at| (-most..most).contains(&at));
-        if !is_on_map || plants.grass.contains_key(&square) || !is_near(square, 0.0) {
-            continue;
+        if is_on_map && !plants.grass.contains_key(&square) && is_near(square, 0.0) {
+            plants.grass_due.insert(square);
         }
-        let clearing = Clearing::in_square(network, square, GRASS_SQUARE);
-        let grown = vegetation.grass_in(square);
-        let places: Vec<_> = grown.iter().filter(|plant| clearing.is_free(plant)).map(place_of).collect();
-        let parts = if places.is_empty() {
-            Vec::new()
-        } else {
-            vec![Part::crowd(detailed(PlantKind::Grass), places, Crowd::Grass).shadowless()]
-        };
-        plants.grass.insert(square, scenery.add("Grass", parts));
     }
 }
 
@@ -315,6 +398,24 @@ pub(super) fn show_grass(
 mod tests {
     use super::*;
     use sim::tracks::TrackEquipment;
+
+    #[test]
+    fn the_nearest_squares_come_first_and_all_come_once() {
+        let all: BTreeSet<Cell> = (-4..4).flat_map(|y| (-4..4).map(move |x| (x, y))).collect();
+        let (mut due, mut taken, mut last) = (all.clone(), Vec::new(), 0.0);
+        while !due.is_empty() {
+            let some = take_nearest(&mut due, Vec2::new(16.0, 16.0), GRASS_SQUARE, 10);
+            assert!(some.len() == 10 || due.is_empty());
+            for square in &some {
+                let away = middle_of(*square, GRASS_SQUARE).distance(Vec2::new(16.0, 16.0));
+                // Within the last portion, that is all there was, they need no order.
+                assert!(away >= last || due.is_empty());
+                last = away.max(last);
+            }
+            taken.extend(some);
+        }
+        assert_eq!((taken.len(), BTreeSet::from_iter(taken)), (all.len(), all));
+    }
 
     #[test]
     fn only_the_ground_around_a_change_is_looked_at_again() {

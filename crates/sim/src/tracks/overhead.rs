@@ -4,6 +4,7 @@
 use super::nearby::Surroundings;
 use super::{Catenary, TrackAnchor, TrackCurve, TrackNetwork, TrackPosition, TrackSegment, TrackTravel};
 use crate::math::{Vec2, ceil_to_int, direction, lerp, right_of, round_to_int, sum};
+use crate::signals::TrackSignal;
 use crate::stations::{Crosswalk, Platform, StationBuilding};
 use imbl::OrdMap;
 use imbl::ordmap::DiffItem;
@@ -105,10 +106,60 @@ pub struct OverheadPlans {
     segments: OrdMap<i32, TrackSegment>,
     platforms: OrdMap<i32, Platform>,
     buildings: OrdMap<i32, StationBuilding>,
+    /// What only matters for all of it at once.
+    whole: Option<Whole>,
     drafts: HashMap<Place, Drafted>,
 }
 
+#[derive(PartialEq)]
+struct Whole {
+    crosswalks: OrdMap<i32, Crosswalk>,
+    bare_spots: Vec<Vec2>,
+    hung: Vec<TrackSignal>,
+}
+
+impl Whole {
+    fn of(network: &TrackNetwork) -> Self {
+        Self {
+            crosswalks: network.crosswalks().clone(),
+            bare_spots: network.bare_spots().to_vec(),
+            hung: network.signals().values().filter(|signal| signal.is_hung).copied().collect(),
+        }
+    }
+}
+
 impl OverheadPlans {
+    /// None if everything stays as it was planned last.
+    pub fn plan_anew(&mut self, network: &TrackNetwork) -> Option<BTreeMap<i32, OverheadLine>> {
+        let whole = Some(Whole::of(network));
+        if self.whole == whole && self.is_far_from_wires(network) {
+            self.segments = network.segments().clone();
+            return None;
+        }
+        self.whole = whole;
+        Some(self.plan(network))
+    }
+
+    /// Whether all that has changed is track without a wire, and out of reach of any mast.
+    fn is_far_from_wires(&self, network: &TrackNetwork) -> bool {
+        const NEAR: f32 = REACH + POLE_OFFSET + OUTER_CLEARANCE;
+        if self.platforms != *network.platforms() || self.buildings != *network.buildings() {
+            return false;
+        }
+        let is_far = |segment: &TrackSegment| {
+            let half = segment.curve.length / 2.0;
+            let mut near = network.segments_near(segment.curve.point_at(half), half + NEAR);
+            !is_wired(segment) && !near.any(is_wired)
+        };
+        self.segments.diff(network.segments()).take(MOST_CHANGES + 1).enumerate().all(|(i, change)| {
+            i < MOST_CHANGES
+                && match change {
+                    DiffItem::Add(_, segment) | DiffItem::Remove(_, segment) => is_far(segment),
+                    DiffItem::Update { old, new } => is_far(old.1) && is_far(new.1),
+                }
+        })
+    }
+
     pub fn plan(&mut self, network: &TrackNetwork) -> BTreeMap<i32, OverheadLine> {
         self.forget_changed(network);
         let mut planner = Planner::new(network);

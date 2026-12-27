@@ -20,7 +20,7 @@ pub struct LandscapePlugin;
 impl Plugin for LandscapePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Plants>()
-            .add_systems(Update, (show_tunnels, plants::show_trees, plants::show_grass).chain());
+            .add_systems(Update, (show_tunnels, plants::show_trees, plants::build_woods, plants::show_grass).chain());
     }
 }
 

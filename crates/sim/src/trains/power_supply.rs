@@ -43,8 +43,13 @@ const TOLERANCE: f32 = 0.05;
 impl Fleet {
     /// Whether a train may be led over this segment: a locomotive of it works there, or it can coast.
     pub(super) fn may_use(&self, train: &Train, segment_id: i32) -> bool {
-        let catenary = self.catenary_of(segment_id);
-        catenary == Catenary::Neutral || train.vehicles().any(|v| v.works_under(catenary))
+        is_usable(train, self.catenary_of(segment_id))
+    }
+
+    /// Everything that a train may be led under.
+    pub(super) fn usable_wires(&self, train: &Train) -> Vec<Catenary> {
+        let all = [Catenary::None, Catenary::Dc3kV, Catenary::Ac25kV, Catenary::Neutral];
+        all.into_iter().filter(|catenary| is_usable(train, *catenary)).collect()
     }
 
     /// Whether a vehicle of a train is a locomotive that works where it is now.
@@ -201,4 +206,8 @@ pub(super) fn need_of(vehicles: impl IntoIterator<Item = Vehicle>) -> Option<Str
     }
     let supplies: BTreeSet<Catenary> = engines.iter().flat_map(|e| e.supplies.iter().copied()).collect();
     Some(supplies.into_iter().map(Catenary::voltage).collect::<Vec<_>>().join(" nebo "))
+}
+
+fn is_usable(train: &Train, catenary: Catenary) -> bool {
+    catenary == Catenary::Neutral || train.vehicles().any(|v| v.works_under(catenary))
 }

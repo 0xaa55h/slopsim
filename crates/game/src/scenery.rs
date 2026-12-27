@@ -1,7 +1,7 @@
 //! Puts models into the world that Bevy draws.
 
 use crate::camera_rig::CameraRig;
-use crate::detail::Detail;
+use crate::detail::{Detail, Simpler};
 use crate::model::{Crowd, Look, Model, Part, Place, Seen, Shape};
 use crate::paint::{Paint, Paints};
 use crate::repeated::{COPIES, Places, RepeatedMaterial, copies_mesh, divide, room_for, tag};
@@ -47,15 +47,22 @@ pub struct Scenery<'w, 's> {
 }
 
 impl Scenery<'_, '_> {
+    /// The ground in the middle of the view. What is near it is built first.
+    pub fn focus(&self) -> Vec2 {
+        self.rig.focus()
+    }
+
     /// Adds a model whose parts are placed in the world.
     pub fn add(&mut self, name: &'static str, parts: Vec<Part>) -> Entity {
         let model = self.commands.spawn((Name::new(name), Transform::default(), Visibility::default())).id();
-        for Part { look, seen, in_film, has_shadow } in parts {
+        for Part { look, seen, in_film, simple, has_shadow } in parts {
             let part =
                 self.commands.spawn((Transform::default(), seen.visibility(self.rig.size()), ChildOf(model))).id();
             let bounds = match look {
                 Look::Own(paint, shape) => self.add_own(part, paint, shape, has_shadow),
-                Look::Shared(shared, places, crowd) => self.add_shared(model, part, shared, &places, crowd, has_shadow),
+                Look::Shared(shared, places, crowd) => {
+                    self.add_shared(model, part, shared, simple, &places, crowd, has_shadow)
+                }
             };
             if seen != Seen::Always || in_film.is_some() {
                 self.commands.entity(part).insert(Detail::new(seen, in_film, bounds));
@@ -137,13 +144,16 @@ impl Scenery<'_, '_> {
         thing: Entity,
         part: Entity,
         model: &'static Model,
+        simple: Option<(&'static Model, f32)>,
         places: &[Place],
         crowd: Crowd,
         has_shadow: bool,
     ) -> Aabb {
         let mut around: Option<Aabb> = None;
         let range = self.places.add(crowd, places, room_for(places.len()));
-        for surface in self.surfaces(model, crowd) {
+        let simple_surfaces = simple.map_or_else(Vec::new, |(simple, _)| self.surfaces(simple, crowd));
+        let mut meshes = Vec::new();
+        for (i, surface) in self.surfaces(model, crowd).into_iter().enumerate() {
             for (size, first) in divide(places.len()) {
                 let drawn = &places[first..(first + COPIES[size]).min(places.len())];
                 // The mesh knows nothing of where its copies are.
@@ -159,10 +169,17 @@ impl Scenery<'_, '_> {
                 if !has_shadow {
                     copies.insert(NotShadowCaster);
                 }
+                if let Some(simple) = simple_surfaces.get(i) {
+                    meshes.push((copies.id(), [surface.meshes[size].clone(), simple.meshes[size].clone()]));
+                }
             }
         }
         self.library.taken.entry(thing).or_default().push((crowd, range));
-        around.unwrap_or_default()
+        let around = around.unwrap_or_default();
+        if let Some((_, beyond)) = simple {
+            self.commands.entity(part).insert(Simpler::new(beyond, around, meshes));
+        }
+        around
     }
 
     fn surfaces(&mut self, model: &'static Model, crowd: Crowd) -> Vec<Surface> {
