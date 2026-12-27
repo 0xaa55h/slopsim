@@ -121,11 +121,16 @@ impl SignalAspect {
             _ => ("V", "olno"),
         };
         let speed = self.speed;
-        match (self.white == Lamp::On, speed) {
+        match (self.is_repeated(), speed) {
             (true, 0) => format!("Opakování návěsti {first}{rest}"),
             (true, _) => format!("Rychlost {speed} km/h a opakování návěsti {first}{rest}"),
             (false, 0) => format!("{first}{rest}"),
             (false, _) => format!("Rychlost {speed} km/h a {}{rest}", first.to_lowercase()),
         }
+    }
+
+    /// Whether white shines under the upper light, which makes the aspect a repeated one (SŽ D1, article 115).
+    pub fn is_repeated(&self) -> bool {
+        self.white == Lamp::On && *self != Self::SHUNTING_ALLOWED
     }
 }

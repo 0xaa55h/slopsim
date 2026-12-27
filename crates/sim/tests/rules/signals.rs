@@ -144,6 +144,15 @@ fn speeds() {
     assert_eq!(SignalAspect::expecting(true, 0).with_speed(30).describe(), "Rychlost 30 km/h a výstraha");
 }
 
+/// D1 article 115.
+#[test]
+fn white_under_another_light_repeats() {
+    let caution = SignalAspect::expecting(true, 0).with_speed(40);
+    assert!(SignalAspect { white: Lamp::On, ..caution }.is_repeated(), "yellow, white, yellow");
+    let others = [caution, SignalAspect::SHUNTING_ALLOWED, SignalAspect::call_on(false), SignalAspect::STOP];
+    assert!(others.iter().all(|aspect| !aspect.is_repeated()), "white alone or flashing means something else");
+}
+
 /// TNŽ 34 2620, 4.15.7 and 4.15.8.
 #[test]
 fn white_never_shines_with_a_number() {

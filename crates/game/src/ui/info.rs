@@ -115,8 +115,12 @@ impl Info<'_> {
     fn show_signal(&mut self, ui: &mut Ui, signal: &TrackSignal, interface: &mut Interface) {
         let (network, control) = (self.fleet.network(), self.fleet.control());
         if !signal.kind.is_speed_board() && signal.kind != SignalType::EtcsLocation {
-            let aspect = format!("Návěst: {}", control.aspect_of(signal).describe());
-            paragraph(ui, &aspect, text_font(), IVORY, WIDTH);
+            let aspect = control.aspect_of(signal);
+            paragraph(ui, &format!("Návěst: {}", aspect.describe()), text_font(), IVORY, WIDTH);
+            if aspect.is_repeated() {
+                let white = "Bílé světlo: další hlavní návěstidlo je blíž, než je zábrzdná vzdálenost.";
+                paragraph(ui, white, small_font(), MUTED, WIDTH);
+            }
         }
         self.show_signal_name(ui, signal, interface);
         // Remembers the speed of lights while the player looks at boards.
