@@ -103,20 +103,10 @@ impl Bar<'_> {
         }
         right -= 4.0 + GAP;
         let small = vec2(SMALL_BUTTON + 8.0, SMALL_BUTTON);
-        let times = [
-            ("pause", "Pauza (mezerník)"),
-            ("play", "Normální rychlost (1)"),
-            ("fast", "3× rychleji (2)"),
-            ("fastest", "10× rychleji (3)"),
-        ];
-        for (i, (icon, tooltip)) in times.into_iter().enumerate().rev() {
-            let name = format!("Time{i}");
-            let button = Button::icon(&name, self.pictures.icon(icon), SMALL_BUTTON, tooltip);
+        for i in (0..TIME_SPEEDS.len()).rev() {
             let corner = pos2(right - small.x, rect.center().y - small.y / 2.0);
-            let is_chosen = self.clock.speed() == TIME_SPEEDS[i];
-            if button.pressed(is_chosen).show_at(ui, Rect::from_min_size(corner, small)).clicked() {
-                self.wishes.push(Wish::SetTime(TIME_SPEEDS[i]));
-            }
+            let place = Rect::from_min_size(corner, small);
+            time_button(ui, self.pictures, self.clock, i, "", place, self.wishes);
             right -= small.x + GAP;
         }
         right -= 4.0;
@@ -155,6 +145,29 @@ impl Bar<'_> {
         let galley = cut_text(ui, &text, text_font(), IVORY, room.width());
         let place = Align2::LEFT_CENTER.align_size_within_rect(galley.size(), room).min.round();
         ui.painter().galley(place, galley, IVORY);
+    }
+}
+
+/// Chooses one of the speeds of time. `with` is what has to be held for its key to work, such as "Shift+".
+pub fn time_button(
+    ui: &mut Ui,
+    pictures: &Pictures,
+    clock: &Clock,
+    i: usize,
+    with: &str,
+    place: Rect,
+    wishes: &mut Vec<Wish>,
+) {
+    let (icon, tooltip) = match i {
+        0 => ("pause", "Pauza (mezerník)".to_string()),
+        1 => ("play", format!("Normální rychlost ({with}1)")),
+        2 => ("fast", format!("3× rychleji ({with}2)")),
+        _ => ("fastest", format!("10× rychleji ({with}3)")),
+    };
+    let name = format!("Time{i}");
+    let button = Button::icon(&name, pictures.icon(icon), place.height(), &tooltip);
+    if button.pressed(clock.speed() == TIME_SPEEDS[i]).show_at(ui, place).clicked() {
+        wishes.push(Wish::SetTime(TIME_SPEEDS[i]));
     }
 }
 

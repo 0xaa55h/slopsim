@@ -1,8 +1,12 @@
-//! What is over a film: black bars, with the train's news and the choice of shots in the lower one.
+//! What is over a film: black bars, with the train's news, the speed of time and the choice of shots in
+//! the lower one.
 
+use super::bar::time_button;
 use super::info::describe;
+use super::pictures::Pictures;
 use super::theme::{IVORY, text_font};
-use super::widgets::{Button, choice, choice_width, cut_text};
+use super::widgets::{Button, ROW_HEIGHT, choice, choice_width, cut_text};
+use crate::clock::{Clock, TIME_SPEEDS};
 use crate::film::{Film, Shot};
 use crate::keys::{Action, Keys};
 use crate::tools::Wish;
@@ -12,6 +16,7 @@ use sim::trains::Fleet;
 const BAR_HEIGHT: f32 = 42.0;
 const MARGIN: f32 = 8.0;
 const GAP: f32 = 10.0;
+const TIME_BUTTON: f32 = 32.0;
 
 const SHOTS: [(&str, &str); Shot::ALL.len()] = [
     ("Střih", "Střídá všechny pohledy (1)"),
@@ -22,7 +27,15 @@ const SHOTS: [(&str, &str); Shot::ALL.len()] = [
     ("Dron", "Krouží kolem vlaku (6)"),
 ];
 
-pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, keys: &Keys, wishes: &mut Vec<Wish>) {
+pub fn show_film(
+    ctx: &Context,
+    pictures: &Pictures,
+    film: &Film,
+    clock: &Clock,
+    fleet: &Fleet,
+    keys: &Keys,
+    wishes: &mut Vec<Wish>,
+) {
     let screen = ctx.content_rect();
     let painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("FilmBars")));
     let top = Rect::from_min_size(screen.min, vec2(screen.width(), BAR_HEIGHT));
@@ -43,7 +56,9 @@ pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, keys: &Keys, wishes:
         ui.spacing_mut().item_spacing = vec2(GAP, 0.0);
         let tooltip = format!("Esc nebo {}", keys.letter(Action::Film));
         let leave = Button::text("LeaveFilm", "Zpět do hry").tooltip(&tooltip);
-        let room = row.width() - choice_width(&ui, &captions) - leave.width(&ui) - 2.0 * GAP;
+        // Next to each other, with a pixel between them.
+        let times = TIME_SPEEDS.len() as f32 * (TIME_BUTTON + 1.0) - 1.0;
+        let room = row.width() - times - choice_width(&ui, &captions) - leave.width(&ui) - 3.0 * GAP;
         if let Some(train) = film.train().and_then(|id| fleet.trains().get(&id)) {
             let news = format!("{}: {}", fleet.name_of(train), describe(fleet, train, fleet.distance_left(train)));
             let text = cut_text(&ui, &news, text_font(), IVORY, room);
@@ -51,6 +66,13 @@ pub fn show_film(ctx: &Context, film: &Film, fleet: &Fleet, keys: &Keys, wishes:
             ui.painter().galley(place, text, IVORY);
         }
         ui.add_space(room + GAP);
+        let (_, place) = ui.allocate_space(vec2(times, ROW_HEIGHT));
+        for i in 0..TIME_SPEEDS.len() {
+            let corner = place.min + vec2(i as f32 * (TIME_BUTTON + 1.0), 0.0);
+            let button = Rect::from_min_size(corner, vec2(TIME_BUTTON, ROW_HEIGHT));
+            // Without Shift the digits choose the shots.
+            time_button(&mut ui, pictures, clock, i, "Shift+", button, wishes);
+        }
         if let Some(shot) = choice(&mut ui, "Shot", &captions, chosen, &tooltips) {
             wishes.push(Wish::Shoot(Shot::ALL[shot]));
         }

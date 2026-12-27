@@ -597,7 +597,20 @@ fn filming() -> Vec<Step> {
             steps.push(check("in a cab that is there only for that", |w| cabs(w) == 1));
         }
     }
+    let is_shot = |w: &World, shot| w.resource::<Film>().shot() == Some(shot);
     steps.extend([
+        press("Time3"),
+        check("a button makes time faster in a film", move |w| time_speed(w) == 10 && is_shot(w, Shot::Drone)),
+        Tap(KeyCode::Space),
+        Frame,
+        check("Space pauses it", |w| time_speed(w) == 0),
+        Tap(KeyCode::Space),
+        TapWith(KeyCode::ShiftLeft, KeyCode::Digit2),
+        Frame,
+        check("Shift and 2 choose a speed and no shot", move |w| time_speed(w) == 3 && is_shot(w, Shot::Drone)),
+        TapWith(KeyCode::ShiftLeft, KeyCode::Digit1),
+        Frame,
+        check("Shift and 1 bring it back", move |w| time_speed(w) == 1 && is_shot(w, Shot::Drone)),
         note("before", |w| laid(w) as f32),
         Tap(KeyCode::KeyX),
         undo(),

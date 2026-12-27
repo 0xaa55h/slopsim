@@ -75,10 +75,11 @@ fn pick_speed(
     {
         return;
     }
+    let is_shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     // By place, as the number row gives letters on a Czech keyboard.
     for (key, speed) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3].into_iter().zip(&TIME_SPEEDS[1..]) {
-        // In a film they choose the shot.
-        if keys.just_pressed(key) && !film.is_on() {
+        // In a film they choose the shot without Shift.
+        if keys.just_pressed(key) && (is_shift || !film.is_on()) {
             clock.set_speed(*speed);
         }
     }

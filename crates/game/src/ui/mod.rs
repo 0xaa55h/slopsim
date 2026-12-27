@@ -269,7 +269,7 @@ fn draw(
     }
     let keys = &settings.keys;
     if film.is_on() {
-        film::show_film(ctx, &film, fleet, keys, &mut wanted);
+        film::show_film(ctx, &pictures, &film, &clock, fleet, keys, &mut wanted);
         if !wanted.is_empty() {
             wishes.0.append(&mut wanted);
             redraw.write(RequestRedraw);

@@ -641,7 +641,7 @@ fn act(
         return;
     }
     if film.is_on() {
-        direct(&mut film, &mut hands.keys, &settings.keys, wishes, &game.fleet, &mut rig);
+        direct(&mut film, &mut hands, &settings.keys, wishes, &mut clock, &game.fleet, &mut rig);
         redraw.write(RequestRedraw);
         return;
     }
@@ -792,16 +792,18 @@ fn choose(
 /// Does what the player wants while a film runs.
 fn direct(
     film: &mut Film,
-    pressed: &mut MessageReader<KeyboardInput>,
+    hands: &mut Hands,
     keys: &Keys,
     wishes: Vec<Wish>,
+    clock: &mut Clock,
     fleet: &Fleet,
     rig: &mut CameraRig,
 ) {
     let mut is_over = false;
-    for key in pressed.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
-        // By place, as the number row gives letters on a Czech keyboard.
-        if let Some(shot) = SHOT_KEYS.iter().position(|code| *code == key.key_code) {
+    let is_shift = hands.is_shift();
+    for key in hands.keys.read().filter(|key| key.state == ButtonState::Pressed && !key.repeat) {
+        // By place, as the number row gives letters on a Czech keyboard. With Shift they choose the speed of time.
+        if let Some(shot) = SHOT_KEYS.iter().position(|code| *code == key.key_code && !is_shift) {
             film.show(Shot::ALL[shot]);
         }
         is_over |= match &key.logical_key {
@@ -813,6 +815,7 @@ fn direct(
     for wish in wishes {
         match wish {
             Wish::Shoot(shot) => film.show(shot),
+            Wish::SetTime(speed) => clock.set_speed(speed),
             Wish::LeaveFilm => is_over = true,
             _ => {}
         }
