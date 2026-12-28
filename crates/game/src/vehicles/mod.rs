@@ -32,6 +32,8 @@ use crate::model::Model;
 use crate::model_builder::ModelBuilder;
 use bevy::color::Color;
 use glam::Affine3A;
+use sim::math::lerp;
+use sim::random::SeededRandom;
 use sim::trains::{Vehicle, every_vehicle};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -45,6 +47,14 @@ pub struct VehicleModel {
     /// Placed on the track twice.
     pub bogie: &'static LazyLock<Model>,
     pub pantograph: Option<Pantograph>,
+    pub load: Option<LoadModel>,
+}
+
+/// What is different about a wagon with a load and without it, in the place of the body.
+pub struct LoadModel {
+    /// Stanchions that lie down, for example. There may be nothing.
+    pub empty: Model,
+    pub full: Model,
 }
 
 /// The one that touches the wire, wherever there is one that the locomotive can use.
@@ -102,6 +112,11 @@ fn aside(way: f32) -> f32 {
     way * FRAC_PI_2
 }
 
+/// Somewhere between two measures, always the same for the same seed.
+fn between(random: &mut SeededRandom, from: f32, to: f32) -> f32 {
+    lerp(from, to, random.sample() as f32)
+}
+
 /// Places in a row, up to but without the last measure.
 fn steps(from: f32, step: f32, until: f32) -> impl Iterator<Item = f32> {
     iter::successors(Some(from), move |at| Some(at + step)).take_while(move |at| *at < until)
@@ -123,12 +138,17 @@ mod tests {
         for vehicle in every_vehicle() {
             let model = model_of(vehicle);
             let pantographs = model.pantograph.iter().flat_map(|p| [&p.lowered, &p.raised]);
-            for (part, shapes) in [&model.body, model.bogie].into_iter().chain(pantographs).enumerate() {
+            let parts = [&model.body, model.bogie]
+                .into_iter()
+                .chain(pantographs)
+                .chain(model.load.iter().map(|load| &load.full));
+            for (part, shapes) in parts.enumerate() {
                 for (paint, shape) in shapes {
                     check_faces(&format!("{}, part {part}, {paint:?}", vehicle.icon), shape);
                 }
             }
             assert_eq!(model.pantograph.is_some(), !vehicle.supplies.is_empty(), "{}", vehicle.icon);
+            assert_eq!(model.load.is_some(), vehicle.load.is_some(), "{}", vehicle.icon);
         }
     }
 
@@ -144,10 +164,27 @@ mod tests {
     }
 
     #[test]
+    fn loads_stay_within_their_wagons() {
+        for vehicle in every_vehicle() {
+            for (_, shape) in model_of(vehicle).load.iter().flat_map(|load| &load.full) {
+                let (min, max) = (shape.bounds().min(), shape.bounds().max());
+                assert!(max.z.max(-min.z) < vehicle.length / 2.0 - 0.6, "{} has to be coupled", vehicle.icon);
+                // The loading gauge is 3.15 m wide and 4.65 m high.
+                assert!(max.x.max(-min.x) < 1.575 && max.y < 4.3 && min.y > 0.9, "{}", vehicle.icon);
+            }
+        }
+    }
+
+    #[test]
     fn no_two_faces_fight_for_one_place() {
         for vehicle in every_vehicle() {
-            let flickers = flicker::find(&model_of(vehicle).body);
-            assert!(flickers.is_empty(), "{}: {:?}", vehicle.icon, &flickers[..flickers.len().min(4)]);
+            let model = model_of(vehicle);
+            let looks = model.load.iter().flat_map(|load| [&load.empty, &load.full]);
+            let looks = looks.map(|look| [&model.body[..], look].concat());
+            for look in iter::once(model.body.clone()).chain(looks) {
+                let flickers = flicker::find(&look);
+                assert!(flickers.is_empty(), "{}: {:?}", vehicle.icon, &flickers[..flickers.len().min(4)]);
+            }
         }
     }
 }

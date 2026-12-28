@@ -126,7 +126,7 @@ pub fn build(livery: Livery) -> VehicleModel {
         build_body(b, &paint);
         add_text(b, &paint);
     });
-    VehicleModel { body, bogie: &BOGIE, pantograph: None }
+    VehicleModel { body, bogie: &BOGIE, pantograph: None, load: None }
 }
 
 /// Half length of the cab to its slanting windscreens.

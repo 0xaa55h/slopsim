@@ -1,6 +1,6 @@
 //! Every vehicle on the map, listed by the trains they are in.
 
-use super::info::state_of;
+use super::info::{load_of, state_of};
 use super::pictures::Pictures;
 use super::theme::{INK, IVORY, bold_font, text_font};
 use super::timetables::tell_delay;
@@ -57,7 +57,7 @@ pub fn show_roster(
         });
         let cars = || trains.iter().flat_map(|train| train.cars());
         let engines = cars().filter(|car| car.vehicle.is_powered()).count();
-        let mass = sum(cars().map(|car| car.vehicle.mass));
+        let mass = sum(cars().map(Car::mass));
         let others = cars().count() - engines;
         note(ui, &format!("Na mapě: hnací vozy {engines}, vagony {others}, celkem {} t", mass.round()));
     })
@@ -93,7 +93,7 @@ fn list(
     if is_empty {
         let is_any = !trains.is_empty();
         let letter = keys.letter(Action::Tool(TrackMode::Train));
-        let hint = format!("Na mapě zatím nic nestojí. Vlak postavíš nástrojem Vlaky ({letter}).");
+        let hint = format!("Na mapě zatím nic nestojí. Vlak postavíš nástrojem Nový vlak ({letter}).");
         note(ui, if is_any { "Takové vozy na mapě nejsou." } else { &hint });
     }
 }
@@ -127,7 +127,9 @@ fn show_car(ui: &mut Ui, pictures: &Pictures, car: &Car, is_marked: bool) -> boo
         return false;
     }
     let vehicle = car.vehicle;
-    let tooltip = format!("{}\n{}\nKlepnutím ho ukážeš na mapě", vehicle.name(), vehicle.specification());
+    let load = load_of(car).map_or_else(String::new, |load| format!("\n{load}"));
+    let about = vehicle.specification();
+    let tooltip = format!("{}\n{about}{load}\nKlepnutím ho ukážeš na mapě", vehicle.name());
     let name = format!("Row{}", car.id);
     let button = Button::new(&name, rect.size()).style(Style::Row).pressed(is_marked).tooltip(&tooltip);
     let response = button.show_at(ui, rect);
@@ -141,7 +143,7 @@ fn show_car(ui: &mut Ui, pictures: &Pictures, car: &Car, is_marked: bool) -> boo
     let ground = Rect::from_min_size(room.min, vec2(PICTURE.max(vehicle.length * PICTURE_SCALE + 8.0), ROW));
     ui.painter().add(siding_face().shape(ground));
     let picture = Rect::from_center_size(ground.center(), size_of(vehicle, PICTURE_SCALE));
-    draw_vehicle(ui, pictures, vehicle, car.is_turned, picture);
+    draw_vehicle(ui, pictures, car, picture);
     room.min.x = ground.max.x + GAP;
     let name = cut_text(ui, &vehicle.name(), text_font(), ink, room.width());
     let place = Align2::LEFT_CENTER.align_size_within_rect(name.size(), room).min.round();

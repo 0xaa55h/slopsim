@@ -23,7 +23,7 @@ use bevy::window::RequestRedraw;
 use sim::signals::{Lamp, SignalAspect};
 use sim::stations::StationBuilding;
 use sim::tracks::{TrackCurve, TrackTravel};
-use sim::trains::{Order, Stance, Vehicle};
+use sim::trains::{Car, Order, Stance};
 use std::f32::consts::PI;
 
 /// Metres from the ground to the way of the selected train, and how wide it is drawn.
@@ -166,9 +166,10 @@ fn show_ghost(preview: Res<Preview>, mut scenery: Scenery, mut shown: Local<Opti
     }
     *shown = preview.ghost.as_ref().map(|ghost| match ghost {
         Ghost::Train(vehicles) => {
-            let add = |(vehicle, stance, is_raised): &(Vehicle, Stance, bool)| {
-                let shown = vehicles::Shown::add(model_of(vehicle), vehicles::stand(stance), &mut scenery);
+            let add = |(car, stance, is_raised): &(Car, Stance, bool)| {
+                let shown = vehicles::Shown::add(model_of(car.vehicle), vehicles::stand(stance), &mut scenery);
                 shown.raise(*is_raised, &mut scenery);
+                shown.load(car.is_loaded, &mut scenery);
                 shown
             };
             ShownGhost::Train(vehicles.iter().map(add).collect())

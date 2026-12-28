@@ -1,9 +1,9 @@
 //! What is over a film: black bars, with the train's news, the speed of time and the choice of shots in
 //! the lower one.
 
-use super::bar::time_button;
 use super::info::describe;
 use super::pictures::Pictures;
+use super::strip::time_button;
 use super::theme::{IVORY, text_font};
 use super::widgets::{Button, ROW_HEIGHT, choice, choice_width, cut_text};
 use crate::clock::{Clock, TIME_SPEEDS};

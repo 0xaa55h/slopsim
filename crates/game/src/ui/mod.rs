@@ -1,8 +1,7 @@
-//! The interface: a bar along the bottom of the screen with the tools and a line that says what
-//! goes on, a tray above it with what the chosen tool offers, windows for what is selected, for all
-//! vehicles and for saved games, and a hint at the cursor.
+//! The interface: a strip along the top of the screen with menus and a line that says what goes on, a
+//! tray under it with what the chosen tool offers, windows for what is selected, for all vehicles and
+//! for saved games, and a hint at the cursor.
 
-mod bar;
 mod catalogue;
 mod categories;
 mod consist;
@@ -12,13 +11,16 @@ mod graph;
 mod info;
 mod menu;
 mod offers;
+mod picker;
 mod pictures;
 mod roster;
 mod saves;
 mod signal_settings;
 mod stations;
+mod strip;
 mod theme;
 mod timetables;
+mod tray;
 mod widgets;
 mod window;
 
@@ -32,22 +34,25 @@ use crate::film::Film;
 use crate::railway::Railway;
 use crate::redraw::{NextFrame, set_alarm};
 use crate::settings::Settings;
-use crate::tools::mode::GROUPS;
+use crate::terrain::Terrain;
 use crate::tools::{Hint, Numbers, Selection, SignalWish, Tools, TrackMode, Wish, Wishes};
-use bar::Bar;
 use bevy::asset::AssetEventSystems;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, RequestRedraw, WindowResizeConstraints};
-use bevy_egui::egui::{Context, Id, LayerId, Order, Rect, vec2};
+use bevy_egui::egui::{Context, Id, LayerId, Order, Rect, Ui, vec2};
 use bevy_egui::{EguiContexts, EguiPlugin, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 use catalogue::Catalogue;
 use graph::GraphWindow;
 use info::Info;
+use picker::{Picked, Picker};
 use pictures::Pictures;
+use sim::trains::Car;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+use strip::Strip;
 use theme::{Face, IVORY, PLATE, text_font};
 use timetables::TimetablesWindow;
+use widgets::Button;
 
 /// The interface keeps its size in pixels, so both windows have to fit side by side.
 const LEAST_WINDOW: Vec2 = Vec2::new(820.0, 500.0);
@@ -79,6 +84,16 @@ fn limit_window(window: Option<Single<&mut Window, With<PrimaryWindow>>>) {
     }
 }
 
+/// What opens over everything else, until something in it or beside it is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Popup {
+    /// One of those in the strip.
+    Menu(usize),
+    /// Those that the selected train can be given.
+    Categories,
+    Timetables,
+}
+
 /// What the interface remembers.
 #[derive(Resource, Debug, Default)]
 pub struct Interface {
@@ -88,9 +103,12 @@ pub struct Interface {
     /// The line of a category and its name as it is being written, and that of a new one.
     category: Option<(String, String)>,
     new_category: String,
-    /// The window of a train shows the categories it can have.
-    is_choosing_category: bool,
-    is_choosing_timetable: bool,
+    popup: Option<Popup>,
+    /// It was opened in this frame, and whether what it belongs to is still shown.
+    is_popup_new: bool,
+    is_popup_shown: bool,
+    /// What is being looked for in it.
+    search: String,
     timetables: TimetablesWindow,
     graph: GraphWindow,
     /// The station whose large diagram is shown.
@@ -100,9 +118,7 @@ pub struct Interface {
     /// While it is there, nothing else is.
     pub menu: Option<Menu>,
     catalogue: Catalogue,
-    /// The tool used last in each group.
-    last_used: [Option<TrackMode>; GROUPS.len()],
-    /// News for the bar, until when, and the tool that was chosen then: the help of another one
+    /// News for the strip, until when, and the tool that was chosen then: the help of another one
     /// is more important.
     news: Option<(String, Instant, TrackMode)>,
     /// Why the selected thing cannot be changed, and until when to say so.
@@ -118,6 +134,46 @@ pub struct Interface {
 }
 
 impl Interface {
+    fn toggle_popup(&mut self, popup: Popup) {
+        self.popup = if self.popup == Some(popup) { None } else { Some(popup) };
+        self.is_popup_new = true;
+        self.search.clear();
+    }
+
+    /// A button that opens a list of things. Returns the one that is chosen.
+    fn choose(
+        &mut self,
+        ui: &mut Ui,
+        button: Button,
+        popup: Popup,
+        key: &'static str,
+        items: &[(i32, &str)],
+        chosen: i32,
+    ) -> Option<i32> {
+        let is_open = self.popup == Some(popup);
+        self.is_popup_shown |= is_open;
+        let response = button.pressed(is_open).show(ui);
+        if response.clicked() {
+            self.toggle_popup(popup);
+            self.is_popup_shown = true;
+            return None;
+        }
+        if !is_open {
+            return None;
+        }
+        let picker = Picker { key, items, chosen, is_new: &mut self.is_popup_new };
+        let picked = picker.show(ui, response.rect, &mut self.search);
+        if !matches!(picked, Picked::Nothing) {
+            self.popup = None;
+        }
+        if let Picked::Item(id) = picked { Some(id) } else { None }
+    }
+
+    /// Closes an open menu or list. Tells whether there was one.
+    pub fn close_popups(&mut self) -> bool {
+        self.popup.take().is_some()
+    }
+
     pub fn toggle_roster(&mut self) {
         self.is_roster_open = !self.is_roster_open;
         self.is_list_of_categories_open = false;
@@ -189,7 +245,7 @@ impl Interface {
 
     /// Forgets everything about the game before this one.
     pub fn begin_anew(&mut self) {
-        *self = Self { catalogue: std::mem::take(&mut self.catalogue), last_used: self.last_used, ..Self::default() };
+        *self = Self { catalogue: std::mem::take(&mut self.catalogue), ..Self::default() };
     }
 
     pub fn is_saving(&self) -> bool {
@@ -201,9 +257,9 @@ impl Interface {
         self.refusal = Some((problem, Instant::now() + REFUSED_FOR, selection));
     }
 
-    /// Shows some news in the bar for a while.
+    /// Shows some news in the strip for a while.
     pub fn announce(&mut self, news: String, mode: TrackMode) {
-        self.news = Some((news, Instant::now() + bar::ANNOUNCED_FOR, mode));
+        self.news = Some((news, Instant::now() + strip::ANNOUNCED_FOR, mode));
     }
 
     /// What is new, and for how long it is still to be shown.
@@ -247,7 +303,7 @@ fn draw(
     pictures: Res<Pictures>,
     railway: Res<Railway>,
     clock: Res<Clock>,
-    (hint, numbers, film): (Res<Hint>, Res<Numbers>, Res<Film>),
+    (hint, numbers, film, terrain): (Res<Hint>, Res<Numbers>, Res<Film>, Res<Terrain>),
     alarm: Res<Alarm>,
     mut settings: ResMut<Settings>,
     mut tools: ResMut<Tools>,
@@ -269,6 +325,9 @@ fn draw(
     let interface = &mut *interface;
     let fleet = &railway.fleet;
     let mut wanted = Vec::new();
+    if interface.menu.is_some() || film.is_on() {
+        interface.popup = None;
+    }
     if let Some(menu) = &mut interface.menu {
         let mut chosen = settings.clone();
         menu.show(ctx, &pictures, &mut chosen, &mut interface.saves, &mut wanted);
@@ -291,14 +350,15 @@ fn draw(
         return;
     }
     show_numbers(ctx, &numbers);
-    let mode = tools.mode();
-    let options = &mut tools.bypass_change_detection().options;
-    if bar::show_tray(ctx, &pictures, keys, mode, options, interface, &mut wanted) {
+    let hand = tools.bypass_change_detection();
+    if tray::show_tray(ctx, &pictures, keys, hand, &mut interface.catalogue, &mut wanted) {
         tools.set_changed();
         redraw.write(RequestRedraw);
     }
     let tools = &*tools;
-    Bar { pictures: &pictures, tools, fleet, clock: &clock, keys, wishes: &mut wanted }.show(ctx, interface);
+    let is_grid_visible = terrain.is_grid_visible;
+    Strip { pictures: &pictures, tools, fleet, clock: &clock, keys, is_grid_visible, wishes: &mut wanted }
+        .show(ctx, interface);
     if interface.is_roster_open {
         let filter = &mut interface.filter;
         if roster::show_roster(ctx, &pictures, fleet, keys, tools.selected_car(), filter, &mut wanted) {
@@ -330,7 +390,16 @@ fn draw(
     } else {
         ctx.data_mut(|data| data.remove::<i32>(Id::new("DiagramOf")));
     }
+    interface.is_popup_shown = false;
     Info { pictures: &pictures, tools, fleet, keys, wishes: &mut wanted }.show(ctx, interface);
+    if !matches!(interface.popup, Some(Popup::Menu(_))) && !interface.is_popup_shown {
+        interface.popup = None;
+    }
+    if interface.is_popup_new {
+        // What a click opens is only there from the next frame on.
+        redraw.write(RequestRedraw);
+        interface.is_popup_new = !matches!(interface.popup, None | Some(Popup::Menu(_)));
+    }
     if tools.selection() == Selection::Nothing {
         interface.shown = None;
     }
@@ -346,6 +415,12 @@ fn draw(
         wishes.0.append(&mut wanted);
         redraw.write(RequestRedraw);
     }
+}
+
+/// Whether a button for the load of these vehicles loads them or empties them, and what is on it.
+fn loading_caption(cars: &[Car]) -> (bool, &'static str) {
+    let is_any_empty = cars.iter().any(|car| car.vehicle.load.is_some() && !car.is_loaded);
+    (is_any_empty, if is_any_empty { "Naložit vše" } else { "Vyložit vše" })
 }
 
 /// Numbers the points a train goes to, on the map and so under all windows.

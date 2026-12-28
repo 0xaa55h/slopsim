@@ -7,6 +7,7 @@ use super::widgets::{
     wrapped_choice, write,
 };
 use super::window::Window;
+use super::{Interface, Popup};
 use crate::tools::Wish;
 use bevy_egui::egui::{Align2, Color32, Context, ScrollArea, Ui, vec2};
 use sim::trains::{Fleet, Role, Timetable, Train, read_minute, show_minute};
@@ -495,14 +496,7 @@ pub fn facts_of_run(fleet: &Fleet, train: &Train) -> Vec<(&'static str, String)>
 }
 
 /// The timetable of a train, and all it can be given once that is clicked.
-pub fn choose_timetable(
-    ui: &mut Ui,
-    fleet: &Fleet,
-    train: &Train,
-    width: f32,
-    is_open: &mut bool,
-    wishes: &mut Vec<Wish>,
-) {
+pub fn choose_timetable(ui: &mut Ui, fleet: &Fleet, train: &Train, interface: &mut Interface, wishes: &mut Vec<Wish>) {
     let run = fleet.run_of(train);
     let own = run.map(|(timetable, ..)| timetable.id);
     let all = fleet.timetables();
@@ -510,13 +504,16 @@ pub fn choose_timetable(
     let caption = format!("Jízdní řád: {name}");
     row(ui, 2.0, ROW_HEIGHT, |ui| {
         let tooltip = if all.is_empty() {
-            "Nejdřív nějaký založ, tlačítkem s hodinami dole"
+            "Nejdřív nějaký založ v nabídce Vlaky, Jízdní řády"
         } else {
             "Podle čeho vlak sám jezdí"
         };
         let button = Button::text("ChooseTimetable", &caption).tooltip(tooltip).enabled(!all.is_empty());
-        if button.pressed(*is_open).show(ui).clicked() {
-            *is_open = !*is_open;
+        let names: Vec<_> = all.values().map(|timetable| (timetable.id, fleet.name_of_timetable(timetable))).collect();
+        let none = [(0, "Žádný")].into_iter();
+        let items: Vec<(i32, &str)> = none.chain(names.iter().map(|(id, name)| (*id, name.as_str()))).collect();
+        if let Some(id) = interface.choose(ui, button, Popup::Timetables, "Follow", &items, own.unwrap_or(0)) {
+            wishes.push(Wish::GiveTimetable((id > 0).then_some(id)));
         }
         if let Some(id) = own
             && Button::text("OpenTimetable", "Otevřít").show(ui).clicked()
@@ -528,15 +525,6 @@ pub fn choose_timetable(
         let button = Button::text("ResumeTimetable", "Pokračovat podle řádu");
         if button.tooltip("Vlak zruší svou cestu a jede do příští stanice").show(ui).clicked() {
             wishes.push(Wish::ResumeTimetable);
-        }
-    }
-    if *is_open && !all.is_empty() {
-        let names: Vec<_> = all.values().map(|timetable| (timetable.id, fleet.name_of_timetable(timetable))).collect();
-        let none = [(0, "Žádný")].into_iter();
-        let items: Vec<(i32, &str)> = none.chain(names.iter().map(|(id, name)| (*id, name.as_str()))).collect();
-        if let Some(id) = wrapped_choice(ui, "Follow", &items, Some(own.unwrap_or(0)), width) {
-            wishes.push(Wish::GiveTimetable((id > 0).then_some(id)));
-            *is_open = false;
         }
     }
 }

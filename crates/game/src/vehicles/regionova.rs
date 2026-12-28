@@ -93,7 +93,7 @@ pub fn build(car: Car) -> VehicleModel {
         build_body(b, car);
         add_text(b, car);
     });
-    VehicleModel { body, bogie: &AXLE, pantograph: None }
+    VehicleModel { body, bogie: &AXLE, pantograph: None, load: None }
 }
 
 /// Half width and half length of the body at a height, where the driver sits.

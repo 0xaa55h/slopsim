@@ -10,7 +10,7 @@ use bevy_egui::egui::{
     Align, Align2, Color32, FontId, Frame, Galley, Id, Layout, Margin, Pos2, Rect, Response, Sense, Shape, TextEdit,
     TextWrapMode, TextureId, Tooltip, Ui, UiBuilder, Vec2, pos2, vec2,
 };
-use sim::trains::Vehicle;
+use sim::trains::{Car, Vehicle};
 use std::sync::Arc;
 
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -104,6 +104,11 @@ impl<'a> Button<'a> {
         Self { text, ..self }
     }
 
+    /// An icon before the text.
+    pub fn with_icon(self, icon: TextureId, size: f32) -> Self {
+        Self { icon: Some((icon, size)), ..self }
+    }
+
     pub fn icon_size(self, size: f32) -> Self {
         Self { icon: self.icon.map(|(icon, _)| (icon, size)), ..self }
     }
@@ -174,6 +179,34 @@ impl<'a> Button<'a> {
         explain(&response, self.tooltip);
         response
     }
+}
+
+/// A row of a list, as wide and high as the button: its text from the left, after an icon if there is one, and a key
+/// at its right end.
+pub fn list_row(ui: &mut Ui, button: Button, icon: Option<TextureId>, text: &str, key: &str) -> Response {
+    const ICON: f32 = 16.0;
+    let (_, rect) = ui.allocate_space(button.size);
+    let response = button.style(Style::Row).show_at(ui, rect);
+    let ink = if button.is_disabled {
+        super::theme::FADED
+    } else if button.is_pressed || response.is_pointer_button_down_on() {
+        super::theme::INK
+    } else {
+        IVORY
+    };
+    let mut room = rect.shrink2(vec2(8.0, 0.0));
+    if let Some(icon) = icon {
+        let place = Align2::LEFT_CENTER.align_size_within_rect(Vec2::splat(ICON), room);
+        ui.painter().image(icon, place, WHOLE, ink);
+        room.min.x += ICON + 8.0;
+    }
+    if !key.is_empty() {
+        write(ui, room, Align2::RIGHT_CENTER, key, small_font(), if ink == IVORY { MUTED } else { ink });
+    }
+    let text = cut_text(ui, text, text_font(), ink, room.width());
+    let place = Align2::LEFT_CENTER.align_size_within_rect(text.size(), room).min.round();
+    ui.painter().galley(place, text, ink);
+    response
 }
 
 /// Shows a tooltip while the mouse rests on something.
@@ -431,6 +464,6 @@ pub fn size_of(vehicle: Vehicle, scale: f32) -> Vec2 {
     (vec2(vehicle.length, PICTURE_HEIGHT) * scale).ceil()
 }
 
-pub fn draw_vehicle(ui: &Ui, pictures: &Pictures, vehicle: Vehicle, is_turned: bool, rect: Rect) {
-    ui.painter().image(pictures.vehicle(vehicle.icon, is_turned), rect, WHOLE, Color32::WHITE);
+pub fn draw_vehicle(ui: &Ui, pictures: &Pictures, car: &Car, rect: Rect) {
+    ui.painter().image(pictures.vehicle(car), rect, WHOLE, Color32::WHITE);
 }

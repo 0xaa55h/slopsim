@@ -151,8 +151,7 @@ fn catalogue() {
     for vehicle in ALL_VEHICLES {
         let unit = vehicle.unit();
         assert!(!vehicle.is_joined_ahead && !unit[unit.len() - 1].is_joined_behind, "units are complete");
-        let car = |vehicle| Car { id: 0, vehicle, is_turned: false };
-        assert!(unit.windows(2).all(|p| car(p[0]).is_joined_to(&car(p[1]))), "units are complete");
+        assert!(unit.windows(2).all(|p| Car::new(p[0]).is_joined_to(&Car::new(p[1]))), "units are complete");
     }
 }
 

@@ -10,7 +10,7 @@ use glam::{Affine3A, Vec2};
 use sim::map::Plant;
 use sim::stations::StationBuilding;
 use sim::tracks::TrackCurve;
-use sim::trains::{Stance, Vehicle};
+use sim::trains::{Car, Stance};
 
 /// How near the mouse has to be to track.
 pub const PICK_METRES: f32 = 3.0;
@@ -71,7 +71,7 @@ pub enum Mark {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ghost {
     /// Vehicles, where they would stand, and whether their pantographs would be up.
-    Train(Vec<(Vehicle, Stance, bool)>),
+    Train(Vec<(Car, Stance, bool)>),
     Signal(SignalLook, Affine3A),
     /// The height of its floor, and the name on it.
     Building(StationBuilding, f32, String),

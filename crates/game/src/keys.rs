@@ -77,7 +77,7 @@ static ACTIONS: LazyLock<Vec<(Action, String, &'static str, char)>> = LazyLock::
         (Action::Film, "Filmový pohled", 'K'),
         (Action::ShowGrid, "Mřížka", 'G'),
     ];
-    let tools = every_tool().map(|tool| (Action::Tool(tool.mode), tool.name, tool.key));
+    let tools = every_tool().filter_map(|tool| Some((Action::Tool(tool.mode), tool.name, tool.key?)));
     let all = camera.into_iter().chain(tools).chain(others);
     let id = |action| if let Action::Tool(mode) = action { format!("{mode:?}") } else { format!("{action:?}") };
     all.map(|(action, name, letter)| (action, id(action), name, letter)).collect()

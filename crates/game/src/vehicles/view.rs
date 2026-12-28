@@ -46,6 +46,8 @@ pub struct Shown {
     parts: [Entity; 3],
     /// Its lowered and its raised pantograph.
     pantographs: Option<[Entity; 2]>,
+    /// What is there while it is empty and while it is loaded.
+    loads: Option<[Entity; 2]>,
     /// It has left the map, or has not come yet.
     is_beyond: bool,
 }
@@ -57,7 +59,10 @@ impl Shown {
         let bogie: &'static crate::model::Model = model.bogie;
         let parts = [body, scenery.add_movable("Bogie", bogie, front), scenery.add_movable("Bogie", bogie, rear)];
         let pantographs = model.pantograph.as_ref().map(|p| [&p.lowered, &p.raised].map(|p| scenery.dress(body, p)));
-        Self { parts, pantographs, is_beyond: false }
+        let loads = model.load.as_ref().map(|l| [&l.empty, &l.full].map(|look| scenery.dress(body, look)));
+        let shown = Self { parts, pantographs, loads, is_beyond: false };
+        shown.load(false, scenery);
+        shown
     }
 
     pub fn remove(self, scenery: &mut Scenery) {
@@ -74,11 +79,19 @@ impl Shown {
 
     /// Lifts its pantograph or lowers it, if it has one.
     pub fn raise(&self, is_raised: bool, scenery: &mut Scenery) {
-        if let Some(pantographs) = self.pantographs {
-            for (pantograph, is_seen) in pantographs.into_iter().zip([!is_raised, is_raised]) {
-                scenery.show(pantograph, is_seen);
-            }
-        }
+        choose(self.pantographs, is_raised, scenery);
+    }
+
+    /// Shows its load, if it can have one.
+    pub fn load(&self, is_loaded: bool, scenery: &mut Scenery) {
+        choose(self.loads, is_loaded, scenery);
+    }
+}
+
+/// Shows the first of two looks of a thing or the second.
+fn choose(looks: Option<[Entity; 2]>, is_second: bool, scenery: &mut Scenery) {
+    for (look, is_seen) in looks.into_iter().flatten().zip([!is_second, is_second]) {
+        scenery.show(look, is_seen);
     }
 }
 
@@ -180,5 +193,6 @@ fn show_train(
         }
         // They are only raised to a wire the vehicle can use.
         vehicle.raise(fleet.is_fed(train, i), scenery);
+        vehicle.load(car.is_loaded, scenery);
     }
 }

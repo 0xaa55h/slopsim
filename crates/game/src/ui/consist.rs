@@ -1,6 +1,7 @@
 //! A train from the side, to scale, its first vehicle on the left. Scrolls if it is longer than
 //! there is room.
 
+use super::info::load_of;
 use super::pictures::Pictures;
 use super::widgets::{Button, PICTURE_HEIGHT, Style, draw_vehicle, siding_face, size_of};
 use bevy_egui::egui::{Align, Layout, ScrollArea, Ui, UiBuilder, vec2};
@@ -68,14 +69,15 @@ impl Consist<'_> {
 
     fn car(&self, ui: &mut Ui, pictures: &Pictures, i: usize, car: &Car) -> bool {
         let number = if car.id > 0 { format!("Vůz {}: ", car.id) } else { String::new() };
+        let load = load_of(car).map_or_else(String::new, |load| format!("\n{load}"));
         let help = if self.help.is_empty() { String::new() } else { format!("\n{}", self.help) };
-        let tooltip = format!("{number}{}\n{}{help}", car.vehicle.name(), car.vehicle.specification());
+        let tooltip = format!("{number}{}\n{}{load}{help}", car.vehicle.name(), car.vehicle.specification());
         let (_, rect) = ui.allocate_space(size_of(car.vehicle, self.scale));
         let is_marked = self.marked == Some(i);
         let name = format!("{}Car{i}", self.name);
         let button = Button::new(&name, rect.size()).style(Style::Car).pressed(is_marked).tooltip(&tooltip);
         let response = button.show_at(ui, rect);
-        draw_vehicle(ui, pictures, car.vehicle, car.is_turned, rect);
+        draw_vehicle(ui, pictures, car, rect);
         if is_marked && self.shows_marked {
             ui.scroll_to_rect(rect, None);
         }

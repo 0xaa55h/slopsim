@@ -43,6 +43,8 @@ pub struct SavedCar {
     #[serde(rename = "Type")]
     pub icon: String,
     pub is_turned: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_loaded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -260,7 +262,12 @@ impl Fleet {
             routes: trip.routes.iter().filter_map(|id| index_of(*id)).collect(),
             until_dispatch: trip.until_dispatch,
         };
-        let saved_car = |c: &Car| SavedCar { id: c.id, icon: c.vehicle.icon.into(), is_turned: c.is_turned };
+        let saved_car = |c: &Car| SavedCar {
+            id: c.id,
+            icon: c.vehicle.icon.into(),
+            is_turned: c.is_turned,
+            is_loaded: c.is_loaded,
+        };
         let saved = |t: &Train| SavedTrain {
             id: t.id,
             cars: t.cars.iter().map(saved_car).collect(),
@@ -319,6 +326,7 @@ impl Fleet {
                 id: c.id,
                 vehicle: vehicle_named(&c.icon).expect("saved games are checked before they are loaded"),
                 is_turned: c.is_turned,
+                is_loaded: c.is_loaded,
             };
             let trip = known.trip.map(|trip| Trip {
                 is_shunting: trip.is_shunting,
@@ -434,6 +442,21 @@ impl Fleet {
             self.abandon(id);
             self.report();
         }
+    }
+
+    /// Loads a wagon of a standing train, given by its number, or all that can be, or else empties them.
+    /// Returns why it cannot be done.
+    pub fn set_loaded(&mut self, id: i32, car: Option<i32>, is_loaded: bool) -> Result<(), &'static str> {
+        let train = &self.trains[&id];
+        if let Some(problem) = find_loading_problem(train) {
+            return Err(problem);
+        }
+        let mut cars = train.cars.clone();
+        let chosen = cars.iter_mut().filter(|c| c.vehicle.load.is_some() && car.is_none_or(|number| number == c.id));
+        chosen.for_each(|car| car.is_loaded = is_loaded);
+        self.train_mut(id).set_cars(cars);
+        self.revision += 1;
+        Ok(())
     }
 
     /// Divides a standing train before the vehicle with this index. The part with a locomotive
@@ -970,7 +993,7 @@ impl Fleet {
 
     /// Lays a train out along the track as the switches lie. None if the track ends under it.
     fn assemble(&self, id: i32, middle: TrackPosition, forward: bool, vehicles: &[Vehicle]) -> Option<Train> {
-        let cars = vehicles.iter().map(|vehicle| Car { id: 0, vehicle, is_turned: false }).collect();
+        let cars = vehicles.iter().map(|vehicle| Car::new(vehicle)).collect();
         let mut train = Train::new(id, cars);
         let travel = TrackTravel::new(middle.segment_id, forward);
         train.steps.push(TrainStep { travel, limit: 0 });
@@ -1098,6 +1121,17 @@ pub fn find_uncoupling_problem(train: &Train) -> Option<&'static str> {
         Some("Vlak má jen jeden vůz")
     } else if train.speed > 0.0 || train.trip.is_some() {
         Some("Vlak musí stát bez naplánované cesty")
+    } else {
+        None
+    }
+}
+
+/// Why the wagons of a train cannot be loaded or emptied now, or none if they can.
+pub fn find_loading_problem(train: &Train) -> Option<&'static str> {
+    if train.cars.iter().all(|car| car.vehicle.load.is_none()) {
+        Some("Vlak nemá vozy na náklad")
+    } else if train.speed > 0.0 {
+        Some("Vlak musí stát")
     } else {
         None
     }

@@ -1,6 +1,5 @@
 //! The window that describes what is selected and lets the player change it.
 
-use super::Interface;
 use super::categories::choose_category;
 use super::consist::{Clicked, Consist};
 use super::pictures::Pictures;
@@ -10,6 +9,7 @@ use super::theme::{GOING, IVORY, MUTED, STANDING, WAITING, small_font, text_font
 use super::timetables::{choose_timetable, facts_of_run};
 use super::widgets::{Button, ROW_HEIGHT, Written, column, cut_text, entry, explain, note, paragraph, row};
 use super::window::Window;
+use super::{Interface, Popup, loading_caption};
 use crate::keys::{Action, Keys};
 use crate::tools::{Selection, SignalWish, Tools, TrackMode, Wish, distance, metres};
 use bevy_egui::egui::{Color32, Context, Id, Sense, Ui, vec2};
@@ -17,7 +17,7 @@ use sim::math::sum;
 use sim::signals::{LONGEST_SIGNAL_NAME, SPEED_ON_SIGHT, SignalType, TrackSignal};
 use sim::stations::{NamedStation, Platform};
 use sim::tracks::Catenary;
-use sim::trains::{Fleet, Train, TripKind, Vehicle, find_uncoupling_problem, show_minute};
+use sim::trains::{Car, Fleet, Train, TripKind, find_loading_problem, find_uncoupling_problem, show_minute};
 use std::iter;
 
 const WIDTH: f32 = 300.0;
@@ -190,8 +190,9 @@ impl Info<'_> {
 
     fn show_train(&mut self, ui: &mut Ui, train: &Train, car: Option<usize>, is_new: bool, interface: &mut Interface) {
         let fleet = self.fleet;
-        interface.is_choosing_category &= !is_new;
-        interface.is_choosing_timetable &= !is_new;
+        if is_new {
+            interface.popup = interface.popup.filter(|popup| matches!(popup, Popup::Menu(_)));
+        }
         let (state, color) = state_of(fleet, train, fleet.distance_left(train));
         paragraph(ui, &state, text_font(), color, WIDTH);
         let consist = Consist {
@@ -209,19 +210,23 @@ impl Info<'_> {
             Some(Clicked::Coupler(i)) => self.wishes.push(Wish::Uncouple(i)),
             None => {}
         }
-        if let Some(car) = car.map(|i| &train.cars()[i]) {
-            let galley = cut_text(ui, &format!("Vůz {}: {}", car.id, car.vehicle.name()), small_font(), MUTED, WIDTH);
+        let picked = car.map(|i| &train.cars()[i]);
+        if let Some(car) = picked {
+            let load = load_of(car).map_or_else(String::new, |load| format!(", {}", begun_small(&load)));
+            let text = format!("Vůz {}: {}{load}", car.id, car.vehicle.name());
+            let galley = cut_text(ui, &text, small_font(), MUTED, WIDTH);
             let (_, rect) = ui.allocate_space(vec2(WIDTH, galley.size().y.ceil()));
             ui.painter().galley(rect.min, galley, MUTED);
         }
-        note(ui, &facts_of(train.cars().iter().map(|car| car.vehicle)));
+        note(ui, &facts_of(train.cars()));
+        self.show_loading(ui, train, picked);
         if train.is_powered() {
             show_table(ui, &statistics_of(train, fleet));
             // Its timetable has a category of its own.
             if fleet.run_of(train).is_none() {
-                choose_category(ui, fleet, train, WIDTH, &mut interface.is_choosing_category, self.wishes);
+                choose_category(ui, fleet, train, interface, self.wishes);
             }
-            choose_timetable(ui, fleet, train, WIDTH, &mut interface.is_choosing_timetable, self.wishes);
+            choose_timetable(ui, fleet, train, interface, self.wishes);
         }
         if train.trip().is_some_and(sim::trains::Trip::may_call_on) {
             let tooltip = format!(
@@ -232,7 +237,7 @@ impl Info<'_> {
         }
         let with_letter = |text: &str, action| format!("{text} ({})", self.keys.letter(action));
         let how_to_send = with_letter(
-            "Pak klepni na kolej, návěstidlo nebo nástupiště. Se Shiftem jich můžeš zadat víc za sebou",
+            "Pak klepej na koleje, návěstidla nebo nástupiště, kam má vlak postupně jet",
             Action::Tool(TrackMode::Destination),
         );
         let how_to_couple =
@@ -258,6 +263,28 @@ impl Info<'_> {
                 (Button::text("RemoveTrain", "Odstranit"), Wish::RemoveSelected),
             ],
         );
+    }
+
+    /// Buttons that load the wagons of a train and empty them, if it has any for goods.
+    fn show_loading(&mut self, ui: &mut Ui, train: &Train, picked: Option<&Car>) {
+        if train.cars().iter().all(|car| car.vehicle.load.is_none()) {
+            return;
+        }
+        let problem = find_loading_problem(train);
+        row(ui, 2.0, ROW_HEIGHT, |ui| {
+            if let Some(car) = picked.filter(|car| car.vehicle.load.is_some()) {
+                let caption = if car.is_loaded { "Vyložit vůz" } else { "Naložit vůz" };
+                let button = Button::text("LoadCar", caption).tooltip(problem.unwrap_or("Jen ten, který je vybraný"));
+                if button.enabled(problem.is_none()).show(ui).clicked() {
+                    self.wishes.push(Wish::Load(Some(car.id), !car.is_loaded));
+                }
+            }
+            let (is_loading, caption) = loading_caption(train.cars());
+            let button = Button::text("LoadTrain", caption).tooltip(problem.unwrap_or("Všechny vozy na náklad"));
+            if button.enabled(problem.is_none()).show(ui).clicked() {
+                self.wishes.push(Wish::Load(None, is_loading));
+            }
+        });
     }
 
     /// `thing` is the platform or building of it that was clicked.
@@ -367,11 +394,17 @@ pub fn begun_small(text: &str) -> String {
     letters.next().map_or_else(String::new, |first| first.to_lowercase().chain(letters).collect())
 }
 
+/// What a wagon carries, or could carry. None if it is not for goods.
+pub fn load_of(car: &Car) -> Option<String> {
+    let load = car.vehicle.load?;
+    Some(if car.is_loaded { format!("Naložený: {}, {} t", load.name, load.mass) } else { "Prázdný".into() })
+}
+
 /// Length, weight and top speed of a train.
-pub fn facts_of(vehicles: impl Iterator<Item = Vehicle> + Clone) -> String {
-    let Some(speed) = vehicles.clone().map(|vehicle| vehicle.top_speed).min() else { return "Prázdný vlak".into() };
-    let length = sum(vehicles.clone().map(|vehicle| vehicle.length));
-    let mass = sum(vehicles.map(|vehicle| vehicle.mass));
+pub fn facts_of(cars: &[Car]) -> String {
+    let Some(speed) = cars.iter().map(|car| car.vehicle.top_speed).min() else { return "Prázdný vlak".into() };
+    let length = sum(cars.iter().map(|car| car.vehicle.length));
+    let mass = sum(cars.iter().map(Car::mass));
     format!("{length:.0} m, {} t, nejvýš {speed} km/h", mass.round())
 }
 
@@ -512,7 +545,7 @@ mod tests {
 
     #[test]
     fn an_empty_train_has_no_facts() {
-        assert_eq!(facts_of(iter::empty()), "Prázdný vlak");
-        assert!(facts_of(ALL_VEHICLES[..2].iter().copied()).ends_with("km/h"));
+        assert_eq!(facts_of(&[]), "Prázdný vlak");
+        assert!(facts_of(&[Car::new(ALL_VEHICLES[0]), Car::new(ALL_VEHICLES[1])]).ends_with("km/h"));
     }
 }

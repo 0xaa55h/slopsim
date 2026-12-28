@@ -21,7 +21,10 @@ mod vehicle_type;
 
 pub use category::{Categories, Category, LONGEST_CATEGORY_NAME, Role};
 pub use destination::{Destination, StopPoint};
-pub use fleet::{Fleet, NextSignal, SavedCar, SavedFleet, SavedLimit, SavedTrain, SavedTrip, find_uncoupling_problem};
+pub use fleet::{
+    Fleet, NextSignal, SavedCar, SavedFleet, SavedLimit, SavedTrain, SavedTrip, find_loading_problem,
+    find_uncoupling_problem,
+};
 pub use game_time::{GameTime, read_minute, show_minute};
 pub use lines::ServedLine;
 pub use orders::{NextPlan, Order};

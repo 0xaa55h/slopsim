@@ -16,7 +16,9 @@ fn main() -> ExitCode {
     let wanted: Vec<_> = arguments.collect();
     // Tall, so that clicks pass between the windows.
     let height = if wanted.first().is_some_and(|play| play == "checks") { 1152 } else { 648 };
-    let mut app = common::app(1152, height);
+    // The smallest window that the game allows.
+    let (width, height) = if wanted.first().is_some_and(|play| play == "small") { (820, 500) } else { (1152, height) };
+    let mut app = common::app(width, height);
     let (railway, steps) = match wanted.first().map(String::as_str) {
         None | Some("ui") => plays::interface(),
         Some("trip") => plays::trip(),
@@ -24,6 +26,8 @@ fn main() -> ExitCode {
         Some("station") => plays::station(),
         Some("land") => plays::land(),
         Some("yard") => plays::yard(),
+        Some("freight") => plays::freight(),
+        Some("small") => plays::small(),
         Some("shunting") => plays::shunting(),
         Some("points") => plays::points(),
         Some("areas") => plays::areas(),

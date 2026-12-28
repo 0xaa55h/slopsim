@@ -45,6 +45,30 @@ impl Map {
         point.abs().max_element() <= self.half_size() - margin
     }
 
+    /// The number of the tile at a place, row by row from the corner in the north-west. Places outside have the nearest.
+    pub fn tile_at(&self, point: Vec2) -> i32 {
+        let place = ((point + self.half_size()) / TileGrid::TILE_SIZE).floor();
+        let [x, y] = [place.x, place.y].map(|at| (at as i32).clamp(0, self.tiles - 1));
+        y * self.tiles + x
+    }
+
+    /// The tiles whose middle lies in a circle, in order. Without a radius it is the one at that place.
+    pub fn tiles_within(&self, middle: Vec2, radius: f32) -> Vec<i32> {
+        if radius <= 0.0 {
+            return vec![self.tile_at(middle)];
+        }
+        let [from, to] = [middle - radius, middle + radius].map(|corner| self.tile_at(corner));
+        let (rows, columns) = (from / self.tiles..=to / self.tiles, from % self.tiles..=to % self.tiles);
+        let tiles = rows.flat_map(|y| columns.clone().map(move |x| y * self.tiles + x));
+        tiles.filter(|tile| self.middle_of(*tile).distance(middle) <= radius).collect()
+    }
+
+    /// The place in the middle of a tile.
+    pub fn middle_of(&self, tile: i32) -> Vec2 {
+        Vec2::new((tile % self.tiles) as f32 + 0.5, (tile / self.tiles) as f32 + 0.5) * TileGrid::TILE_SIZE
+            - self.half_size()
+    }
+
     /// Two on opposite edges, or none.
     pub fn tunnels(&self) -> Vec<Tunnel> {
         if self.has_tunnels { generate_tunnels(self).into() } else { Vec::new() }

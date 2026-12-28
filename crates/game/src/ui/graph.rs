@@ -3,7 +3,7 @@
 use super::pictures::Pictures;
 use super::theme::{INK, IVORY, MUTED, small_font};
 use super::widgets::{Button, ROW_HEIGHT, choice_width, explain_at_mouse, note, row, well, wrapped_choice};
-use super::window::{BAR_HEIGHT, Window};
+use super::window::Window;
 use crate::tools::Wish;
 use bevy_egui::egui::epaint::TextShape;
 use bevy_egui::egui::{Color32, Context, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
@@ -187,7 +187,7 @@ impl GraphWindow {
             let line = self.choose_line(ui, fleet, width);
             self.show_controls(ui);
             let below = ui.next_widget_position().y - ctx.content_rect().min.y;
-            let height = (screen.y - BAR_HEIGHT - below - 24.0).max(200.0);
+            let height = (screen.y - below - 24.0).max(200.0);
             self.show_plot(ui, fleet, &line, vec2(width, height), wishes);
         })
     }

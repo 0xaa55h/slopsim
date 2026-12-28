@@ -50,7 +50,7 @@ pub fn build(is_trailer: bool) -> VehicleModel {
         build_body(b, is_trailer);
         add_text(b, is_trailer);
     });
-    VehicleModel { body, bogie: &AXLE, pantograph: None }
+    VehicleModel { body, bogie: &AXLE, pantograph: None, load: None }
 }
 
 fn build_body(b: &mut ModelBuilder, is_trailer: bool) {

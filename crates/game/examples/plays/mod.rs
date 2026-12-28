@@ -19,6 +19,7 @@ use sim::math::right_of;
 use sim::saves::SavedView;
 use sim::signals::SignalType;
 use sim::stations::{BuildingKind, PlatformWish, StationStyle};
+use sim::tile_grid::GroundType;
 use sim::tracks::{Catenary, Sleepers, TrackEquipment, TrackNetwork};
 use sim::trains::{self, Destination, Fleet, Vehicle};
 
@@ -353,8 +354,8 @@ pub fn station() -> Play {
 /// Windows over a station, planting and felling.
 pub fn land() -> Play {
     let at = |x: f32, z: f32, size: f32| with_rig(move |rig| rig.jump_to(Vec2::new(x, z), Some(size)));
-    let mut steps = vec![at(20.0, -45.0, 90.0), Wait(0.8), Click(Vec2::new(20.0, -46.0)), press("ShowSaves")];
-    steps.extend([shoot("land_windows"), press("ShowSaves"), Tap(KeyCode::Escape)]);
+    let mut steps = vec![at(20.0, -45.0, 90.0), Wait(0.8), Click(Vec2::new(20.0, -46.0)), press("MenuGame/ShowSaves")];
+    steps.extend([shoot("land_windows"), press("MenuGame/ShowSaves"), Tap(KeyCode::Escape)]);
     steps.extend([Tap(KeyCode::KeyI), shoot("land_tool"), at(120.0, -90.0, 110.0), Tap(KeyCode::KeyY)]);
     steps.extend([press("PlantReach2"), Wait(0.6), Point(Vec2::new(110.0, -100.0)), shoot("land_planting")]);
     steps.extend([press("PlantReach0"), press("PlantKind2"), Wait(0.6), Point(Vec2::new(118.0, -80.0))]);
@@ -537,8 +538,8 @@ pub fn points() -> Play {
     let (past, beside) = (Vec2::new(-108.0, 0.0), Vec2::new(-3.0, 9.8));
     let steps = vec![
         with_clock(0),
-        zoom(-4),
-        look_at(-55.0, 5.0),
+        zoom(-3),
+        look_at(-65.0, -5.0),
         Wait(0.5),
         click_on(train),
         press("SendTrain"),
@@ -548,23 +549,24 @@ pub fn points() -> Play {
         told("Posun, "),
         Click(past),
         orders(0),
+        // Every further click adds a point. Shift only chooses between a train and shunting.
+        LetGo(KeyCode::ShiftLeft),
         Point(beside),
+        Wait(0.3),
+        told("Bod 2, jako vlak, "),
+        told("se Shiftem na posun"),
+        Hold(KeyCode::ShiftLeft),
         Wait(0.3),
         told("Bod 2, posun, "),
         told("Předtím popojede o "),
         shoot("points_hint"),
-        LetGo(KeyCode::ShiftLeft),
-        Point(Vec2::new(-180.0, 0.0)),
-        Wait(0.3),
-        told("se Shiftem přidáš další bod"),
-        Hold(KeyCode::ShiftLeft),
-        Wait(0.3),
         Click(beside),
         orders(1),
         Click(past),
         orders(2),
         LetGo(KeyCode::ShiftLeft),
-        Tap(KeyCode::Escape),
+        Step::RightClick(past),
+        act(|world| assert_eq!(world.resource::<Tools>().mode(), TrackMode::Off)),
         Wait(0.3),
         shoot("points_ahead"),
         act(|world| assert_eq!(world.resource::<game::tools::Numbers>().0.len(), 3)),
@@ -573,13 +575,13 @@ pub fn points() -> Play {
         shoot("points_first_done"),
         pass(200.0, move |fleet| fleet.train(train).trip().is_none()),
         act(|world| assert!(world.resource::<game::tools::Numbers>().0.is_empty())),
-        // A click without Shift forgets the points.
         press("SendTrain"),
-        Hold(KeyCode::ShiftLeft),
         Click(Vec2::new(-180.0, 0.0)),
         Click(beside),
         orders(1),
-        LetGo(KeyCode::ShiftLeft),
+        // The first click after the tool is chosen again forgets the points.
+        Tap(KeyCode::Escape),
+        press("SendTrain"),
         Click(Vec2::new(-200.0, 0.0)),
         orders(0),
     ];
@@ -788,6 +790,63 @@ pub fn cabs() -> Play {
 }
 
 /// The main station of Jihlava when its trains have gone where they were going.
+/// A yard with loaded and empty wagons on painted ground.
+pub fn freight() -> Play {
+    let railway = freight_yard();
+    let steps = vec![
+        zoom(-4),
+        look_at(8.0, 4.0),
+        Wait(1.0),
+        shoot("freight"),
+        zoom(-4),
+        look_at(16.0, 0.0),
+        Wait(1.0),
+        shoot("freight_near"),
+        zoom(10),
+        look_at(0.0, 20.0),
+        press("MenuLand/ItemGround"),
+        press("GroundReach2"),
+        Point(Vec2::new(60.0, 60.0)),
+        Wait(1.0),
+        shoot("painting"),
+    ];
+    (railway, steps)
+}
+
+fn freight_yard() -> Railway {
+    let mut railway = build(|network| {
+        for z in [0.0, 5.0, 10.0] {
+            lay(network, (-150.0, z), (150.0, z), TrackEquipment::default());
+        }
+        let map = *network.map();
+        network.paint_ground(&map.tiles_within(Vec2::new(0.0, 22.0), 25.0), GroundType::Dirt, false);
+        network.paint_ground(&map.tiles_within(Vec2::new(40.0, 26.0), 10.0), GroundType::Rock, false);
+    });
+    let wagons: [Vehicle; 4] = [&trains::OPEN_WAGON, &trains::OPEN_WAGON, &trains::FLAT_WAGON, &trains::FLAT_WAGON];
+    let loaded = place(&mut railway, (0.0, 0.0), true, &[&[&trains::KOCOUR as Vehicle], &wagons[..]].concat());
+    railway.fleet.set_loaded(loaded, None, true).expect("it stands");
+    place(&mut railway, (0.0, 10.0), true, &wagons);
+    railway
+}
+
+/// Everything has to fit even in the smallest window.
+pub fn small() -> Play {
+    let mut railway = freight_yard();
+    for _ in 0..40 {
+        railway.fleet.add_timetable();
+    }
+    let train = *railway.fleet.trains().keys().next().expect("there is one");
+    let mut steps = vec![Wait(0.5)];
+    for menu in ["MenuGame", "MenuEdit", "MenuTracks", "MenuTraffic", "MenuTrains", "MenuLand", "MenuView"] {
+        steps.extend([press(menu), shoot(menu), Tap(KeyCode::Escape)]);
+    }
+    steps.extend([press("MenuTrains/ItemTrain"), press("Family1"), press("Kind1_1"), shoot("planner")]);
+    steps.extend([press("MenuTrains/ShowRoster"), Wait(0.3), shoot("planner_and_roster"), press("CloseRoster")]);
+    steps.extend([press("MenuTraffic/ItemSignal"), shoot("signal"), Tap(KeyCode::Escape)]);
+    steps.extend([click_on(train), Wait(0.3), shoot("train"), press("ChooseTimetable"), Wait(0.3), shoot("picker")]);
+    (railway, steps)
+}
+
 pub fn jihlava() -> Play {
     let railway = scenes::jihlava();
     let going: Vec<i32> = railway.fleet.trains().values().filter(|t| t.trip().is_some()).map(|t| t.id()).collect();
@@ -848,7 +907,7 @@ pub fn scenarios() -> Play {
         steps.extend([Tap(KeyCode::KeyZ), Wait(0.5), shoot(&format!("{i}_stations")), Tap(KeyCode::KeyZ)]);
         if i == 1 {
             // Its trains run by timetables.
-            steps.extend([press("OpenTimetables"), Wait(0.5), shoot("1_timetables")]);
+            steps.extend([press("MenuTrains/OpenTimetables"), Wait(0.5), shoot("1_timetables")]);
             steps.extend([pass(14.0 * 60.0, |_| false), press("Timetable1")]);
             steps.push(act(|world| {
                 let stations = fleet(world).network().stations().clone();

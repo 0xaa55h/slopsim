@@ -1,13 +1,14 @@
-//! Flat wagon Rmms of ELZEL with stanchions that fold down along the side, empty. Heights are above the rail
+//! Flat wagon Rmms of ELZEL with stanchions that fold down along the side, empty or with logs. Heights are above the rail
 //! top. 14.60 m over buffers, pivots 9 m apart and 12.6 m to load are its lettering; the rest is measured on a
 //! photograph of 33 54 3959 009-2, with the four axles as the scale.
 
 use crate::lettering::Style;
 use crate::model_builder::{ModelBuilder, at, facing, moved, rounded_rect, side_wall};
 use crate::tones::Tones;
-use crate::vehicles::{VehicleModel, aside};
+use crate::vehicles::{LoadModel, VehicleModel, aside, between};
 use bevy::color::Color;
 use glam::{Affine3A, Quat, vec2, vec3};
+use sim::random::SeededRandom;
 use std::f32::consts::FRAC_PI_2;
 
 use super::freight_parts::{BOGIE, add_brake_gear, add_end_gear, add_hand_wheel, add_hook};
@@ -26,6 +27,8 @@ const BLACK: Color = Color::srgb(0.115, 0.115, 0.125);
 const LID: Color = Color::srgb(0.17, 0.17, 0.18);
 const BLUE: Color = Color::srgb_u8(0x2f, 0x7c, 0xba);
 const WOOD: Color = Color::srgb_u8(0x83, 0x72, 0x5c);
+const BARK: Color = Color::srgb_u8(0x5a, 0x48, 0x39);
+const CUT: Color = Color::srgb_u8(0xc9, 0xa7, 0x74);
 const YELLOW: Color = Color::srgb(0.93, 0.69, 0.09);
 const WHITE: Color = Color::srgb(0.90, 0.91, 0.92);
 pub fn build() -> VehicleModel {
@@ -33,7 +36,13 @@ pub fn build() -> VehicleModel {
         build_body(b);
         add_text(b);
     });
-    VehicleModel { body, bogie: &BOGIE, pantograph: None }
+    // Two are up on the left without a load, as on the photograph.
+    let empty = ModelBuilder::make(|b| add_stanchions(b, |end, along| end < 0.0 && along > 1.0));
+    let full = ModelBuilder::make(|b| {
+        add_stanchions(b, |_, _| true);
+        add_logs(b);
+    });
+    VehicleModel { body, bogie: &BOGIE, pantograph: None, load: Some(LoadModel { empty, full }) }
 }
 
 fn build_body(b: &mut ModelBuilder) {
@@ -88,9 +97,6 @@ fn add_side(b: &mut ModelBuilder, side: f32) {
     beam(b, 0.0, FRAME_BOTTOM + 0.02, 2.0 * HALF_FRAME, 0.04, (-0.10, 0.02), LID);
     for end in [-1.0, 1.0] {
         for along in BOLTS {
-            // Two are up on the left, as on the photograph; the others lie towards the ends.
-            let is_up = end < 0.0 && along > 1.0;
-            add_stanchion(b, wall, end * along, if is_up { 0.0 } else { -end * FRAC_PI_2 });
             beam(b, end * along, BOLT_HEIGHT, 0.24, 0.30, (-0.04, 0.025), LID);
         }
         // Levers that lock them.
@@ -118,6 +124,46 @@ fn add_side(b: &mut ModelBuilder, side: f32) {
     }
     beam(b, 0.55, 0.95, 0.30, 0.09, (-0.05, -0.03), WHITE);
     add_hand_wheel(b, wall, 2.05, 0.62, 0.02);
+}
+
+/// Those that are not up lie towards the ends.
+fn add_stanchions(b: &mut ModelBuilder, is_up: fn(f32, f32) -> bool) {
+    for side in [-1.0, 1.0] {
+        let wall = side_wall(side, HALF_WIDTH);
+        for end in [-1.0, 1.0] {
+            for along in BOLTS {
+                let turn = if is_up(end, along) { 0.0 } else { -end * FRAC_PI_2 };
+                add_stanchion(b, wall, end * along, turn);
+            }
+        }
+    }
+}
+
+/// Two stacks of logs, each held by three pairs of stanchions.
+fn add_logs(b: &mut ModelBuilder) {
+    const RADIUS: f32 = 0.165;
+    const PITCH: f32 = 0.345;
+    const BEARER: f32 = 0.12;
+    let mut random = SeededRandom::new(50);
+    for end in [-1.0, 1.0] {
+        for along in [0.75, 2.95, 5.15] {
+            let place = at(0.0, DECK_TOP + BEARER / 2.0, end * along);
+            b.block(place, vec3(2.0 * HALF_WIDTH - 0.2, BEARER, 0.14), WOOD.darkened(0.3));
+        }
+        // Every row lies in the hollows of the one below. The upper ones are held by no stanchion and get narrower.
+        for (row, count) in [8, 7, 8, 7, 6, 5].into_iter().enumerate() {
+            let up = DECK_TOP + BEARER + RADIUS + row as f32 * PITCH * 0.866;
+            for i in 0..count {
+                let right = (i as f32 - (count - 1) as f32 / 2.0) * PITCH;
+                let radius = RADIUS * between(&mut random, 0.88, 1.0);
+                let [inner, outer] = [between(&mut random, 0.12, 0.30), between(&mut random, 5.95, 6.22)];
+                let bark = BARK.lightened(between(&mut random, 0.0, 0.10));
+                let [from, to] = [inner, outer].map(|z| at(right, up, end * z));
+                let cut = CUT.darkened(between(&mut random, 0.0, 0.12));
+                b.tipped_cylinder(from, to, radius, 8, bark, cut, false);
+            }
+        }
+    }
 }
 
 /// A tapered post with an eye at its tip, turned around its bolt.

@@ -55,7 +55,7 @@ pub fn build() -> VehicleModel {
         build_body(b);
         add_text(b);
     });
-    VehicleModel { body, bogie: &BOGIE, pantograph: None }
+    VehicleModel { body, bogie: &BOGIE, pantograph: None, load: None }
 }
 
 /// A place on the roof, by the angle up from the eave.

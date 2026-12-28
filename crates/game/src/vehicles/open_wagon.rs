@@ -1,13 +1,14 @@
-//! Open wagon Eas-u of ČD Cargo with high walls and two doors on each side, empty. Heights are above the rail
+//! Open wagon Eas-u of ČD Cargo with high walls and two doors on each side, empty or full of coal. Heights are above the rail
 //! top. 14.04 m over buffers and pivots 9 m apart (lettering and data sheet); the rest is measured on a
 //! photograph of 31 54 5958 691-5, with the four axles as the scale.
 
 use crate::lettering::Style;
 use crate::model_builder::{ModelBuilder, at, end_wall, facing, moved, side_wall};
 use crate::tones::Tones;
-use crate::vehicles::{VehicleModel, aside};
+use crate::vehicles::{LoadModel, VehicleModel, aside, between};
 use bevy::color::Color;
-use glam::{Affine3A, vec2, vec3};
+use glam::{Affine3A, EulerRot, Quat, Vec2, Vec3, vec2, vec3};
+use sim::random::SeededRandom;
 
 use super::freight_parts::{BOGIE, add_brake_gear, add_end_gear, add_hand_wheel, add_hook};
 
@@ -28,12 +29,58 @@ const RUST: Color = Color::srgb_u8(0x6b, 0x4a, 0x38);
 const METAL: Color = Color::srgb(0.30, 0.24, 0.23);
 const UNDERFRAME: Color = Color::srgb(0.14, 0.13, 0.13);
 const CREAM: Color = Color::srgb_u8(0xea, 0xdf, 0xb4);
+const COAL: Color = Color::srgb(0.085, 0.085, 0.095);
+
 pub fn build() -> VehicleModel {
     let body = ModelBuilder::make(|b| {
         build_body(b);
         add_text(b);
     });
-    VehicleModel { body, bogie: &BOGIE, pantograph: None }
+    VehicleModel {
+        body,
+        bogie: &BOGIE,
+        pantograph: None,
+        load: Some(LoadModel { empty: Vec::new(), full: ModelBuilder::make(build_coal) }),
+    }
+}
+
+/// Two heaps under the chutes it is loaded from, that slope down to the walls.
+fn build_coal(b: &mut ModelBuilder) {
+    const ACROSS: usize = 8;
+    const ALONG: usize = 36;
+    const HALF: Vec2 = vec2(1.355, 6.335);
+    let mut random = SeededRandom::new(58);
+    let height = |x: f32, z: f32| {
+        let to_side = 1.0 - (x / HALF.x).powi(2);
+        let to_middle = ((z.abs() - 3.1) / 3.2).clamp(-1.0, 1.0);
+        2.86 + 0.62 * to_side * (1.0 - 0.75 * to_middle * to_middle)
+    };
+    let place = |i: usize, count: usize, half: f32| (i as f32 / count as f32 * 2.0 - 1.0) * half;
+    let points: Vec<Vec3> = (0..=ALONG)
+        .flat_map(|j| (0..=ACROSS).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let (x, z) = (place(i, ACROSS, HALF.x), place(j, ALONG, HALF.y));
+            // The edges stay where they are, so that there is no gap at the walls.
+            let is_inside = (1..ACROSS).contains(&i) && (1..ALONG).contains(&j);
+            let [dx, dz] = [0, 1].map(|_| if is_inside { between(&mut random, -0.05, 0.05) } else { 0.0 });
+            at(x + dx, height(x, z) + between(&mut random, -0.05, 0.05), z + dz)
+        })
+        .collect();
+    for j in 0..ALONG {
+        for i in 0..ACROSS {
+            let corner = |i: usize, j: usize| points[j * (ACROSS + 1) + i];
+            let corners = [corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)];
+            b.face(corners, Vec3::Y, COAL.lightened(between(&mut random, 0.0, 0.05)));
+        }
+    }
+    // Large pieces on top.
+    for _ in 0..70 {
+        let (x, z) = (between(&mut random, -1.15, 1.15), between(&mut random, -6.0, 6.0));
+        let size = between(&mut random, 0.10, 0.22);
+        let turn = Quat::from_euler(EulerRot::XYZ, between(&mut random, 0.2, 1.3), between(&mut random, 0.0, 3.0), 0.4);
+        let lump = Affine3A::from_rotation_translation(turn, at(x, height(x, z) + 0.01, z));
+        b.block_at(lump, vec3(size, size * 0.7, size * 1.2), COAL.lightened(between(&mut random, 0.02, 0.08)));
+    }
 }
 
 fn build_body(b: &mut ModelBuilder) {

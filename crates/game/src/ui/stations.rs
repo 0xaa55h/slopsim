@@ -5,7 +5,7 @@ use super::info::state_of;
 use super::pictures::Pictures;
 use super::theme::{GOING, INK, IVORY, MUTED, SUNKEN, WAITING, bold_font, small_font, text_font};
 use super::widgets::{Button, Style, column, cut_text, note, separator, well, write};
-use super::window::{BAR_HEIGHT, Window};
+use super::window::{STRIP_HEIGHT, Window};
 use crate::tools::Wish;
 use bevy_egui::egui::{Align2, Color32, Context, Id, Rect, ScrollArea, Ui, vec2};
 use sim::stations::{StationLayout, StationTrack};
@@ -273,7 +273,7 @@ pub fn show_large_diagram(
     let window = Window { name: "Diagram", title: &title, is_on_right: false };
     window.show(ctx, pictures, |ui| {
         let screen = ctx.content_rect().size();
-        let room = vec2(screen.x - 60.0, screen.y - BAR_HEIGHT - 100.0).max(vec2(200.0, 120.0));
+        let room = vec2(screen.x - 60.0, screen.y - STRIP_HEIGHT - 100.0).max(vec2(200.0, 120.0));
         let size = vec2(station.diagram.size.x, station.diagram.size.y);
         let scale = (room.x / size.x).min(room.y / size.y).clamp(LEAST_SCALE, 1.3);
         well(ui, |ui| {

@@ -41,6 +41,15 @@ pub enum VehicleKind {
 /// A vehicle of the catalogue. There is one of each, however many of them drive around.
 pub type Vehicle = &'static VehicleType;
 
+/// What a wagon can carry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Load {
+    /// For use inside a sentence.
+    pub name: &'static str,
+    /// In tonnes.
+    pub mass: f32,
+}
+
 /// A locomotive, railcar or wagon the planner offers: a class in one of its liveries. Lengths are in metres
 /// over buffers and between bogie pivots, the speed in km/h, mass in tonnes, power in kW and pull
 /// in kN; wagons have neither.
@@ -61,6 +70,8 @@ pub struct VehicleType {
     pub supplies: &'static [Catenary],
     /// What a wagon is for.
     pub purpose: &'static str,
+    /// None for those that are always the same.
+    pub load: Option<Load>,
     /// Whether the next car of a fixed unit belongs at its front or rear end. Such cars are never uncoupled.
     pub is_joined_ahead: bool,
     pub is_joined_behind: bool,
@@ -179,6 +190,7 @@ const PLAIN: VehicleType = VehicleType {
     pull: 0.0,
     supplies: &[],
     purpose: "",
+    load: None,
     is_joined_ahead: false,
     is_joined_behind: false,
     is_control_car: false,
@@ -327,6 +339,7 @@ pub static OPEN_WAGON: VehicleType = VehicleType {
     top_speed: 120,
     mass: 21.96,
     purpose: "Otevřený vysokostěnný vůz na uhlí, šrot, dřevo a jiný sypký náklad, 72 m³",
+    load: Some(Load { name: "uhlí", mass: 58.0 }),
     ..PLAIN
 };
 
@@ -340,6 +353,7 @@ pub static FLAT_WAGON: VehicleType = VehicleType {
     top_speed: 120,
     mass: 20.26,
     purpose: "Plošinový vůz se sklopnými klanicemi na trubky, kmeny, ocel a stroje",
+    load: Some(Load { name: "kmeny", mass: 50.0 }),
     ..PLAIN
 };
 

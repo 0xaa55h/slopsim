@@ -1,14 +1,34 @@
 use crate::map::Map;
 use crate::math::floor_to_int;
 use glam::{IVec2, Vec3};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum GroundType {
     #[default]
     Grass,
     Dirt,
     Rock,
+}
+
+impl GroundType {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Grass => "Tráva",
+            Self::Dirt => "Hlína",
+            Self::Rock => "Skála",
+        }
+    }
+
+    /// Goes through all of them.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Grass => Self::Dirt,
+            Self::Dirt => Self::Rock,
+            Self::Rock => Self::Grass,
+        }
+    }
 }
 
 /// Ground type per tile, plus conversion between world metres and tiles.
@@ -74,11 +94,6 @@ impl TileGrid {
     pub fn set_tile(&mut self, tile: IVec2, ground: GroundType) {
         let at = self.index_of(tile);
         self.tiles[at] = ground;
-    }
-
-    /// One byte per tile, row by row.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        self.tiles.iter().map(|tile| *tile as u8).collect()
     }
 
     fn index_of(&self, tile: IVec2) -> usize {

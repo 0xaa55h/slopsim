@@ -3,8 +3,9 @@
 use sim::map::PlantKind;
 use sim::signals::{SignalType, TrackSignal};
 use sim::stations::{BuildingKind, PlatformWish, StationStyle};
+use sim::tile_grid::GroundType;
 use sim::tracks::{TrackEquipment, crossover};
-use sim::trains::{ALL_VEHICLES, Vehicle};
+use sim::trains::{ALL_VEHICLES, Car, Vehicle};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
@@ -21,8 +22,12 @@ pub struct Options {
     pub plant: Option<PlantKind>,
     /// Radius of the circle in which trees are planted or felled, or 0 for one at a time.
     pub plant_reach: f32,
-    /// The train put together in the planner.
-    pub vehicles: Vec<Vehicle>,
+    /// What to paint the ground with.
+    pub ground: GroundType,
+    /// Radius of the brush for it, or 0 for one tile at a time.
+    pub ground_reach: f32,
+    /// The train put together in the planner. Its vehicles have no numbers yet.
+    pub cars: Vec<Car>,
     pub signal: SignalWish,
 }
 
@@ -38,9 +43,18 @@ impl Default for Options {
             building: BuildingKind::Country,
             plant: None,
             plant_reach: 0.0,
-            vehicles: vec![ALL_VEHICLES[0]],
+            ground: GroundType::Dirt,
+            ground_reach: 0.0,
+            cars: vec![Car::new(ALL_VEHICLES[0])],
             signal: SignalWish::default(),
         }
+    }
+}
+
+impl Options {
+    /// Those of the planned train.
+    pub fn vehicles(&self) -> Vec<Vehicle> {
+        self.cars.iter().map(|car| car.vehicle).collect()
     }
 }
 

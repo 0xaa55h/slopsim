@@ -26,6 +26,7 @@ use sim::map::{Map, PlantKind};
 use sim::math::right_of;
 use sim::signals::SignalType;
 use sim::stations::{BuildingKind, PlatformWish, StationStyle};
+use sim::tile_grid::GroundType;
 use sim::tracks::overhead::SignalMount;
 use sim::tracks::{Catenary, TrackAnchor, TrackCurve, TrackEquipment, TrackNetwork, planner};
 use sim::trains::{self, Fleet, Train, Vehicle};
@@ -81,8 +82,8 @@ fn selection(world: &World) -> Selection {
     world.resource::<Tools>().selection()
 }
 
-fn plan(world: &World) -> &[Vehicle] {
-    &world.resource::<Tools>().options.vehicles
+fn plan(world: &World) -> Vec<Vehicle> {
+    world.resource::<Tools>().options.vehicles()
 }
 
 fn rig(world: &mut World) -> &CameraRig {
@@ -133,7 +134,7 @@ pub fn play(saves: PathBuf) -> (Railway, Vec<Step>) {
     for part in [view, laying, equipment, removing, signals, masts, parallels, planner_and_trains, letters] {
         steps.extend(part());
     }
-    for part in [filming, ranking, rostering, building, naming, planting, time] {
+    for part in [filming, ranking, loading, choosing, rostering, building, naming, planting, painting, time] {
         steps.extend(part());
     }
     steps.extend(saving(saves));
@@ -196,6 +197,15 @@ fn view() -> Vec<Step> {
     steps.extend([
         click(0.0, 0.0),
         check("clicks do nothing while no tool is chosen", |w| laid(w) == 0 && selection(w) == Selection::Nothing),
+        press("MenuView/ShowGrid"),
+        check("a menu shows the grid", |w| w.resource::<Terrain>().is_grid_visible && !is_seen(w, "ShowGrid")),
+        press("MenuView/ShowGrid"),
+        check("and hides it", |w| !w.resource::<Terrain>().is_grid_visible),
+        press("MenuGame"),
+        Step::Hover("MenuTracks".into()),
+        check("the mouse goes from one open menu to the next", |w| is_seen(w, "ItemLay") && !is_seen(w, "ShowSaves")),
+        press("MenuTracks"),
+        check("another click closes it", |w| !is_seen(w, "ItemLay")),
     ]);
     steps
 }
@@ -226,6 +236,15 @@ fn laying() -> Vec<Step> {
         click(80.0, 40.0),
         check("so that the next click only starts another", |w| laid(w) == 2),
         RightClick(Vec2::ZERO),
+        press("MenuView"),
+        click(60.0, 60.0),
+        check("a click beside an open menu closes it and starts nothing", |w| !is_seen(w, "Tunnel") && laid(w) == 2),
+        press("MenuView"),
+        RightClick(Vec2::new(60.0, 60.0)),
+        check("and so does a right click", |w| !is_seen(w, "Tunnel") && mode(w) == TrackMode::Lay),
+        press("MenuView"),
+        Tap(KeyCode::Escape),
+        check("Esc closes only the menu", |w| !is_seen(w, "Tunnel") && mode(w) == TrackMode::Lay),
         press("Paint"),
         check("the panel changes the tool and lays nothing underneath", |w| {
             mode(w) == TrackMode::Paint && laid(w) == 2
@@ -234,13 +253,13 @@ fn laying() -> Vec<Step> {
 }
 
 fn equipment() -> Vec<Step> {
-    let mut steps: Vec<_> = presses("Catenary2 Tunnel").collect();
+    let mut steps: Vec<_> = presses("Catenary2 MenuView/Tunnel").collect();
     steps.extend([
         check("the tunnel button shows a tunnel", |w| rig(w).target_focus().length() > 1500.0),
         look_at(0.0, 0.0),
         Wait(0.8),
     ]);
-    steps.extend(presses("Signal Signal10 Faster"));
+    steps.extend(presses("MenuTraffic/ItemSignal Signal10 Faster"));
     steps.push(check("speed boards are chosen by icon and step", |w| {
         let wish = w.resource::<Tools>().options.signal;
         wish.kind == SignalType::SpeedBoard && wish.speed() == 90
@@ -249,9 +268,9 @@ fn equipment() -> Vec<Step> {
     steps.push(check("signals get their speed step by step", |w| w.resource::<Tools>().options.signal.speed() == 60));
     steps.extend(presses("Slower Slower Slower Slower Mount1"));
     steps.push(check("they can be hung up", |w| w.resource::<Tools>().options.signal.is_hung));
-    steps.extend(presses("Mount0 OpenLay"));
+    steps.extend(presses("Mount0 MenuTracks/ItemPaint"));
     steps.extend([
-        check("a group opens with the tool used last", |w| mode(w) == TrackMode::Paint),
+        check("a menu has the tools", |w| mode(w) == TrackMode::Paint && !is_seen(w, "ItemPaint")),
         click(-10.0, 0.0),
         check("refitting changes the whole piece", |w| {
             let mut own = network(w).segments().values().filter(|segment| !segment.fixed);
@@ -546,14 +565,21 @@ fn planner_and_trains() -> Vec<Step> {
         check("its trip can be planned at once", |w| mode(w) == TrackMode::Destination),
         click(12.0, -50.0),
         check("a click on the track sends it there", |w| {
-            first(w).trip().is_some_and(|trip| trip.destination.node_id.is_none()) && mode(w) == TrackMode::Off
+            first(w).trip().is_some_and(|trip| trip.destination.node_id.is_none()) && mode(w) == TrackMode::Destination
+        }),
+        RightClick(Vec2::new(12.0, -50.0)),
+        check("a right click ends that and keeps the train selected", move |w| {
+            mode(w) == TrackMode::Off && matches!(selection(w), Selection::Train(t, _) if t == id(w))
         }),
         press("SendTrain"),
         click(40.0, -50.0),
         check("a click on the end of the track sends it there", move |w| {
             let is_selected = matches!(selection(w), Selection::Train(t, _) if t == id(w));
-            first(w).trip().is_some_and(|t| t.destination.node_id.is_some()) && mode(w) == TrackMode::Off && is_selected
+            first(w).trip().is_some_and(|t| t.destination.node_id.is_some())
+                && first(w).orders().is_empty()
+                && is_selected
         }),
+        Tap(KeyCode::Escape),
         pass(60.0),
         check("it drives there by itself", |w| {
             let train = first(w);
@@ -570,7 +596,7 @@ fn filming() -> Vec<Step> {
         press("FilmTrain"),
         Wait(0.5),
         check("a button starts the film", |w| {
-            w.resource::<Film>().train() == Some(first(w).id()) && !is_seen(w, "Undo") && is_seen(w, "LeaveFilm")
+            w.resource::<Film>().train() == Some(first(w).id()) && !is_seen(w, "MenuEdit") && is_seen(w, "LeaveFilm")
         }),
     ];
     let keys = [
@@ -623,7 +649,7 @@ fn filming() -> Vec<Step> {
         }),
         Tap(KeyCode::KeyK),
         Frame,
-        check("K leaves it again", |w| !w.resource::<Film>().is_on() && cabs(w) == 0 && is_seen(w, "Undo")),
+        check("K leaves it again", |w| !w.resource::<Film>().is_on() && cabs(w) == 0 && is_seen(w, "MenuEdit")),
         check("and the view is from above again", |w| {
             let projection = w.query_filtered::<&Projection, With<CameraRig>>().single(w).expect("there is a camera");
             matches!(projection, Projection::Orthographic(_))
@@ -659,7 +685,7 @@ fn ranking() -> Vec<Step> {
         move |button: &'static str, name: &'static str| then(move |w| vec![press(&format!("{button}{}", id(w, name)))]);
     let is_at = move |w: &World, name: &str, place: usize| names(w).get(place).is_some_and(|other| other == name);
     vec![
-        press("OpenTimetables"),
+        press("MenuTrains/OpenTimetables"),
         press("ShowCategories"),
         Frame,
         check("the list of timetables leads to the priorities", |w| {
@@ -695,12 +721,15 @@ fn ranking() -> Vec<Step> {
         press("ChooseCategory"),
         Frame,
         shoot("choose_category"),
-        on("Give", "Pn"),
+        Step::Write("pn".into()),
+        shoot("search_category"),
+        Tap(KeyCode::Enter),
+        Frame,
         check("a train can be given a category", |w| {
             let train = first(w);
             trains(w).name_of(train) == format!("Pn {}", train.id()) && !is_seen(w, "Give0")
         }),
-        press("OpenTimetables"),
+        press("MenuTrains/OpenTimetables"),
         press("ShowCategories"),
         on("RemoveCategory", "Pn"),
         check("without its category it is a plain train again", |w| {
@@ -781,7 +810,7 @@ pub fn tunnels() -> (Railway, Vec<Step>) {
         check("and later", eye_is_outside),
         press("LeaveFilm"),
         Tap(KeyCode::Escape),
-        press("OpenTimetables"),
+        press("MenuTrains/OpenTimetables"),
         Frame,
         shoot("list"),
         // It is far down in the list.
@@ -810,7 +839,7 @@ pub fn graph() -> (Railway, Vec<Step>) {
         })
     };
     let steps = vec![
-        press("OpenTimetables"),
+        press("MenuTrains/OpenTimetables"),
         press("ShowGraph"),
         check("the graph takes the place of the list", is_open),
         shoot("graph"),
@@ -885,7 +914,7 @@ pub fn timetables() -> (Railway, Vec<Step>) {
 
     let mut steps = vec![with_rig(|rig| rig.jump_to(Vec2::new(-450.0, 0.0), None)), zoom(4), Wait(1.0)];
     steps.extend([
-        press("OpenTimetables"),
+        press("MenuTrains/OpenTimetables"),
         Frame,
         check("the bar opens the list of timetables", |w| is_seen(w, "AddTimetable")),
         shoot("timetables_empty"),
@@ -1079,8 +1108,7 @@ fn building() -> Vec<Step> {
         undo(),
         undo(),
         check("which undoes in one step", move |w| is_laid(w, 0.0)),
-        press("OpenPlatform"),
-        check("stations open with platforms", |w| mode(w) == TrackMode::Platform),
+        press("MenuLand/ItemPlatform"),
         press("PlatformStyle1"),
         click(-35.0, 3.0),
         click(15.0, 3.0),
@@ -1250,6 +1278,149 @@ fn planting() -> Vec<Step> {
     steps
 }
 
+/// The ground at a place, as the player sees it.
+fn ground_at(world: &World, x: f32, z: f32) -> GroundType {
+    let grid = world.resource::<Terrain>().grid();
+    let shown = grid.tile(grid.world_to_tile(Vec3::new(x, 0.0, z)));
+    let own = network(world).ground().get(&network(world).map().tile_at(Vec2::new(x, z)));
+    assert_eq!(own.copied().unwrap_or_default(), shown, "what is shown is what is there");
+    shown
+}
+
+fn painting() -> Vec<Step> {
+    let painted = |w: &World| network(w).ground().len() as f32;
+    vec![
+        press("MenuLand/ItemGround"),
+        check("the ground is painted with a tool of its own", |w| mode(w) == TrackMode::Ground),
+        click(30.0, 30.0),
+        check("a click paints one tile", move |w| painted(w) == 1.0 && ground_at(w, 30.0, 30.0) == GroundType::Dirt),
+        Tap(KeyCode::KeyR),
+        Drag(Vec2::new(-30.0, 30.0), Vec2::new(26.0, 34.0)),
+        check("dragging paints a line of what R has chosen", move |w| {
+            painted(w) >= 14.0
+                && (0..14).all(|i| {
+                    let along = i as f32 / 13.0;
+                    ground_at(w, -30.0 + 56.0 * along, 30.0 + 4.0 * along) == GroundType::Rock
+                })
+        }),
+        undo(),
+        check("which undoes in one step", move |w| painted(w) == 1.0 && ground_at(w, 0.0, 32.0) == GroundType::Grass),
+        press("GroundKind1"),
+        press("GroundReach2"),
+        click(0.0, 40.0),
+        check("a large brush paints a circle", move |w| {
+            painted(w) > 100.0 && ground_at(w, 18.0, 52.0) == GroundType::Dirt
+        }),
+        press("GroundKind0"),
+        press("GroundReach1"),
+        click(0.0, 40.0),
+        check("grass takes paint away", move |w| {
+            ground_at(w, 0.0, 40.0) == GroundType::Grass && ground_at(w, 18.0, 52.0) == GroundType::Dirt
+        }),
+        undo(),
+        undo(),
+        undo(),
+        check("all undone", move |w| painted(w) == 0.0 && ground_at(w, 30.0, 30.0) == GroundType::Grass),
+        Tap(KeyCode::Escape),
+    ]
+}
+
+/// Wagons get their load in the planner or while they stand.
+fn loading() -> Vec<Step> {
+    let loads = |w: &World| -> Vec<bool> {
+        let last = trains(w).trains().values().last().expect("there is a train");
+        last.cars().iter().map(|car| car.is_loaded).collect()
+    };
+    vec![
+        note("trains", |w| trains(w).trains().len() as f32),
+        Tap(KeyCode::KeyL),
+        press("ClearTrain"),
+        press("Family1"),
+        press("Kind1_1"),
+        press("Model0"),
+        press("Vehicleeas_cdc"),
+        press("Cargo1"),
+        press("Vehicleeas_cdc"),
+        press("Model1"),
+        press("Vehiclermms_elzel"),
+        check("the planner has loaded and empty wagons", |w| {
+            let cars = &w.resource::<Tools>().options.cars;
+            cars.iter().map(|car| car.is_loaded).eq([false, true, true])
+        }),
+        // On the free track beside the other train.
+        click(0.0, -45.0),
+        check("they are placed as they were planned", move |w| {
+            trains(w).trains().len() as f32 == noted(w, "trains") + 1.0 && loads(w) == [false, true, true]
+        }),
+        check("and weigh as much", |w| {
+            let last = trains(w).trains().values().last().expect("there is a train");
+            (last.mass() - 2.0 * 21.96 - 20.26 - 108.0).abs() < 0.01
+        }),
+        Tap(KeyCode::Escape),
+        press("LoadTrain"),
+        check("standing wagons are all loaded at once", move |w| loads(w) == [true; 3]),
+        press("LoadTrain"),
+        check("and emptied", move |w| loads(w) == [false; 3]),
+        press("SelectedCar1"),
+        press("LoadCar"),
+        check("or one at a time", move |w| loads(w) == [false, true, false]),
+        press("RemoveTrain"),
+        Tap(KeyCode::KeyL),
+        press("Cargo0"),
+        press("ClearTrain"),
+        press("Family0"),
+        Tap(KeyCode::Escape),
+    ]
+}
+
+/// However many timetables there are, all can be reached.
+fn choosing() -> Vec<Step> {
+    let is_whole = |w: &mut World, name: &str| {
+        let room = w.query::<&Window>().single(w).expect("there is a window").resolution.size();
+        crate::common::player::find(w, name).is_some_and(|at| at.cmpge(Vec2::ZERO).all() && at.cmplt(room).all())
+    };
+    vec![
+        act(|w| {
+            let mut fleet = fleet(w);
+            for _ in 0..40 {
+                fleet.add_timetable();
+            }
+        }),
+        then(|w| vec![Click(trains(w).stances_of(first(w))[0].middle())]),
+        press("ChooseTimetable"),
+        check("a long list opens whole on the screen", move |w| is_whole(w, "FindFollow") && is_whole(w, "Follow0")),
+        shoot("timetable_picker"),
+        then(|w| {
+            let (_, wanted) = trains(w).timetables().last_key_value().expect("there are 40");
+            vec![Step::Write(trains(w).name_of_timetable(wanted)), Tap(KeyCode::Enter), Frame]
+        }),
+        check("a search finds the one that is wanted", |w| {
+            let wanted = trains(w).timetables().last_key_value().map(|(id, _)| *id);
+            trains(w).run_of(first(w)).map(|(timetable, ..)| timetable.id) == wanted && !is_seen(w, "FindFollow")
+        }),
+        press("ChooseTimetable"),
+        check("it opens where the chosen one is", |w| {
+            let last = trains(w).timetables().last_key_value().map(|(id, _)| format!("Follow{id}"));
+            is_seen(w, &last.expect("there are 40")) && !is_seen(w, "Follow0")
+        }),
+        Step::Write("zadny".into()),
+        Tap(KeyCode::Enter),
+        Frame,
+        check("and the first takes it away", |w| trains(w).run_of(first(w)).is_none()),
+        press("ChooseTimetable"),
+        click(-20.0, 60.0),
+        check("a click on the map only closes the list", |w| {
+            !is_seen(w, "FindFollow") && matches!(selection(w), Selection::Train(..))
+        }),
+        act(|w| {
+            let mut fleet = fleet(w);
+            for id in fleet.timetables().keys().copied().collect::<Vec<_>>() {
+                fleet.remove_timetable(id);
+            }
+        }),
+    ]
+}
+
 fn time_speed(world: &World) -> u32 {
     world.resource::<Clock>().speed()
 }
@@ -1293,7 +1464,7 @@ fn saving(folder: PathBuf) -> Vec<Step> {
         [network.segments().len(), network.signals().len(), network.buildings().len(), network.platforms().len()]
     };
     vec![
-        press("ShowSaves"),
+        press("MenuGame/ShowSaves"),
         press("SaveGame"),
         check("a button saves the game", {
             let files = files.clone();
@@ -1312,7 +1483,7 @@ fn saving(folder: PathBuf) -> Vec<Step> {
         with_rig(|rig| rig.jump_to(Vec2::new(500.0, 500.0), Some(300.0))),
         // Platforms stay when their track goes.
         check("then everything else is torn down", move |w| counts(w)[..3] == [4, 0, 0]),
-        then(|w| if is_seen(w, "Load0") { Vec::new() } else { vec![press("ShowSaves")] }),
+        then(|w| if is_seen(w, "Load0") { Vec::new() } else { vec![press("MenuGame/ShowSaves")] }),
         press("Load0"),
         check("loading brings it back", move |w| {
             counts(w)[0] as f32 == noted(w, "segments")
@@ -1338,7 +1509,7 @@ fn saving(folder: PathBuf) -> Vec<Step> {
                 files() == 1 && !std::fs::read_to_string(file).unwrap().contains("Vsetín")
             }
         }),
-        press("ShowSaves"),
+        press("MenuGame/ShowSaves"),
         press("Delete0"),
         check("deleting asks first", {
             let files = files.clone();
@@ -1349,7 +1520,7 @@ fn saving(folder: PathBuf) -> Vec<Step> {
             let files = files.clone();
             move |_| files() == 0
         }),
-        press("ShowSaves"),
+        press("MenuGame/ShowSaves"),
         check("the window closes", |w| !w.resource::<Interface>().is_saving()),
     ]
 }
@@ -1460,14 +1631,14 @@ pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
         shoot("paused"),
         Tap(KeyCode::Escape),
         check("another one goes on as before", move |w| !is_open(w) && time_speed(w) == 3),
-        press("ShowMenu"),
+        press("MenuGame/ShowMenu"),
         press("MenuSave"),
         press("SaveName"),
         TapWith(KeyCode::ControlLeft, KeyCode::KeyA),
         Write("Tunely".into()),
         press("SaveGame"),
         check("it leads to saving", move |w| !is_open(w) && is_seen(w, "Load0")),
-        press("ShowMenu"),
+        press("MenuGame/ShowMenu"),
         press("MenuScenarios"),
         press("Scenario0"),
         check("a scenario takes its place", move |w| {
@@ -1476,7 +1647,7 @@ pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
         TapWith(KeyCode::ControlLeft, KeyCode::KeyS),
         check("and is not saved over the game before", |w| is_seen(w, "SaveGame")),
         Tap(KeyCode::Escape),
-        press("ShowMenu"),
+        press("MenuGame/ShowMenu"),
         press("MenuLoad"),
         shoot("load"),
         press("Load0"),
@@ -1486,7 +1657,7 @@ pub fn menu(folder: PathBuf) -> (Railway, Vec<Step>) {
         with_rig(|rig| rig.jump_to(Vec2::new(2900.0, 2900.0), Some(500.0))),
         Wait(1.0),
         shoot("corner"),
-        press("ShowMenu"),
+        press("MenuGame/ShowMenu"),
         press("MenuLoad"),
         press("Delete0"),
         press("Delete0"),

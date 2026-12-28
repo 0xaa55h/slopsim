@@ -1,7 +1,8 @@
 use crate::map::{Map, PlantKind};
 use crate::math::Vec2;
 use crate::signals::SavedControl;
-use crate::tracks::{SavedNetwork, TrackTravel};
+use crate::tile_grid::GroundType;
+use crate::tracks::{GroundRun, SavedNetwork, TrackTravel};
 use crate::trains::{Fleet, SavedFleet, vehicle_named};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -139,6 +140,7 @@ impl SavedGame {
         let nodes = self.nodes();
         let stations: HashSet<i32> = network.stations.iter().map(|s| s.id).collect();
         is_unique
+            && are_apart(&network.ground, self.tiles * self.tiles)
             && network
                 .segments
                 .iter()
@@ -182,7 +184,9 @@ impl SavedGame {
                     return false;
                 };
                 !t.cars.is_empty()
-                    && t.cars.iter().all(|c| vehicle_named(&c.icon).is_some())
+                    && t.cars
+                        .iter()
+                        .all(|c| vehicle_named(&c.icon).is_some_and(|vehicle| !c.is_loaded || vehicle.load.is_some()))
                     && t.steps.iter().all(|s| segments.contains(&s.travel.segment_id))
                     && t.trip.as_ref().is_none_or(|trip| {
                         trip.path.first() == Some(&head.travel)
@@ -206,6 +210,16 @@ impl SavedGame {
 fn are_unique(ids: impl IntoIterator<Item = i32>) -> bool {
     let mut seen = HashSet::new();
     ids.into_iter().all(|id| seen.insert(id))
+}
+
+/// Whether runs of painted tiles follow each other within so many tiles.
+fn are_apart(ground: &[GroundRun], tiles: i32) -> bool {
+    let mut from = 0;
+    ground.iter().all(|run| {
+        let is_right = run.from >= from && (1..=tiles).contains(&run.count) && run.from <= tiles - run.count;
+        from = if is_right { run.from + run.count } else { tiles };
+        is_right && run.kind != GroundType::Grass
+    })
 }
 
 fn are_there(segments: &HashSet<i32>, way: &[TrackTravel]) -> bool {

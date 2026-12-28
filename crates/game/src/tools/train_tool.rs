@@ -31,11 +31,17 @@ impl TrainTool {
     pub fn place(&self, fleet: &mut Fleet, scene: &Scene, options: &Options) -> Option<i32> {
         let place = fleet.network().find(scene.ground(), scene.pick_range())?;
         let is_forward = self.is_facing_forward(fleet.network(), place);
-        fleet.place(place, is_forward, &options.vehicles).ok()
+        let id = fleet.place(place, is_forward, &options.vehicles()).ok()?;
+        let numbers: Vec<i32> = fleet.train(id).cars().iter().map(|car| car.id).collect();
+        for (number, _) in numbers.into_iter().zip(&options.cars).filter(|(_, planned)| planned.is_loaded) {
+            // It has only just been put there, so it stands.
+            let _ = fleet.set_loaded(id, Some(number), true);
+        }
+        Some(id)
     }
 
     pub fn preview_placing(&self, fleet: &Fleet, scene: &Scene, options: &Options, preview: &mut Preview) -> String {
-        let (network, vehicles) = (fleet.network(), &options.vehicles);
+        let (network, vehicles) = (fleet.network(), &options.vehicles());
         if let Some(standing) = fleet.find(scene.ground(), TRAIN_PICK) {
             return format!("{}. Klepnutím vybereš", fleet.name_of(standing));
         }
@@ -46,11 +52,11 @@ impl TrainTool {
             return problem.into();
         }
         if let Some(stances) = fleet.stances_at(place, self.is_facing_forward(network, place), vehicles) {
-            let vehicles = vehicles.iter().zip(stances).map(|(vehicle, stance)| {
+            let cars = options.cars.iter().zip(stances).map(|(car, stance)| {
                 let wire = network.segment(stance.segment_id).equipment.catenary;
-                (*vehicle, stance, vehicle.supplies.contains(&wire))
+                (*car, stance, car.vehicle.supplies.contains(&wire))
             });
-            preview.ghost = Some(Ghost::Train(vehicles.collect()));
+            preview.ghost = Some(Ghost::Train(cars.collect()));
         }
         match fleet.find_missing_supply(place, vehicles) {
             Some(supply) => {
@@ -72,17 +78,16 @@ pub fn send(fleet: &mut Fleet, id: i32, mode: TrackMode, scene: &Scene, adds: bo
     is_sent.then_some(next.plan)
 }
 
-/// `is_adding` tells whether the train has got a point with Shift, so that another one would come after it.
+/// `adds` tells whether the train has got a point with this tool, so that another one would come after it.
 pub fn preview_destination(
     fleet: &Fleet,
     id: i32,
     mode: TrackMode,
     scene: &Scene,
-    is_adding: bool,
+    adds: bool,
     preview: &mut Preview,
 ) -> String {
     let train = fleet.train(id);
-    let adds = is_adding && scene.is_shift;
     let Some(NextPlan { before, moves_on, plan }) = plan_to(fleet, train, mode, scene, adds) else {
         let hint = if mode == TrackMode::Couple {
             "Klepni na stojící vozy"
@@ -128,22 +133,18 @@ pub fn preview_destination(
         Some(_) => format!(". Předtím popojede o {} dál, aby uvolnil výhybku", distance(moves_on.max(10.0))),
         None => String::new(),
     };
-    if is_further {
-        let kind = if plan.kind == TripKind::Shunting { "posun, " } else { "jako vlak, " };
-        return format!("Bod {}, {kind}{length}{place}{turn}{clears}. Klepnutím přidáš", points + 1);
-    }
-    let other = |hint| match (scene.is_shift, is_adding && points > 0) {
-        (true, _) => "",
-        (false, true) => ", se Shiftem přidáš další bod",
-        (false, false) => hint,
+    // What Shift would change.
+    let other = match plan.kind {
+        _ if scene.is_shift => "",
+        TripKind::Train => ", se Shiftem na posun",
+        TripKind::Shunting => ", se Shiftem pojede jako vlak",
     };
+    let way = format!("{length}{place}{turn}{clears}");
     match plan.kind {
-        TripKind::Train => {
-            format!("{length}{place}{turn}{clears}. Klepnutím vlak vypravíš{}", other(", se Shiftem na posun"))
-        }
-        TripKind::Shunting => {
-            format!("Posun, {length}{place}{turn}{clears}. Klepnutím vyrazí{}", other(", se Shiftem pojede jako vlak"))
-        }
+        TripKind::Train if is_further => format!("Bod {}, jako vlak, {way}. Klepnutím přidáš{other}", points + 1),
+        TripKind::Shunting if is_further => format!("Bod {}, posun, {way}. Klepnutím přidáš{other}", points + 1),
+        TripKind::Train => format!("{way}. Klepnutím vlak vypravíš{other}"),
+        TripKind::Shunting => format!("Posun, {way}. Klepnutím vyrazí{other}"),
     }
 }
 

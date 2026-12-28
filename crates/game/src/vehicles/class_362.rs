@@ -221,7 +221,12 @@ pub fn build(livery: Livery) -> VehicleModel {
         add_text(b, &paint);
     });
     let rear = |is_raised| ModelBuilder::make(|b| build_pantograph(b, is_raised, -1.0));
-    VehicleModel { body, bogie: &BOGIE, pantograph: Some(Pantograph { lowered: rear(false), raised: rear(true) }) }
+    VehicleModel {
+        body,
+        bogie: &BOGIE,
+        pantograph: Some(Pantograph { lowered: rear(false), raised: rear(true) }),
+        load: None,
+    }
 }
 
 /// The body at a height.

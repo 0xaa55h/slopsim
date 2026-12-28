@@ -17,7 +17,7 @@ use game::scenery::Scenery;
 use game::ui::PICTURE_HEIGHT;
 use game::vehicles::{model_of, stand};
 use sim::tracks::RAIL_TOP;
-use sim::trains::{Stance, Vehicle, every_vehicle};
+use sim::trains::{Car, Stance, every_vehicle};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
 use std::path::PathBuf;
@@ -35,7 +35,7 @@ const WAIT: u32 = 10;
 #[derive(Resource)]
 struct Album {
     /// Each with the side that is seen, 1 for the left one and -1 for the right one.
-    left: VecDeque<(Vehicle, f32)>,
+    left: VecDeque<(Car, f32)>,
     folder: PathBuf,
     wait: u32,
     is_ready: bool,
@@ -48,7 +48,9 @@ struct Photographer;
 fn main() {
     let folder = std::env::args_os().nth(1).map(PathBuf::from).expect("a folder for the pictures");
     assert!(folder.is_dir(), "{} is not a folder", folder.display());
-    let left = every_vehicle().flat_map(|vehicle| [(vehicle, 1.0), (vehicle, -1.0)]).collect();
+    let empty = every_vehicle().map(Car::new);
+    let loaded = every_vehicle().filter(|vehicle| vehicle.load.is_some()).map(Car::loaded);
+    let left = empty.chain(loaded).flat_map(|car| [(car, 1.0), (car, -1.0)]).collect();
     common::app(64, 64)
         .insert_resource(Album { left, folder, wait: 0, is_ready: false, shown: Vec::new() })
         .add_systems(Startup, set_up)
@@ -85,9 +87,9 @@ fn take(world: &mut World) {
         }
         album.wait -= 1;
     } else if album.is_ready {
-        let (vehicle, side) = album.left.pop_front().expect("it was shown");
+        let (car, side) = album.left.pop_front().expect("it was shown");
         let name = if side > 0.0 { "left" } else { "right" };
-        let path = album.folder.join(format!("{}_{name}.png", vehicle.icon));
+        let path = album.folder.join(format!("{}_{name}.png", car.picture()));
         let mut cameras = world.query_filtered::<&RenderTarget, With<Photographer>>();
         let target = cameras.single(world).expect("there is one camera").as_image().expect("it draws a picture");
         let picture = Screenshot::image(target.clone());
@@ -95,10 +97,10 @@ fn take(world: &mut World) {
             reduced(&taken.image).try_into_dynamic().expect("it has colours").save(&path).expect("it can be written");
         });
         (album.is_ready, album.wait) = (false, WAIT);
-    } else if let Some(&(vehicle, side)) = album.left.front() {
+    } else if let Some(&(car, side)) = album.left.front() {
         let wait = if album.shown.is_empty() { FIRST_WAIT } else { WAIT };
         let gone = std::mem::take(&mut album.shown);
-        album.shown = world.run_system_cached_with(show, (gone, vehicle, side)).expect("it can be shown");
+        album.shown = world.run_system_cached_with(show, (gone, car, side)).expect("it can be shown");
         (album.is_ready, album.wait) = (true, wait);
     } else {
         world.write_message(AppExit::Success);
@@ -113,7 +115,7 @@ fn put_on_layer(world: &mut World, thing: Entity) {
 }
 
 fn show(
-    In((gone, vehicle, side)): In<(Vec<Entity>, Vehicle, f32)>,
+    In((gone, car, side)): In<(Vec<Entity>, Car, f32)>,
     mut scenery: Scenery,
     mut images: ResMut<Assets<Image>>,
     camera: Single<(Entity, &mut Camera, &mut Transform), With<Photographer>>,
@@ -122,6 +124,7 @@ fn show(
 ) -> Vec<Entity> {
     gone.into_iter().for_each(|thing| scenery.remove(thing));
     // The model faces left, so the camera to the south sees its left side.
+    let vehicle = car.vehicle;
     let pivot = Vec2::new(vehicle.pivot_spacing / 2.0, 0.0);
     let stance = Stance { front: -pivot, front_heading: PI, rear: pivot, rear_heading: PI, segment_id: 0 };
     let [body, front, rear] = stand(&stance);
@@ -129,6 +132,9 @@ fn show(
     let body = scenery.add_movable("Vehicle", &model.body, body);
     if let Some(pantograph) = &model.pantograph {
         scenery.dress(body, &pantograph.lowered);
+    }
+    if let Some(load) = &model.load {
+        scenery.dress(body, if car.is_loaded { &load.full } else { &load.empty });
     }
     let bogies = [front, rear].map(|place| scenery.add_movable("Bogie", model.bogie, place));
 

@@ -4,6 +4,7 @@
 mod area_view;
 mod demolition;
 mod glow;
+mod ground_tool;
 pub mod mode;
 pub mod options;
 mod plant_tool;
@@ -31,6 +32,7 @@ use crate::saves::{FileWish, Saves};
 use crate::scenarios::SCENARIOS;
 use crate::settings::Settings;
 use crate::signals::{ElectricSigns, LimitSigns, foot_of};
+use crate::terrain::Terrain;
 use crate::tracks::{Overheads, TracksSystems};
 use crate::ui::{Interface, Menu, MenuWish};
 use bevy::input::ButtonState;
@@ -38,6 +40,7 @@ use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
 use bevy_egui::input::EguiWantsInput;
+use ground_tool::GroundTool;
 use plant_tool::PlantTool;
 use scene::{Preview, Scene, TRAIN_PICK};
 use signal_tool::{IN_NEUTRAL, SignalTool, find_signal};
@@ -79,6 +82,7 @@ pub enum Wish {
     Toggle(TrackMode),
     ShowNextTunnel,
     Undo,
+    ToggleGrid,
     ToggleRoster,
     ToggleStations,
     ToggleCategories,
@@ -117,6 +121,8 @@ pub enum Wish {
     PickCar(usize),
     /// Divides the selected train before a vehicle.
     Uncouple(usize),
+    /// Loads a wagon of the selected train, given by its number, or all of them, or else empties them.
+    Load(Option<i32>, bool),
     CallOn,
     StopTrain,
     RenameStation(i32, String),
@@ -212,8 +218,9 @@ pub struct Tools {
     signals: SignalTool,
     stations: StationTool,
     plants: PlantTool,
+    ground: GroundTool,
     trains: TrainTool,
-    /// The train that has got a point to go to with Shift since the tool was chosen. The next one comes after it.
+    /// The train that has got a point to go to since the tool was chosen. The next one comes after it.
     adds_to: Option<i32>,
     /// Where the button went down, if that click started a track or a part of a station.
     drag_from: Option<Vec2>,
@@ -261,6 +268,7 @@ impl Tools {
         self.signals.cancel();
         self.stations.cancel();
         self.plants.end();
+        self.ground.end();
         if mode != TrackMode::Off && !mode.is_errand() {
             self.selection = Selection::Nothing;
         }
@@ -313,6 +321,7 @@ impl Tools {
             TrackMode::Train => self.trains.turn(),
             TrackMode::Building => self.stations.turn(),
             TrackMode::Plant => self.plants.vary(),
+            TrackMode::Ground => self.options.ground = self.options.ground.next(),
             _ => self.signals.flip(),
         }
     }
@@ -322,6 +331,7 @@ impl Tools {
         self.tracks.cancel();
         self.stations.cancel();
         self.plants.end();
+        self.ground.end();
         if self.placed_after == changes_of(fleet) {
             while let Some(id) = self.placed.pop() {
                 if fleet.trains().contains_key(&id) {
@@ -364,10 +374,10 @@ impl Tools {
             },
             TrackMode::Destination | TrackMode::Couple => {
                 let Selection::Train(id, _) = self.selection.still_in(fleet) else { return };
-                let adds = scene.is_shift && self.adds_to == Some(id);
+                let adds = self.adds_to == Some(id);
                 match train_tool::send(fleet, id, self.mode, scene, adds) {
                     // Nothing can come after coupling.
-                    Some(plan) if scene.is_shift && plan.destination.couple_to.is_none() => self.adds_to = Some(id),
+                    Some(plan) if plan.destination.couple_to.is_none() => self.adds_to = Some(id),
                     Some(_) => self.set_mode(TrackMode::Off),
                     None => {}
                 }
@@ -397,6 +407,12 @@ impl Tools {
             TrackMode::Plant => {
                 self.plants.begin(false, fleet, scene, options);
             }
+            TrackMode::Ground => {
+                if self.ground.begin(fleet, scene, options) {
+                    // Undo takes the paint away before trains that were there first.
+                    self.placed.clear();
+                }
+            }
             TrackMode::Remove => demolition::click(fleet, scene, options, &mut self.plants),
         }
     }
@@ -411,6 +427,7 @@ impl Tools {
         }
         self.drag_from = None;
         self.plants.end();
+        self.ground.end();
     }
 
     /// Shows what a click would do and returns the hint for it.
@@ -427,8 +444,8 @@ impl Tools {
             TrackMode::Off => describe(fleet, scene),
             TrackMode::Destination | TrackMode::Couple => match self.selection.still_in(fleet) {
                 Selection::Train(id, _) => {
-                    let is_adding = self.adds_to == Some(id);
-                    train_tool::preview_destination(fleet, id, self.mode, scene, is_adding, preview)
+                    let adds = self.adds_to == Some(id);
+                    train_tool::preview_destination(fleet, id, self.mode, scene, adds, preview)
                 }
                 _ => String::new(),
             },
@@ -444,6 +461,7 @@ impl Tools {
                 self.stations.preview(self.mode, network, scene, options, preview)
             }
             TrackMode::Plant => self.plants.preview_planting(network, scene, options, preview),
+            TrackMode::Ground => ground_tool::preview(network.map(), scene, options, preview),
         }
     }
 
@@ -607,6 +625,7 @@ fn act(
     mut wishes: ResMut<Wishes>,
     mut interface: ResMut<Interface>,
     (mut clock, mut saves, mut film): (ResMut<Clock>, ResMut<Saves>, ResMut<Film>),
+    mut terrain: ResMut<Terrain>,
     mut settings: ResMut<Settings>,
     view: Single<(&mut CameraRig, &Camera)>,
     land: Land,
@@ -667,7 +686,7 @@ fn act(
     for key in hands.keys.read().filter(|key| key.state == ButtonState::Pressed) {
         match &key.logical_key {
             Key::Escape => {
-                if !key.repeat && !hand.go_back() && !interface.close_windows() {
+                if !key.repeat && !interface.close_popups() && !hand.go_back() && !interface.close_windows() {
                     wishes.push(Wish::Menu(MenuWish::Open));
                 }
                 has_acted = true;
@@ -681,6 +700,7 @@ fn act(
                     None => None,
                 };
                 if let Some(wish) = wish {
+                    interface.close_popups();
                     wishes.push(wish);
                     has_acted = true;
                 } else if action == Some(Action::Vary) {
@@ -694,6 +714,7 @@ fn act(
     for wish in wishes {
         match wish {
             Wish::SetTime(speed) => clock.set_speed(speed),
+            Wish::ToggleGrid => terrain.is_grid_visible = !terrain.is_grid_visible,
             Wish::ToggleRoster => interface.toggle_roster(),
             Wish::ToggleCategories => interface.toggle_categories(),
             Wish::ToggleStations => interface.toggle_stations(),
@@ -734,7 +755,15 @@ fn act(
         hand.collects_for = None;
     }
 
-    let on_map = hands.mouse.on_map();
+    let mut on_map = hands.mouse.on_map();
+    // A click beside an open menu only closes it.
+    if hands.buttons.any_just_pressed([MouseButton::Left, MouseButton::Right])
+        && on_map.is_some()
+        && interface.close_popups()
+    {
+        on_map = None;
+        has_acted = true;
+    }
     if let Some(screen) = camera.logical_viewport_size() {
         let scene = |mouse| hands.scene(mouse, &rig, screen, &land);
         let fleet = &mut game.fleet;
@@ -753,6 +782,12 @@ fn act(
             && let Some(mouse) = on_map
         {
             has_acted |= hand.plants.drag(fleet, &scene(mouse), &hand.options);
+        } else if hand.ground.is_working()
+            && let Some(mouse) = on_map
+            && hand.ground.drag(fleet, &scene(mouse), &hand.options)
+        {
+            hand.placed.clear();
+            has_acted = true;
         }
         if hands.buttons.just_pressed(MouseButton::Right) && on_map.is_some() {
             hand.go_back();
@@ -922,6 +957,11 @@ fn perform(wish: Wish, tools: &mut Tools, game: &mut Railway, interface: &mut In
         (Wish::Uncouple(index), Some(id)) if find_uncoupling_problem(fleet.train(id)).is_none() => {
             // What cannot be parted now stays as it is.
             let _ = fleet.uncouple(id, index);
+        }
+        (Wish::Load(car, is_loaded), Some(id)) => {
+            if let Err(problem) = fleet.set_loaded(id, car, is_loaded) {
+                interface.announce(problem.into(), tools.mode);
+            }
         }
         (Wish::ShiftCategory(id, is_up), _) => fleet.change_categories(|list| list.shift(id, is_up)),
         (Wish::AddCategory(name), _) => {

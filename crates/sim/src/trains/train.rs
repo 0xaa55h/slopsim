@@ -93,9 +93,32 @@ pub struct Car {
     pub vehicle: Vehicle,
     /// It faces the end of the train instead of its first vehicle.
     pub is_turned: bool,
+    /// It carries the load of its type.
+    pub is_loaded: bool,
 }
 
 impl Car {
+    /// Empty, facing ahead, and without a number yet.
+    pub fn new(vehicle: Vehicle) -> Self {
+        Self { id: 0, vehicle, is_turned: false, is_loaded: false }
+    }
+
+    /// The same with a load, if it can carry one.
+    pub fn loaded(vehicle: Vehicle) -> Self {
+        Self { is_loaded: vehicle.load.is_some(), ..Self::new(vehicle) }
+    }
+
+    /// The name of its picture.
+    pub fn picture(&self) -> String {
+        format!("{}{}", self.vehicle.icon, if self.is_loaded { "_loaded" } else { "" })
+    }
+
+    /// In tonnes, with what it carries.
+    pub fn mass(&self) -> f32 {
+        let load = self.vehicle.load.filter(|_| self.is_loaded);
+        self.vehicle.mass + load.map_or(0.0, |load| load.mass)
+    }
+
     /// Whether it and the one behind it are cars of one unit, which cannot be parted.
     pub fn is_joined_to(&self, next: &Car) -> bool {
         let (own, other) = (self.vehicle, next.vehicle);
@@ -215,13 +238,13 @@ impl Train {
     }
 
     pub(super) fn set_cars(&mut self, cars: Vec<Car>) {
-        let total = |of: fn(Vehicle) -> f32| sum(cars.iter().map(|c| of(c.vehicle)));
-        self.length = total(|v| v.length);
-        self.mass = total(|v| v.mass);
-        self.power = total(|v| v.power);
-        self.pull = total(|v| v.pull);
-        self.braking = total(|v| v.mass * v.braking()) / self.mass;
-        self.brake_delay = total(|v| v.mass * v.brake_delay()) / self.mass;
+        let total = |of: fn(&Car) -> f32| sum(cars.iter().map(of));
+        self.length = total(|c| c.vehicle.length);
+        self.mass = total(Car::mass);
+        self.power = total(|c| c.vehicle.power);
+        self.pull = total(|c| c.vehicle.pull);
+        self.braking = total(|c| c.mass() * c.vehicle.braking()) / self.mass;
+        self.brake_delay = total(|c| c.mass() * c.vehicle.brake_delay()) / self.mass;
         self.top_speed = cars.iter().map(|c| c.vehicle.top_speed).min().expect("a train has vehicles");
         if cars.iter().any(|c| c.vehicle.kind == VehicleKind::Freight) {
             self.top_speed = self.top_speed.min(FREIGHT_SPEED);

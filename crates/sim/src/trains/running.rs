@@ -291,7 +291,7 @@ impl Fleet {
         // By a train of it, or else by what one consists of.
         let made = || {
             let cars = timetable.vehicles.iter().filter_map(|name| vehicle_named(name));
-            let cars: Vec<Car> = cars.map(|vehicle| Car { id: 0, vehicle, is_turned: false }).collect();
+            let cars: Vec<Car> = cars.map(Car::new).collect();
             (!cars.is_empty()).then(|| Train::new(0, cars))
         };
         let train = self.trains_of(id).next().cloned().or_else(made);

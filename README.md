@@ -17,6 +17,8 @@ timetable. Written in Rust with [Bevy](https://bevy.org). The interface is in Cz
   classes 163, 362, 384, 742, 754, 810 and the Regionova.
 - **Timetables:** trains run by them, change locomotives on the way, and enter and leave the map through tunnels. A train
   graph compares the plan with what really happened.
+- **Freight:** open wagons with coal and flat ones with logs, loaded or empty. A loaded train pulls away more slowly.
+- **Land:** plant trees and paint the ground with dirt and rock.
 - **Films:** follow a train from its cab, from beside the track or from the air.
 - **Scenarios:** Jihlava, Jihlava with both of its stations, and Brno. Or start on an empty map of 4, 6 or 8 km.
 
@@ -39,21 +41,22 @@ Saved games and settings are kept in `slopsim` inside `~/.local/share` (or `$XDG
 
 ## Controls
 
-These are the defaults. Letters can be changed in the settings.
+Everything is also in the menus along the top. These are the defaults, and letters can be changed in the settings.
 
 | Key | What it does |
 |---|---|
 | W A S D, mouse wheel | Move and zoom the view |
 | Q, E | Turn the view |
 | Left click | Use the tool, or select |
-| Right click, Esc | Go back a step; Esc also closes windows and opens the menu |
+| Right click, Esc | Go back a step; Esc also closes menus and windows and opens the main menu |
 | Space | Pause |
 | 1, 2, 3 | Time at 1×, 3× or 10× (with Shift in a film) |
 | Ctrl+Z, Ctrl+S | Undo, save |
 | T, V, P | Lay track, add a crossover, refit track |
 | N, C, O | Place signals, set a route, mark track as occupied |
 | L | Put a train on the track |
-| J, U | Send the selected train somewhere, or to couple vehicles |
+| J, U | Send the selected train somewhere, or to couple vehicles. Every further click adds a point to its trip |
+| Shift | Send it as a shunting move instead of a train, or the other way around |
 | B, M, I, Y | Build a platform, a crossing or a building, plant trees |
 | X | Remove |
 | R | Change how the tool works, such as its direction |

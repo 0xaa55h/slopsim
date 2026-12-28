@@ -5,6 +5,7 @@ use crate::map::{Cell, Map, Plant, Tunnel, cell_of};
 use crate::math::{Rect, Vec2, min_by_key};
 use crate::signals::{NamedPlace, SignalType, TrackSignal};
 use crate::stations::{Crosswalk, NamedStation, Platform, StationBuilding, next_station_name};
+use crate::tile_grid::GroundType;
 use imbl::{OrdMap, OrdSet};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,29 @@ pub struct SavedNetwork {
     pub station_names: Vec<NamedPlace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tunnels: Vec<Tunnel>,
+    /// Painted ground, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ground: Vec<GroundRun>,
+}
+
+/// So many tiles in a row with the same paint, by the number of the first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct GroundRun {
+    pub from: i32,
+    pub count: i32,
+    pub kind: GroundType,
+}
+
+fn runs_of(ground: &OrdMap<i32, GroundType>) -> Vec<GroundRun> {
+    let mut runs: Vec<GroundRun> = Vec::new();
+    for (&tile, &kind) in ground {
+        match runs.last_mut() {
+            Some(run) if run.kind == kind && run.from + run.count == tile => run.count += 1,
+            _ => runs.push(GroundRun { from: tile, count: 1, kind }),
+        }
+    }
+    runs
 }
 
 /// What happened to a network, for those who keep something about it.
@@ -189,6 +213,7 @@ struct State {
     track_names: Vec<NamedPlace>,
     station_names: Vec<NamedPlace>,
     tunnels: Vec<Tunnel>,
+    ground: OrdMap<i32, GroundType>,
 }
 
 impl State {
@@ -329,6 +354,11 @@ impl TrackNetwork {
         &self.state.felled
     }
 
+    /// Tiles that the player has painted, by their number on the map. All others are grass.
+    pub fn ground(&self) -> &OrdMap<i32, GroundType> {
+        &self.state.ground
+    }
+
     /// Ground no track may cross.
     pub fn obstacles(&self) -> &[Rect] {
         &self.obstacles
@@ -446,6 +476,7 @@ impl TrackNetwork {
             track_names: state.track_names.clone(),
             station_names: state.station_names.clone(),
             tunnels: state.tunnels.clone(),
+            ground: runs_of(&state.ground),
         }
     }
 
@@ -469,6 +500,11 @@ impl TrackNetwork {
             track_names: saved.track_names,
             station_names: saved.station_names,
             tunnels: saved.tunnels,
+            ground: saved
+                .ground
+                .iter()
+                .flat_map(|run| (run.from..run.from + run.count).map(|tile| (tile, run.kind)))
+                .collect(),
         };
         for hill in self.state.tunnels.iter().map(Tunnel::hill).collect::<Vec<_>>() {
             self.add_hill(hill);
@@ -1017,6 +1053,27 @@ impl TrackNetwork {
         }
         state.planted.extend(planted.iter().copied());
         self.announce();
+    }
+
+    /// Paints tiles, and tells whether any of them was another ground before. If it `continues` the last change, one
+    /// step undoes both. Nothing on the track depends on it, so it does not count as a change of that.
+    pub fn paint_ground(&mut self, tiles: &[i32], kind: GroundType, continues: bool) -> bool {
+        let is_new = |tile: &&i32| self.state.ground.get(*tile).copied().unwrap_or_default() != kind;
+        let tiles: Vec<i32> = tiles.iter().filter(is_new).copied().collect();
+        if tiles.is_empty() {
+            return false;
+        }
+        if !continues {
+            self.remember();
+        }
+        for tile in tiles {
+            if kind == GroundType::Grass {
+                self.state.ground.remove(&tile);
+            } else {
+                self.state.ground.insert(tile, kind);
+            }
+        }
+        true
     }
 
     pub fn undo(&mut self) -> bool {

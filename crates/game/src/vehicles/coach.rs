@@ -70,7 +70,7 @@ pub fn build() -> VehicleModel {
         build_body(b);
         add_text(b);
     });
-    VehicleModel { body, bogie: &BOGIE, pantograph: None }
+    VehicleModel { body, bogie: &BOGIE, pantograph: None, load: None }
 }
 
 /// A place on the roof: up from the eave by an angle, at a distance along the coach.

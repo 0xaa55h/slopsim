@@ -37,7 +37,8 @@ pub enum Step {
     TapWith(KeyCode, KeyCode),
     Hold(KeyCode),
     LetGo(KeyCode),
-    /// Clicks a button of the interface, and moves the mouse away again.
+    /// Clicks a button of the interface, and moves the mouse away again. One in a menu has the name of that before it,
+    /// with a slash between them.
     Press(String),
     /// Rests on a button until its tooltip appears.
     Hover(String),
@@ -137,6 +138,7 @@ fn perform(step: Step, world: &mut World, camera: Entity, player: &mut Player) -
         Step::Hold(key) => vec![Step::Key(key, Pressed)],
         Step::LetGo(key) => vec![Step::Key(key, Released)],
         // The interface may only just have changed.
+        Step::Press(name) if name.contains('/') => name.split('/').map(press).collect(),
         Step::Press(name) => vec![Step::Frame, then(move |world| press_at(find_or_fail(world, &name)))],
         Step::Hover(name) => {
             let at = find_or_fail(world, &name);

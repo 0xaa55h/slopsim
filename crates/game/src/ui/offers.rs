@@ -3,6 +3,7 @@
 use crate::tools::{Options, TrackMode};
 use sim::map::PlantKind;
 use sim::stations::{BuildingKind, PlatformWish, StationStyle};
+use sim::tile_grid::GroundType;
 use sim::tracks::{Catenary, Sleepers, TrackBed, crossover};
 
 const TRACK_COUNTS: [i32; 6] = [1, 2, 3, 4, 5, 6];
@@ -27,6 +28,8 @@ const BUILDINGS: [BuildingKind; 4] =
 const PLANTS: [Option<PlantKind>; 5] =
     [None, Some(PlantKind::Spruce), Some(PlantKind::Oak), Some(PlantKind::Birch), Some(PlantKind::Bush)];
 const PLANT_REACHES: [f32; 4] = [0.0, 10.0, 25.0, 50.0];
+const GROUNDS: [GroundType; 3] = [GroundType::Grass, GroundType::Dirt, GroundType::Rock];
+const GROUND_REACHES: [f32; 4] = PLANT_REACHES;
 
 /// A row of buttons of which one is chosen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub enum Offer {
     BuildingKind,
     PlantKind,
     PlantReach,
+    GroundKind,
+    GroundReach,
 }
 
 /// Those of a tool, in the order in which they are shown.
@@ -58,6 +63,7 @@ pub fn offers_of(mode: TrackMode) -> &'static [Offer] {
         TrackMode::Building => &[BuildingKind],
         TrackMode::Plant => &[PlantKind, PlantReach],
         TrackMode::Remove => &[PlantReach],
+        TrackMode::Ground => &[GroundKind, GroundReach],
         _ => &[],
     }
 }
@@ -84,6 +90,8 @@ impl Offer {
             Self::PlatformWidth => "Šířka (m)",
             Self::CrosswalkStyle => "Povrch",
             Self::PlantReach => "Stromy",
+            Self::GroundKind => "Povrch",
+            Self::GroundReach => "Štětec",
         }
     }
 
@@ -105,6 +113,11 @@ impl Offer {
             Self::PlantReach => {
                 let name = |reach| if reach == 0.0 { "Po jednom".into() } else { format!("Okruh {reach:.0} m") };
                 PLANT_REACHES.map(name).into()
+            }
+            Self::GroundKind => names(&GROUNDS.map(GroundType::name)),
+            Self::GroundReach => {
+                let name = |reach| if reach == 0.0 { "4 × 4 m".into() } else { format!("Okruh {reach:.0} m") };
+                GROUND_REACHES.map(name).into()
             }
         }
     }
@@ -128,6 +141,8 @@ impl Offer {
             Self::BuildingKind => place_of(BUILDINGS, options.building),
             Self::PlantKind => place_of(PLANTS, options.plant),
             Self::PlantReach => place_of(PLANT_REACHES, options.plant_reach),
+            Self::GroundKind => place_of(GROUNDS, options.ground),
+            Self::GroundReach => place_of(GROUND_REACHES, options.ground_reach),
         }
     }
 
@@ -149,6 +164,8 @@ impl Offer {
             Self::BuildingKind => options.building = BUILDINGS[i],
             Self::PlantKind => options.plant = PLANTS[i],
             Self::PlantReach => options.plant_reach = PLANT_REACHES[i],
+            Self::GroundKind => options.ground = GROUNDS[i],
+            Self::GroundReach => options.ground_reach = GROUND_REACHES[i],
         }
     }
 }

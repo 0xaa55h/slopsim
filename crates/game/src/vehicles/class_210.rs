@@ -127,6 +127,7 @@ pub fn build(livery: Livery) -> VehicleModel {
         body,
         bogie: &BOGIE,
         pantograph: Some(Pantograph { lowered: pantograph(false), raised: pantograph(true) }),
+        load: None,
     }
 }
 

@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy_egui::egui::TextureId;
 use bevy_egui::{EguiTextureHandle, EguiUserTextures};
+use sim::trains::Car;
 use std::collections::HashMap;
 
 /// Icons are drawn larger than shown, to stay sharp on big screens.
@@ -29,17 +30,17 @@ macro_rules! vehicles {
     };
 }
 
-const ICONS: [(&str, &[u8]); 41] = icons! {
+const ICONS: [(&str, &[u8]); 44] = icons! {
     "building" "close" "crossover" "crosswalk" "down" "etcs_block" "etcs_location" "etcs_stop" "fast" "fastest" "fleet"
-    "lay" "look" "menu" "occupy" "pause" "platform" "play" "refit" "remove" "route" "save" "scenery" "signal" "signal_block"
+    "graph" "grid" "ground" "lay" "look" "menu" "occupy" "pause" "platform" "play" "refit" "remove" "route" "save" "scenery" "signal" "signal_block"
     "signal_distant" "signal_entry" "signal_exit" "signal_repeater" "signal_route" "signal_shunting" "speed_board"
     "speed_warning" "stations" "timetables" "train" "tree" "tunnel" "uncouple" "undo" "up"
 };
 
-const VEHICLES: [(&str, &[u8], &[u8]); 26] = vehicles! {
+const VEHICLES: [(&str, &[u8], &[u8]); 28] = vehicles! {
     "010_cd" "014_cd" "111_cdc" "163_cd" "163_green" "193_cd" "193_db" "210_cdc" "210_red" "362_cd" "362_original"
     "362_regiojet" "384_cd" "7427_cdc" "742_red" "754_cd" "754_white" "810_cd" "8142_cd" "8142_rear_cd" "814_cd"
-    "914_cd" "bmpz_cd" "bpee_cd" "eas_cdc" "rmms_elzel"
+    "914_cd" "bmpz_cd" "bpee_cd" "eas_cdc" "eas_cdc_loaded" "rmms_elzel" "rmms_elzel_loaded"
 };
 
 #[derive(Resource)]
@@ -55,8 +56,8 @@ impl Pictures {
     }
 
     /// A vehicle from the side. Its front is on the left, or on the right if it is turned.
-    pub fn vehicle(&self, icon: &str, is_turned: bool) -> TextureId {
-        self.vehicles[icon][usize::from(is_turned)]
+    pub fn vehicle(&self, car: &Car) -> TextureId {
+        self.vehicles[car.picture().as_str()][usize::from(car.is_turned)]
     }
 }
 
@@ -113,15 +114,16 @@ fn finish(width: u32, height: u32, pixels: Vec<u8>, copies: u32) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::mode::{GROUPS, every_tool};
+    use crate::tools::mode::every_tool;
+    use crate::ui::strip;
     use sim::trains::every_vehicle;
 
     #[test]
     fn everything_has_a_picture() {
-        for vehicle in every_vehicle() {
-            assert!(VEHICLES.iter().any(|(name, ..)| *name == vehicle.icon), "{}", vehicle.icon);
+        for car in every_vehicle().flat_map(|vehicle| [Car::new(vehicle), Car::loaded(vehicle)]) {
+            assert!(VEHICLES.iter().any(|(name, ..)| *name == car.picture()), "{}", car.picture());
         }
-        let icons = every_tool().map(|tool| tool.icon).chain(GROUPS.iter().map(|group| group.icon));
+        let icons = every_tool().map(|tool| tool.icon).chain(strip::icons());
         for icon in icons.filter(|icon| !icon.is_empty()) {
             assert!(ICONS.iter().any(|(name, _)| *name == icon), "{icon}");
         }

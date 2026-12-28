@@ -1,4 +1,4 @@
-//! Flat ground. Mirrors a [`TileGrid`] into a texture that the ground shader reads.
+//! Flat ground. Mirrors what the player has painted into a [`TileGrid`] and a texture that the ground shader reads.
 
 use crate::keys::Action;
 use crate::railway::Railway;
@@ -12,6 +12,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
 use bevy::shader::ShaderRef;
 use bevy_egui::input::EguiWantsInput;
+use imbl::OrdMap;
+use imbl::ordmap::DiffItem;
+use sim::map::Map;
 use sim::tile_grid::{GroundType, TileGrid};
 
 /// The texture is a little bright for a whole map of it.
@@ -66,6 +69,10 @@ impl MaterialExtension for Ground {
 #[derive(Resource, Default)]
 pub struct Terrain {
     grid: TileGrid,
+    /// What was painted when the grid was brought up to date.
+    painted: OrdMap<i32, GroundType>,
+    /// The tiles as the shader reads them.
+    marks: Vec<u8>,
     pub is_grid_visible: bool,
     has_new_tiles: bool,
 }
@@ -75,9 +82,28 @@ impl Terrain {
         &self.grid
     }
 
-    pub fn set_tile(&mut self, tile: IVec2, ground: GroundType) {
-        self.grid.set_tile(tile, ground);
+    /// Begins with grass everywhere.
+    fn clear(&mut self, size: i32) {
+        self.grid = TileGrid::new(size);
+        self.painted = OrdMap::new();
+        self.marks = vec![GroundType::Grass as u8; (size * size) as usize];
         self.has_new_tiles = true;
+    }
+
+    /// Paints the tiles that are not as they should be. A map has millions of them, so all others are left alone.
+    fn paint(&mut self, painted: &OrdMap<i32, GroundType>) {
+        let size = self.grid.size();
+        let changed = tiles_changed(&self.painted, painted);
+        let changed: Vec<IVec2> = changed.into_iter().map(|tile| IVec2::new(tile % size, tile / size)).collect();
+        for tile in &changed {
+            let kind = painted.get(&(tile.y * size + tile.x)).copied().unwrap_or_default();
+            self.grid.set_tile(*tile, kind);
+        }
+        for tile in changed.iter().flat_map(|tile| around(*tile)).filter(|tile| self.grid.is_inside(*tile)) {
+            self.marks[(tile.y * size + tile.x) as usize] = mark_of(&self.grid, tile);
+        }
+        self.has_new_tiles |= !changed.is_empty();
+        self.painted = painted.clone();
     }
 }
 
@@ -92,10 +118,12 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "ground.wesl");
+        let mut terrain = Terrain::default();
+        terrain.clear(Map::TILES);
         app.add_plugins(MaterialPlugin::<GroundMaterial>::default())
-            .init_resource::<Terrain>()
+            .insert_resource(terrain)
             .add_systems(Startup, spawn)
-            .add_systems(Update, (toggle_grid, resize, update).chain());
+            .add_systems(Update, (toggle_grid, resize, paint, update).chain());
     }
 }
 
@@ -120,7 +148,7 @@ fn spawn(
                 map_tiles: terrain.grid.size(),
                 tile_size: TileGrid::TILE_SIZE,
             },
-            tile_types: images.add(tile_image(&terrain.grid)),
+            tile_types: images.add(tile_image(&terrain)),
             grass,
             dirt,
             rock,
@@ -144,9 +172,16 @@ fn resize(
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     if terrain.grid.size() != railway.map().tiles {
-        terrain.grid = TileGrid::new(railway.map().tiles);
-        terrain.has_new_tiles = true;
+        terrain.clear(railway.map().tiles);
         let _ = meshes.insert(&handle.mesh, plane(&terrain.grid));
+    }
+}
+
+/// Lets the ground follow what the player paints, takes back or loads.
+fn paint(railway: Res<Railway>, mut terrain: ResMut<Terrain>) {
+    let painted = railway.network().ground();
+    if railway.is_changed() && !painted.ptr_eq(&terrain.painted) {
+        terrain.paint(painted);
     }
 }
 
@@ -169,55 +204,63 @@ fn update(
     mut materials: ResMut<Assets<GroundMaterial>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    if !terrain.is_changed() || terrain.is_added() {
+    if !terrain.is_changed() {
         return;
     }
     let Some(mut material) = materials.get_mut(&handle.material) else { return };
     material.extension.settings.show_grid = terrain.is_grid_visible.into();
     if terrain.has_new_tiles {
         material.extension.settings.map_tiles = terrain.grid.size();
-        material.extension.tile_types = images.add(tile_image(&terrain.grid));
+        material.extension.tile_types = images.add(tile_image(&terrain));
         terrain.bypass_change_detection().has_new_tiles = false;
     }
 }
 
-fn tile_image(grid: &TileGrid) -> Image {
-    let size = grid.size() as u32;
+fn tile_image(terrain: &Terrain) -> Image {
+    let size = terrain.grid.size() as u32;
     Image::new(
         Extent3d { width: size, height: size, depth_or_array_layers: 1 },
         TextureDimension::D2,
-        shader_tiles(&grid.to_bytes(), size as usize),
+        terrain.marks.clone(),
         TextureFormat::R8Uint,
         RenderAssetUsages::RENDER_WORLD,
     )
 }
 
-/// Marks the tiles that have another type beside them.
-fn shader_tiles(types: &[u8], size: usize) -> Vec<u8> {
-    // Without any borders there is nothing to mark.
-    if types.iter().all(|kind| *kind == types[0]) {
-        return types.to_vec();
-    }
-    let around = |at: usize| at.saturating_sub(1)..=(at + 1).min(size - 1);
-    let mut tiles = Vec::with_capacity(types.len());
-    for y in 0..size {
-        for x in 0..size {
-            let own = types[y * size + x];
-            let is_border = around(y).any(|y| around(x).any(|x| types[y * size + x] != own));
-            tiles.push(if is_border { own | BORDER_FLAG } else { own });
-        }
-    }
-    tiles
+/// The numbers of the tiles that are not painted as they were before.
+pub fn tiles_changed(before: &OrdMap<i32, GroundType>, now: &OrdMap<i32, GroundType>) -> Vec<i32> {
+    let tile_of = |change| match change {
+        DiffItem::Add(tile, _) | DiffItem::Remove(tile, _) | DiffItem::Update { new: (tile, _), .. } => *tile,
+    };
+    before.diff(now).map(tile_of).collect()
+}
+
+/// A tile and those that touch it, even at a corner.
+fn around(tile: IVec2) -> impl Iterator<Item = IVec2> {
+    (-1..=1).flat_map(move |y| (-1..=1).map(move |x| tile + IVec2::new(x, y)))
+}
+
+/// The type of a tile, and whether there is another type beside it.
+fn mark_of(grid: &TileGrid, tile: IVec2) -> u8 {
+    let own = grid.tile(tile);
+    let is_border = around(tile).any(|other| grid.is_inside(other) && grid.tile(other) != own);
+    own as u8 | if is_border { BORDER_FLAG } else { 0 }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn terrain(size: i32) -> Terrain {
+        let mut terrain = Terrain::default();
+        terrain.clear(size);
+        terrain
+    }
+
     #[test]
     fn tiles_around_another_type_are_borders() {
-        let mut types = vec![0; 25];
-        types[12] = 2;
+        let mut terrain = terrain(5);
+        terrain.paint(&OrdMap::unit(12, GroundType::Rock));
         #[rustfmt::skip]
         let expected = vec![
             0, 0, 0, 0, 0,
@@ -226,6 +269,29 @@ mod tests {
             0, 4, 4, 4, 0,
             0, 0, 0, 0, 0,
         ];
-        assert_eq!(shader_tiles(&types, 5), expected);
+        assert_eq!(terrain.marks, expected);
+        terrain.paint(&OrdMap::new());
+        assert_eq!(terrain.marks, [0; 25], "undone");
+    }
+
+    #[test]
+    fn changes_leave_the_same_marks_as_a_new_start() {
+        let mut terrain = terrain(16);
+        let mut random = sim::random::SeededRandom::new(7);
+        let mut painted = OrdMap::new();
+        for _ in 0..60 {
+            for _ in 0..9 {
+                let tile = (random.sample() * 256.0) as i32;
+                match (random.sample() * 3.0) as i32 {
+                    0 => painted.remove(&tile),
+                    1 => painted.insert(tile, GroundType::Dirt),
+                    _ => painted.insert(tile, GroundType::Rock),
+                };
+            }
+            terrain.paint(&painted);
+            let mut anew = self::terrain(16);
+            anew.paint(&painted);
+            assert_eq!(terrain.marks, anew.marks);
+        }
     }
 }

@@ -77,7 +77,7 @@ fn changed(vehicles: &[Vehicle], engine: Engine) -> Vec<Vehicle> {
 }
 
 fn made_of(vehicles: &[Vehicle]) -> Train {
-    Train::new(0, vehicles.iter().map(|vehicle| Car { id: 0, vehicle, is_turned: false }).collect())
+    Train::new(0, vehicles.iter().map(|vehicle| Car::new(vehicle)).collect())
 }
 
 /// What a train consists of, in whatever order.

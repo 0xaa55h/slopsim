@@ -8,6 +8,7 @@ use crate::model::{Crowd, Part, Seen};
 use crate::parallel;
 use crate::railway::{Railway, Turn, Version};
 use crate::scenery::Scenery;
+use crate::terrain::tiles_changed;
 use crate::tracks::to_world;
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
@@ -19,6 +20,7 @@ use sim::map::{
 };
 use sim::math::{Rect, ceil_to_int};
 use sim::stations::{Crosswalk, Platform, StationBuilding};
+use sim::tile_grid::{GroundType, TileGrid};
 use sim::tracks::{TrackCurve, TrackNetwork, TrackSegment};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -62,6 +64,8 @@ pub struct Plants {
     grass_due: BTreeSet<Cell>,
     /// Where grass was shown last, and how far around.
     grass_around: Option<(Vec2, f32)>,
+    /// The painted ground it was shown on.
+    ground: OrdMap<i32, GroundType>,
 }
 
 /// The trees and bushes of a square.
@@ -338,10 +342,17 @@ pub(super) fn show_grass(
             place.distance(middle) < GRASS_MOVES && (radius - 1.0..radius * 1.5).contains(&reach)
         }
     });
-    if is_enough && plants.grass_due.is_empty() {
+    let ground = railway.network().ground();
+    if is_enough && plants.grass_due.is_empty() && ground.ptr_eq(&plants.ground) {
         return;
     }
     let plants = &mut *plants;
+    for tile in tiles_changed(&plants.ground, ground) {
+        let area = Rect { position: railway.map().middle_of(tile), size: Vec2::ZERO }.grow(TileGrid::TILE_SIZE / 2.0);
+        let squares = squares_under(&[area], GRASS_SQUARE);
+        plants.grass_due.extend(squares.into_iter().filter(|square| plants.grass.contains_key(square)));
+    }
+    plants.ground = ground.clone();
     if !is_enough {
         plants.grass_around = Some((middle, radius));
         plan_grass(plants, *railway.map(), middle, radius, &mut scenery);
@@ -353,7 +364,9 @@ pub(super) fn show_grass(
     let tufts = parallel::map(&squares, |square| {
         let clearing = Clearing::in_square(network, *square, GRASS_SQUARE);
         let grown = vegetation.grass_in(*square);
-        grown.iter().filter(|plant| clearing.is_free(plant)).map(place_of).collect::<Vec<_>>()
+        let is_on_grass = |plant: &&Plant| !network.ground().contains_key(&network.map().tile_at(plant.place));
+        let tufts = grown.iter().filter(is_on_grass).filter(|plant| clearing.is_free(plant));
+        tufts.map(place_of).collect::<Vec<_>>()
     });
     for (square, places) in squares.into_iter().zip(tufts) {
         let parts = if places.is_empty() {
