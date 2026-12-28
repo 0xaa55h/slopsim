@@ -5,10 +5,11 @@ use crate::model_builder::{ModelBuilder, end_wall, moved, side_wall};
 use crate::tones::Tones;
 use bevy::color::Color;
 use glam::{Affine3A, Vec2, vec2};
-use sim::math::lerp;
 
-use super::shell::{MIDDLE, fill, level_at, place_across, place_along};
+use super::shell::SHELL;
 use super::{CAB_SEAM, FRAME_TOP, LAMP_SIDE, MASK_TOP, RAIL, ROOM_END, STEEL, WALL, WALL_TOP, WHITE};
+use crate::vehicles::cab_shell::edge_at;
+use crate::vehicles::cargo_logo;
 
 /// White lines run between the blue stripes: the lower edge of the topmost, their spacing and height.
 const FIRST_LINE: f32 = 2.955;
@@ -77,6 +78,10 @@ const CITY_DARK: Color = Color::srgb_u8(0x2b, 0x3a, 0x66);
 const CITY_LIGHT: Color = Color::srgb_u8(0x3f, 0x86, 0xc8);
 const CITY_WHITE: Color = Color::srgb_u8(0xdb, 0xe1, 0xe2);
 const CITY_SIGN: Color = Color::srgb_u8(0x1a, 0x9a, 0xe3);
+const CARGO_LIGHT: Color = Color::srgb_u8(0x14, 0x9c, 0xe6);
+const CARGO_DARK: Color = Color::srgb_u8(0x25, 0x51, 0xa6);
+/// Where the light blue of ČD Cargo ends.
+const CARGO_LIGHT_TOP: f32 = 2.46;
 const DB_RED: Color = Color::srgb_u8(0xd0, 0x26, 0x0d);
 const BLUE: Color = Color::srgb_u8(0x2a, 0x3f, 0x7d);
 
@@ -87,6 +92,8 @@ pub enum Livery {
     Cities,
     /// All red, as on 5 170 021 of DB Schenker Rail Polska.
     DbSchenker,
+    /// Two blues with a map of Europe, as on 383 001.
+    Cargo,
 }
 
 /// Where two colours are given, the first is for the half of the side with the stripes.
@@ -140,22 +147,19 @@ impl Livery {
                 bands: |_, _| {},
                 lettering: add_db_lettering,
             },
+            Self::Cargo => Paint {
+                shell: CARGO_DARK,
+                mask: CARGO_LIGHT,
+                gap: [CARGO_DARK.darkened(0.4); 2],
+                room_edge: [CARGO_DARK.darkened(0.2); 2],
+                door_rail: [RAIL; 2],
+                windscreen_rail: STEEL,
+                skirt: Some(CARGO_LIGHT),
+                bands: add_cargo_band,
+                lettering: add_cargo_lettering,
+            },
         }
     }
-}
-
-/// Reads an edge given as points (metres from the middle, height) at a height.
-fn edge_at(edge: &[Vec2], height: f32) -> f32 {
-    for i in 0..edge.len() - 1 {
-        if height >= edge[i + 1].y {
-            return lerp(
-                edge[i].x,
-                edge[i + 1].x,
-                f32::clamp((edge[i].y - height) / (edge[i].y - edge[i + 1].y), 0.0, 1.0),
-            );
-        }
-    }
-    edge[edge.len() - 1].x
 }
 
 fn add_stripes(b: &mut ModelBuilder, side: f32) {
@@ -164,47 +168,55 @@ fn add_stripes(b: &mut ModelBuilder, side: f32) {
     let striped = side;
     let white = -side;
     // Blue over the whole length under the roof, sweeping down to the mask on both ends.
-    fill(
+    SHELL.fill(
         b,
         (side, striped),
         (FIRST_LINE, WALL_TOP),
-        |h| (0.0, place_along(h, edge_at(&BLUE_TOP, h))),
+        |h| (0.0, SHELL.place_along(h, edge_at(&BLUE_TOP, h))),
         BLUE,
         paint,
         0.02,
     );
-    fill(b, (side, white), (3.04, WALL_TOP), |h| (0.0, place_along(h, edge_at(&BLUE_TOP, h))), BLUE, paint, 0.02);
+    SHELL.fill(
+        b,
+        (side, white),
+        (3.04, WALL_TOP),
+        |h| (0.0, SHELL.place_along(h, edge_at(&BLUE_TOP, h))),
+        BLUE,
+        paint,
+        0.02,
+    );
     for end in [striped, white] {
-        fill(
+        SHELL.fill(
             b,
             (side, end),
             (WALL_TOP, BLUE_TOP[0].y),
-            |h| (ROOM_END, place_along(h, edge_at(&BLUE_TOP, h))),
+            |h| (ROOM_END, SHELL.place_along(h, edge_at(&BLUE_TOP, h))),
             BLUE,
             paint,
             0.02,
         );
     }
-    fill(
+    SHELL.fill(
         b,
         (side, white),
         (MASK_TOP, 3.04),
-        |h| (place_along(h, edge_at(&BLUE_BOTTOM, h)), place_along(h, edge_at(&BLUE_TOP, h))),
+        |h| (SHELL.place_along(h, edge_at(&BLUE_BOTTOM, h)), SHELL.place_along(h, edge_at(&BLUE_TOP, h))),
         BLUE,
         paint,
         0.02,
     );
-    fill(
+    SHELL.fill(
         b,
         (side, white),
         (2.06, MASK_TOP),
-        |h| (place_along(h, edge_at(&BLUE_BOTTOM, h)), place_across(h, LAMP_SIDE)),
+        |h| (SHELL.place_along(h, edge_at(&BLUE_BOTTOM, h)), SHELL.place_across(h, LAMP_SIDE)),
         BLUE,
         paint,
         0.02,
     );
     // The space the topmost stripe leaves white under the band.
-    fill(
+    SHELL.fill(
         b,
         (side, striped),
         (FIRST_LINE, 3.04),
@@ -215,29 +227,29 @@ fn add_stripes(b: &mut ModelBuilder, side: f32) {
     );
     let end_of_blue = |height: f32| {
         if height >= MASK_TOP {
-            place_along(height, edge_at(&BLUE_TOP, height))
+            SHELL.place_along(height, edge_at(&BLUE_TOP, height))
         } else {
-            place_across(height, LAMP_SIDE)
+            SHELL.place_across(height, LAMP_SIDE)
         }
     };
     let stripe = |b: &mut ModelBuilder, bottom: f32, top: f32, tip: f32| {
         let from = |height: f32| tip + (height - bottom) * 1.6;
         // Finer where the slanted tip lies across the middle, which is painted from both sides.
         let step = if f32::abs(tip) < 0.16 { 0.006 } else { 0.02 };
-        fill(b, (side, striped), (bottom, top), |h| (f32::max(0.0, from(h)), end_of_blue(h)), BLUE, paint, step);
+        SHELL.fill(b, (side, striped), (bottom, top), |h| (f32::max(0.0, from(h)), end_of_blue(h)), BLUE, paint, step);
         if tip < 0.0 {
-            fill(b, (side, white), (bottom, top), |h| (0.0, f32::max(0.0, -from(h))), BLUE, paint, step);
+            SHELL.fill(b, (side, white), (bottom, top), |h| (0.0, f32::max(0.0, -from(h))), BLUE, paint, step);
         }
     };
     for (i, end) in LINE_ENDS.into_iter().enumerate() {
         let line = FIRST_LINE - i as f32 * LINE_PITCH;
         let slant = if i < 6 { 0.8 } else { 0.0 };
         // Beyond the end of the line the cab is all blue; a little higher than the line, to leave no crack.
-        fill(
+        SHELL.fill(
             b,
             (side, striped),
             (line - LINE_HEIGHT - 0.003, line + 0.003),
-            |h| (place_along(h, end - (h - line) * slant), end_of_blue(h)),
+            |h| (SHELL.place_along(h, end - (h - line) * slant), end_of_blue(h)),
             BLUE,
             paint,
             0.006,
@@ -254,10 +266,10 @@ fn add_city_bands(b: &mut ModelBuilder, side: f32) {
     let white_end = CITY_WHITE_TOP[CITY_WHITE_TOP.len() - 1].y;
     let blue_top = CITY_BLUE_TOP[0].y;
     let blue_end = CITY_BLUE_TOP[CITY_BLUE_TOP.len() - 1].y;
-    let edge = |edge: &[Vec2], height: f32| place_along(height, edge_at(edge, height));
+    let edge = |edge: &[Vec2], height: f32| SHELL.place_along(height, edge_at(edge, height));
     for end in [-1.0, 1.0] {
-        fill(b, (side, end), (blue_top, white_top), |h| (0.0, edge(&CITY_WHITE_TOP, h)), CITY_WHITE, paint, step);
-        fill(
+        SHELL.fill(b, (side, end), (blue_top, white_top), |h| (0.0, edge(&CITY_WHITE_TOP, h)), CITY_WHITE, paint, step);
+        SHELL.fill(
             b,
             (side, end),
             (white_end, blue_top),
@@ -267,17 +279,24 @@ fn add_city_bands(b: &mut ModelBuilder, side: f32) {
             step,
         );
         // Behind the lamp.
-        fill(
+        SHELL.fill(
             b,
             (side, end),
             (blue_end, white_end),
-            |h| (edge(&CITY_BLUE_TOP, h), place_across(h, LAMP_SIDE)),
+            |h| (edge(&CITY_BLUE_TOP, h), SHELL.place_across(h, LAMP_SIDE)),
             CITY_WHITE,
             paint,
             step,
         );
-        fill(b, (side, end), (blue_end, blue_top), |h| (0.0, edge(&CITY_BLUE_TOP, h)), CITY_LIGHT, paint, step);
-        fill(b, (side, end), (FRAME_TOP, blue_end), |_| (0.0, MIDDLE), CITY_LIGHT, paint, 1.0);
+        SHELL.fill(b, (side, end), (blue_end, blue_top), |h| (0.0, edge(&CITY_BLUE_TOP, h)), CITY_LIGHT, paint, step);
+        SHELL.fill(b, (side, end), (FRAME_TOP, blue_end), |_| (0.0, SHELL.middle()), CITY_LIGHT, paint, 1.0);
+    }
+}
+
+fn add_cargo_band(b: &mut ModelBuilder, side: f32) {
+    for end in [-1.0, 1.0] {
+        let around = |_| (0.0, SHELL.middle());
+        SHELL.fill(b, (side, end), (FRAME_TOP, CARGO_LIGHT_TOP), around, CARGO_LIGHT, 0.004, 1.0);
     }
 }
 
@@ -292,7 +311,7 @@ fn under_lettering(side: f32, x: f32, y: f32) -> Affine3A {
 
 /// So far to the right of someone looking at the end.
 fn on_front(end: f32, right: f32, height: f32) -> Affine3A {
-    moved(end_wall(end, level_at(height).length + 0.02), right, height, 0.0)
+    moved(end_wall(end, SHELL.level_at(height).length + 0.02), right, height, 0.0)
 }
 
 fn add_striped_lettering(b: &mut ModelBuilder) {
@@ -349,6 +368,32 @@ fn add_db_lettering(b: &mut ModelBuilder) {
         b.write(on_front(end, 0.0, 2.14), "5 170 021-7", 0.13, WHITE, NARROW);
         b.write(on_front(end, 0.0, 2.00), "3100", 0.13, WHITE, NARROW);
         b.painted_picture(on_front(end, 0.0, 1.74), Picture::DeutscheBahn, 0.28, WHITE);
+    }
+}
+
+fn add_cargo_lettering(b: &mut ModelBuilder) {
+    // Measured on the straightened side of 383 001: where each line begins, and its height.
+    const SLOGAN: [(&str, f32, f32); 6] = [
+        ("Napříč Evropou", -1.10, 3.03),
+        ("Európán keresztül", -0.88, 2.75),
+        ("Quer durch Europa", -0.62, 2.47),
+        ("de-a lungul Europei", -0.38, 2.18),
+        ("Europą wzdłuż i wszerz", -0.14, 1.89),
+        ("Naprieč Európou", 0.10, 1.61),
+    ];
+    for side in [-1.0, 1.0] {
+        // Traced from the same picture, so it is placed by its measures.
+        b.painted_picture(under_lettering(side, -3.325, 2.33), Picture::VectronMap, 5.45, WHITE);
+        for (text, x, y) in SLOGAN {
+            b.write(on_wall(side, x, y), text, 0.25, WHITE, Style::narrow(0.92).left());
+        }
+        cargo_logo(b, on_wall(side, 3.455, 1.905), 1.15, CARGO_DARK, WHITE);
+        b.write(on_wall(side, 4.17, 1.90), "Cargo", 0.64, WHITE, Style::narrow(1.0).left());
+        add_frame_lettering(b, side, "91 54 7383 001-5 CZ-ČDC", 1.30);
+    }
+    for end in [-1.0, 1.0] {
+        cargo_logo(b, on_front(end, 0.0, 2.08), 0.32, CARGO_DARK, WHITE);
+        b.write(on_front(end, 0.60, 2.14), "383 001-5", 0.125, WHITE, Style::narrow(0.92));
     }
 }
 

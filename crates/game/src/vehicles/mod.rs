@@ -1,6 +1,7 @@
 //! Locomotives, railcars and wagons.
 #![allow(clippy::approx_constant, reason = "some places happen to be 3.14 m or 6.28 m away")]
 
+mod cab_shell;
 mod cabs;
 mod class_210;
 mod class_362;
@@ -10,6 +11,9 @@ mod class_754;
 mod class_810;
 mod coach;
 mod comfort_jet;
+mod container_wagon;
+mod covered_wagon;
+mod electric_parts;
 mod flat_wagon;
 #[cfg(test)]
 mod flicker;
@@ -19,6 +23,8 @@ mod railcar_shell;
 mod regionova;
 mod shunter_parts;
 mod sway;
+mod tank_wagon;
+mod traxx;
 mod vectron;
 mod view;
 mod warning;
@@ -27,9 +33,9 @@ pub use cabs::{Cab, cab_of};
 pub use sway::{Sway, SwaySystems};
 pub use view::{Shown, VehiclesPlugin, stand};
 
-use crate::lettering::Picture;
+use crate::lettering::{Picture, Style};
 use crate::model::Model;
-use crate::model_builder::ModelBuilder;
+use crate::model_builder::{ModelBuilder, moved};
 use bevy::color::Color;
 use glam::Affine3A;
 use sim::math::lerp;
@@ -79,11 +85,19 @@ fn build(icon: &str) -> VehicleModel {
         "163_cd" => class_362::build(class_362::Livery::PershingCeskeDrahy),
         "754_cd" => class_754::build(class_754::Livery::CeskeDrahy),
         "754_white" => class_754::build(class_754::Livery::WhiteCabs),
-        "bpee_cd" => coach::build(),
+        "bpee_cd" => coach::build(coach::Livery::CeskeDrahy),
+        "bdmpee_cd" => coach::build(coach::Livery::WithBicycles),
+        "bmee_green" => coach::build(coach::Livery::Green),
+        "bpmz_regiojet" => coach::build(coach::Livery::RegioJet { is_first: false }),
+        "avmz_regiojet" => coach::build(coach::Livery::RegioJet { is_first: true }),
         "bmpz_cd" => comfort_jet::build(),
+        "afmpz_cd" => comfort_jet::build_control_car(),
         "384_cd" => vectron::build(vectron::Livery::CeskeDrahy),
         "193_cd" => vectron::build(vectron::Livery::Cities),
         "193_db" => vectron::build(vectron::Livery::DbSchenker),
+        "383_cdc" => vectron::build(vectron::Livery::Cargo),
+        "388_cdc" => traxx::build(traxx::Livery::Cargo),
+        "388_regiojet" => traxx::build(traxx::Livery::RegioJet),
         "810_cd" => class_810::build(false),
         "010_cd" => class_810::build(true),
         "814_cd" => regionova::build(regionova::Car::Motor),
@@ -98,6 +112,9 @@ fn build(icon: &str) -> VehicleModel {
         "111_cdc" => class_210::build(class_210::Livery::Cargo111),
         "eas_cdc" => open_wagon::build(),
         "rmms_elzel" => flat_wagon::build(),
+        "habbillns_cd" => covered_wagon::build(),
+        "sgnss_cdc" => container_wagon::build(),
+        "zacns_cdc" => tank_wagon::build(),
         _ => unreachable!("no model for {icon}"),
     }
 }
@@ -126,6 +143,21 @@ fn steps(from: f32, step: f32, until: f32) -> impl Iterator<Item = f32> {
 fn cargo_logo(b: &mut ModelBuilder, place: Affine3A, width: f32, left: Color, right: Color) {
     b.picture(place, Picture::CargoLeft, width, left);
     b.picture(place, Picture::CargoRight, width, right);
+}
+
+const REGIO_JET_YELLOW: Color = Color::srgb(1.0, 0.72, 0.02);
+
+/// The name of RegioJet after two bars. The place is where red becomes blue.
+fn regio_jet_logo(b: &mut ModelBuilder, place: Affine3A, height: f32) {
+    const RED: Color = Color::srgb(0.80, 0.13, 0.15);
+    const SLANT: f32 = 0.13;
+    let style = Style { slant: SLANT, ..Style::heavy() };
+    b.write(place, "REGIO", height, RED, style.right());
+    b.write(place, "JET", height, Color::srgb(0.13, 0.20, 0.52), style.left());
+    // Measured on a straightened side of 388 204, as shares of the height.
+    for bar in [-3.72, -3.44] {
+        b.write(moved(place, bar * height, 0.0, 0.0), "|", 0.9 * height, RED, Style { width: 1.3, ..style });
+    }
 }
 
 #[cfg(test)]

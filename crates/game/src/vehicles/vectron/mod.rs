@@ -4,7 +4,7 @@
 //! side on 384 022, the end on 384 023, with the pivots and the buffers as the scale.
 
 use crate::model::Model;
-use crate::model_builder::{ModelBuilder, at, end_wall, moved, rounded_rect, side_wall};
+use crate::model_builder::{ModelBuilder, at, moved, rounded_rect, side_wall};
 use crate::tones::Tones;
 use crate::vehicles::{VehicleModel, steps};
 use bevy::color::Color;
@@ -17,24 +17,24 @@ mod shell;
 
 pub use livery::Livery;
 
-use self::shell::{
-    KNOTS, MIDDLE, NARROWING, SHAPE, fill, level_at, on_end, panel_on_end, patch_end, place_across, place_along, shell,
-};
+use self::shell::SHELL;
 use super::Pantograph;
+use super::electric_parts::{
+    BLACK, BRIGHT, DECK_TOP, FRAME, INSULATOR, RED, STEEL, UNDERFRAME, YELLOW, add_buffer, add_coupling, add_hoses,
+    add_pantograph, add_plough, build_bogie,
+};
 use livery::Paint;
-use sim::tracks::{RAIL_TOP, WIRE_HEIGHT};
 
+/// Half the length over buffers.
+const HALF_LENGTH: f32 = 9.49;
 /// Half the width between the walls.
 const WALL: f32 = 1.47;
 
 const AXLE_SPACING: f32 = 3.0;
-const WHEEL_RADIUS: f32 = 0.625;
-const WHEEL_CENTRE: f32 = 0.75;
 const FRAME_BOTTOM: f32 = 0.99;
 const FRAME_TOP: f32 = 1.41;
 pub(super) const WALL_TOP: f32 = 3.30;
 const ROOF_TOP: f32 = 3.80;
-const DECK_TOP: f32 = 3.70;
 /// Between the cabs, where the roof is grey and lower.
 const ROOM_END: f32 = 6.05;
 /// From here on the cab gets narrower.
@@ -47,18 +47,10 @@ const LAMP_SIDE: f32 = 1.02;
 /// On the cab their paint also covers the top of the frame.
 const CAB_BOTTOM: f32 = 1.28;
 const WHITE: Color = Color::srgb_u8(0xe4, 0xe6, 0xe9);
-const BLACK: Color = Color::srgb(0.09, 0.09, 0.10);
-const FRAME: Color = Color::srgb(0.27, 0.27, 0.27);
-const UNDERFRAME: Color = Color::srgb(0.20, 0.20, 0.20);
 const ROOF: Color = Color::srgb(0.25, 0.27, 0.30);
-const STEEL: Color = Color::srgb(0.46, 0.46, 0.46);
-const BRIGHT: Color = Color::srgb(0.66, 0.68, 0.70);
 const RAIL: Color = Color::srgb(0.78, 0.79, 0.81);
 const GLASS: Color = Color::srgb(0.20, 0.28, 0.32);
-const YELLOW: Color = Color::srgb(0.95, 0.68, 0.10);
-const RED: Color = Color::srgb(0.80, 0.08, 0.09);
 const COPPER: Color = Color::srgb(0.60, 0.38, 0.27);
-const INSULATOR: Color = Color::srgb(0.36, 0.36, 0.37);
 const LIT: Color = Color::srgb(1.0, 0.97, 0.85);
 const TAIL_LIT: Color = Color::srgb(0.95, 0.10, 0.08);
 const UNLIT: Color = Color::srgb(0.55, 0.57, 0.58);
@@ -66,18 +58,18 @@ const TAIL_UNLIT: Color = Color::srgb(0.38, 0.16, 0.15);
 
 /// Half width and half length of the body at a height.
 pub(super) fn cab_at(height: f32) -> (f32, f32) {
-    let level = shell::level_at(height);
+    let level = SHELL.level_at(height);
     (level.width, level.length)
 }
 
 pub fn build(livery: Livery) -> VehicleModel {
-    static BOGIE: LazyLock<Model> = LazyLock::new(|| ModelBuilder::make(build_bogie));
+    static BOGIE: LazyLock<Model> = LazyLock::new(|| ModelBuilder::make(|b| build_bogie(b, AXLE_SPACING)));
     let paint = livery.paint();
     let body = ModelBuilder::make(|b| {
         build_body(b, &paint);
         (paint.lettering)(b);
     });
-    let rear = |is_raised| ModelBuilder::make(|b| add_pantograph(b, -OUTER_HINGE, -1.0, is_raised));
+    let rear = |is_raised| ModelBuilder::make(|b| add_pantograph(b, -OUTER_HINGE, -1.0, is_raised, RED));
     VehicleModel {
         body,
         bogie: &BOGIE,
@@ -89,29 +81,13 @@ pub fn build(livery: Livery) -> VehicleModel {
 fn build_body(b: &mut ModelBuilder, paint: &Paint) {
     for side in [-1.0, 1.0] {
         for end in [-1.0, 1.0] {
-            fill(b, (side, end), (FRAME_BOTTOM, FRAME_TOP), |_| (0.0, MIDDLE), FRAME, 0.0, 1.0);
-            fill(b, (side, end), (FRAME_TOP, WALL_TOP), |_| (0.0, MIDDLE), paint.shell, 0.0, 1.0);
-            fill(b, (side, end), (WALL_TOP, ROOF_TOP), |_| (ROOM_END, MIDDLE), paint.shell, 0.0, 1.0);
+            SHELL.fill(b, (side, end), (FRAME_BOTTOM, FRAME_TOP), |_| (0.0, SHELL.middle()), FRAME, 0.0, 1.0);
+            SHELL.fill(b, (side, end), (FRAME_TOP, WALL_TOP), |_| (0.0, SHELL.middle()), paint.shell, 0.0, 1.0);
+            SHELL.fill(b, (side, end), (WALL_TOP, ROOF_TOP), |_| (ROOM_END, SHELL.middle()), paint.shell, 0.0, 1.0);
             if let Some(skirt) = paint.skirt {
-                fill(b, (side, end), (CAB_BOTTOM, FRAME_TOP), |_| (NARROWING, MIDDLE), skirt, 0.004, 1.0);
+                SHELL.fill(b, (side, end), (CAB_BOTTOM, FRAME_TOP), |_| (CAB_SEAM, SHELL.middle()), skirt, 0.004, 1.0);
             }
-            // The top of the roof over the cab, and its back wall above the lower roof behind it.
-            for knots in KNOTS.windows(2) {
-                let [near, far] = [knots[0].max(ROOM_END), knots[1]].map(|k| shell(side, end, ROOF_TOP, k, 0.0));
-                b.face([near.with_x(0.0), near, far, far.with_x(0.0)], Vec3::Y, paint.shell);
-            }
-            for (low, high) in SHAPE.iter().zip(&SHAPE[1..]).filter(|(low, _)| low.height >= WALL_TOP) {
-                b.face(
-                    [
-                        at(0.0, low.height, end * ROOM_END),
-                        at(side * low.width, low.height, end * ROOM_END),
-                        at(side * high.width, high.height, end * ROOM_END),
-                        at(0.0, high.height, end * ROOM_END),
-                    ],
-                    at(0.0, 0.0, -end),
-                    BLACK,
-                );
-            }
+            SHELL.close_cab(b, (side, end), ROOM_END, WALL_TOP, paint.shell);
         }
     }
     for side in [-1.0, 1.0] {
@@ -130,16 +106,16 @@ fn add_side(b: &mut ModelBuilder, side: f32, paint: &Paint) {
         // The half with the stripes comes first.
         let half = usize::from(end != side);
         // Seams of the cab, and where the wall of the machine room begins.
-        fill(
+        SHELL.fill(
             b,
             (side, end),
             (FRAME_TOP - 0.05, ROOF_TOP),
-            |_| (NARROWING - 0.015, NARROWING + 0.015),
+            |_| (CAB_SEAM - 0.015, CAB_SEAM + 0.015),
             BLACK,
             0.007,
             1.0,
         );
-        fill(
+        SHELL.fill(
             b,
             (side, end),
             (FRAME_TOP, WALL_TOP),
@@ -229,16 +205,21 @@ fn add_door(b: &mut ModelBuilder, side: f32, end: f32, paint: &Paint, half: usiz
         );
     }
     // The rail on the corner of the end, white, beside the lamp.
-    let rail = |along: f32, height: f32| shell(side, end, height, place_along(height, along), 0.05);
+    let rail = |along: f32, height: f32| SHELL.point(side, end, height, SHELL.place_along(height, along), 0.05);
     b.bar(rail(8.75, 1.50), rail(8.86, 2.32), 0.035, WHITE);
     for (along, height) in [(8.75, 1.50), (8.86, 2.32)] {
-        b.bar(rail(along, height), shell(side, end, height, place_along(height, along), -0.02), 0.03, WHITE);
+        b.bar(
+            rail(along, height),
+            SHELL.point(side, end, height, SHELL.place_along(height, along), -0.02),
+            0.03,
+            WHITE,
+        );
     }
 }
 
 fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
     // The blue mask, a V between the white slats of the grilles, in one lid with a dark joint around it.
-    patch_end(
+    SHELL.patch_end(
         b,
         end,
         [vec2(-LAMP_SIDE, FRAME_TOP), vec2(LAMP_SIDE, FRAME_TOP), vec2(1.055, MASK_TOP), vec2(-1.055, MASK_TOP)],
@@ -246,14 +227,14 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
         0.005,
         8,
     );
-    panel_on_end(b, end, (-1.04, 1.04), (2.265, 2.28), BLACK, 0.009);
+    SHELL.panel_on_end(b, end, (-1.04, 1.04), (2.265, 2.28), BLACK, 0.009);
     for side in [-1.0, 1.0] {
         // Points are given for the right half and mirrored for the left one.
         let patch = |b: &mut ModelBuilder, corners: [Vec2; 4], color: Color, proud: f32| {
             let mirror = |corner: Vec2| vec2(-corner.x, corner.y);
             let [low_near, low_far, high_far, high_near] = corners;
             let mirrored = [low_far, low_near, high_near, high_far].map(mirror);
-            patch_end(b, end, if side > 0.0 { corners } else { mirrored }, color, proud, 4);
+            SHELL.patch_end(b, end, if side > 0.0 { corners } else { mirrored }, color, proud, 4);
         };
         let inner_low = vec2(0.14, FRAME_TOP - 0.03);
         let outer_low = vec2(0.955, FRAME_TOP - 0.03);
@@ -293,28 +274,28 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
             );
         }
         // The lamp wraps around the corner: headlight above, tail light below.
-        fill(
+        SHELL.fill(
             b,
             (side, end),
             (1.49, 2.10),
             |h| {
                 (
-                    place_along(h, level_at(h).length - 0.17),
-                    place_across(h, if h < 2.01 { LAMP_SIDE - 0.015 } else { 1.10 }),
+                    SHELL.place_along(h, SHELL.level_at(h).length - 0.17),
+                    SHELL.place_across(h, if h < 2.01 { LAMP_SIDE - 0.015 } else { 1.10 }),
                 )
             },
             BLACK,
             0.012,
             0.09,
         );
-        fill(
+        SHELL.fill(
             b,
             (side, end),
             (1.54, 2.04),
             |h| {
                 (
-                    place_along(h, level_at(h).length - 0.13),
-                    place_across(h, if h < 1.97 { LAMP_SIDE + 0.02 } else { 1.12 }),
+                    SHELL.place_along(h, SHELL.level_at(h).length - 0.13),
+                    SHELL.place_across(h, if h < 1.97 { LAMP_SIDE + 0.02 } else { 1.12 }),
                 )
             },
             BRIGHT,
@@ -325,49 +306,35 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
             let is_lit = is_tail == (end < 0.0);
             let colour =
                 if is_tail { if is_lit { TAIL_LIT } else { TAIL_UNLIT } } else { if is_lit { LIT } else { UNLIT } };
-            let centre = on_end(end, side * 1.13, height, 0.0);
+            let centre = SHELL.on_end(end, side * 1.13, height, 0.0);
             let outward = at(side * 0.35, 0.0, end).normalize();
             b.tipped_cylinder(centre - outward * 0.05, centre + outward * 0.04, radius, 16, BLACK, colour, is_lit);
         }
         // Two panes in one dark frame.
         let pane = |inner: f32, outer: f32| if side > 0.0 { (inner, outer) } else { (-outer, -inner) };
-        panel_on_end(b, end, pane(0.0, 1.055), (GLASS_BOTTOM, GLASS_TOP), BLACK, 0.006);
-        panel_on_end(b, end, pane(0.04, 1.0), (2.55, 3.37), GLASS, 0.012);
+        SHELL.panel_on_end(b, end, pane(0.0, 1.055), (GLASS_BOTTOM, GLASS_TOP), BLACK, 0.006);
+        SHELL.panel_on_end(b, end, pane(0.04, 1.0), (2.55, 3.37), GLASS, 0.012);
         // Wiper: two arms and an upright blade by the middle.
         for apart in [0.0, 0.06] {
             b.bar(
-                on_end(end, side * (0.49 + apart), 2.37, 0.06),
-                on_end(end, side * (0.06 + apart), 2.96, 0.05),
+                SHELL.on_end(end, side * (0.49 + apart), 2.37, 0.06),
+                SHELL.on_end(end, side * (0.06 + apart), 2.96, 0.05),
                 0.02,
                 BLACK,
             );
         }
-        b.bar(on_end(end, side * 0.065, 2.60, 0.035), on_end(end, side * 0.065, 3.28, 0.035), 0.022, BLACK);
-        b.block(on_end(end, side * 0.33, 2.41, 0.03), vec3(0.075, 0.13, 0.09), BLACK);
+        b.bar(SHELL.on_end(end, side * 0.065, 2.60, 0.035), SHELL.on_end(end, side * 0.065, 3.28, 0.035), 0.022, BLACK);
+        b.block(SHELL.on_end(end, side * 0.33, 2.41, 0.03), vec3(0.075, 0.13, 0.09), BLACK);
         // Handrails under the windscreen.
         for (from, to) in [(0.02, 0.22), (0.62, 1.02)] {
             b.bar(
-                on_end(end, side * from, 2.42, 0.05),
-                on_end(end, side * to, 2.42, 0.05),
+                SHELL.on_end(end, side * from, 2.42, 0.05),
+                SHELL.on_end(end, side * to, 2.42, 0.05),
                 0.028,
                 paint.windscreen_rail,
             );
         }
-        // Buffers with wide plates, under steps.
-        let across = 0.875;
-        let height = 1.05;
-        b.block(at(side * across, height - 0.02, end * 9.02), vec3(0.62, 0.56, 0.28), FRAME);
-        b.block(at(side * 0.96, 1.33, end * 9.12), vec3(0.66, 0.11, 0.38), FRAME);
-        b.cylinder(at(side * across, height, end * 9.10), at(side * across, height, end * 9.30), 0.14, 12, UNDERFRAME);
-        b.cylinder(at(side * across, height, end * 9.30), at(side * across, height, end * 9.45), 0.10, 12, STEEL);
-        b.slab_at(
-            end_wall(end, 0.0),
-            &rounded_rect(0.06, vec2(side * across, height), vec2(0.55, 0.36)),
-            9.43,
-            9.49,
-            BLACK,
-            true,
-        );
+        add_buffer(b, end, side, HALF_LENGTH, FRAME);
         // Frame beside the coupling, reaching low.
         b.block(at(side * 1.32, 0.80, end * 8.58), vec3(0.10, 0.42, 0.86), FRAME);
         b.block(at(side * 1.24, 0.72, end * 7.80), vec3(0.16, 0.22, 0.92), UNDERFRAME);
@@ -382,36 +349,11 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
             FRAME,
         );
         b.block(at(side * 1.295, 0.70, end * 8.62), vec3(0.14, 0.18, 0.60), UNDERFRAME);
-        // Snow plough: yellow blades on a grey plate, the outer ones swept back.
-        let blade = |right: f32, up: f32| {
-            at(side * right, up, end * (8.78 - f32::max(0.0, right - 0.45) * 0.55 + (0.5 - up) * 0.25))
-        };
-        let plate = |b: &mut ModelBuilder, from: f32, to: f32, low: f32, high: f32, proud: f32, color: Color| {
-            let shift = at(0.0, 0.0, end * proud);
-            b.face(
-                [blade(from, low) + shift, blade(to, low) + shift, blade(to, high) + shift, blade(from, high) + shift],
-                at(0.0, 0.0, end),
-                color,
-            );
-            b.face(
-                [blade(from, low), blade(to, low), blade(to, high), blade(from, high)],
-                at(0.0, 0.0, -end),
-                UNDERFRAME,
-            );
-        };
-        plate(b, 0.0, 0.45, 0.30, 0.56, 0.0, UNDERFRAME);
-        plate(b, 0.45, 1.15, 0.30, 0.60, 0.0, UNDERFRAME);
-        plate(b, 0.0, 0.13, 0.25, 0.45, 0.02, YELLOW);
-        plate(b, 0.50, 0.93, 0.24, 0.50, 0.02, YELLOW);
-        // Brake hoses with their taps.
-        for (along, tap) in [(0.42, RED), (0.58, YELLOW)] {
-            b.bar(at(side * along, 1.08, 8.90 * end), at(side * along, 1.02, 9.08 * end), 0.08, tap);
-            b.bar(at(side * along, 1.02, 9.06 * end), at(side * (along + 0.02), 0.62, 9.12 * end), 0.045, BLACK);
-            b.bar(at(side * (along + 0.02), 0.64, 9.12 * end), at(side * (along + 0.03), 0.56, 9.10 * end), 0.06, tap);
-        }
+        add_plough(b, end, side, HALF_LENGTH, YELLOW);
+        add_hoses(b, end, side, HALF_LENGTH);
     }
     // Headlight over the windscreen, behind glass.
-    patch_end(
+    SHELL.patch_end(
         b,
         end,
         [vec2(-0.25, GLASS_TOP - 0.01), vec2(0.25, GLASS_TOP - 0.01), vec2(0.285, 3.68), vec2(-0.285, 3.68)],
@@ -419,7 +361,7 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
         0.007,
         4,
     );
-    patch_end(
+    SHELL.patch_end(
         b,
         end,
         [vec2(-0.225, 3.45), vec2(0.225, 3.45), vec2(0.25, 3.655), vec2(-0.25, 3.655)],
@@ -427,7 +369,7 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
         0.011,
         4,
     );
-    let lamp = on_end(end, 0.0, 3.545, 0.0);
+    let lamp = SHELL.on_end(end, 0.0, 3.545, 0.0);
     let leaning = at(0.0, 0.72, 0.70 * end);
     b.tipped_cylinder(
         lamp - leaning * 0.03,
@@ -438,11 +380,7 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
         if end > 0.0 { LIT } else { UNLIT },
         end > 0.0,
     );
-    // Coupling.
-    b.block(at(0.0, 1.03, 8.98 * end), vec3(1.1, 0.34, 0.10), UNDERFRAME);
-    b.block(at(0.0, 1.02, 9.13 * end), vec3(0.07, 0.16, 0.30), UNDERFRAME.lightened(0.08));
-    b.bar(at(0.0, 0.97, 9.20 * end), at(0.0, 0.50, 9.12 * end), 0.06, UNDERFRAME.lightened(0.08));
-    b.block(at(0.0, 0.72, 8.75 * end), vec3(2.1, 0.5, 0.2), UNDERFRAME);
+    add_coupling(b, end, HALF_LENGTH);
 }
 
 fn add_roof(b: &mut ModelBuilder) {
@@ -498,10 +436,10 @@ fn add_roof(b: &mut ModelBuilder) {
         }
     }
     for end in [-1.0, 1.0] {
-        add_pantograph(b, end * INNER_HINGE, -end, false);
+        add_pantograph(b, end * INNER_HINGE, -end, false, RED);
         // The outer one at the rear is a mesh of its own, as it can be raised.
         if end > 0.0 {
-            add_pantograph(b, OUTER_HINGE, 1.0, false);
+            add_pantograph(b, OUTER_HINGE, 1.0, false, RED);
         }
         // Aerials on the cab.
         b.cylinder(
@@ -534,53 +472,6 @@ fn add_roof(b: &mut ModelBuilder) {
 
 const OUTER_HINGE: f32 = 5.15;
 const INNER_HINGE: f32 = 3.70;
-/// A pantograph whose knee points forward (1) or back (-1).
-fn add_pantograph(b: &mut ModelBuilder, hinge: f32, way: f32, raised: bool) {
-    // Folded it stays within the locomotive's 4.248 m, raised it touches the wire.
-    let head_height = if raised { WIRE_HEIGHT - RAIL_TOP - 0.03 } else { 4.21 };
-    let base_height = 3.94;
-    let lower_arm = 1.68;
-    let upper_arm = 1.95;
-    let foot = at(0.0, base_height, hinge);
-    let mut knee = at(0.0, 4.09, hinge + way * 1.66);
-    let mut head = at(0.0, head_height, hinge - way * 0.22);
-    if raised {
-        let rise = head_height - base_height;
-        let along = (lower_arm * lower_arm - upper_arm * upper_arm + rise * rise) / (2.0 * rise);
-        let sideways = f32::sqrt(f32::max(0.0, lower_arm * lower_arm - along * along));
-        knee = at(0.0, base_height + along, hinge + way * sideways);
-        head = at(0.0, head_height, hinge);
-    }
-    let middle = hinge + way * 0.20;
-    for side in [-1.0, 1.0] {
-        for spot in [-0.42, 0.42] {
-            b.cylinder(
-                at(side * 0.52, DECK_TOP, middle + spot),
-                at(side * 0.52, 3.88, middle + spot),
-                0.06,
-                8,
-                INSULATOR,
-            );
-        }
-        b.bar(at(side * 0.52, 3.92, middle - 0.52), at(side * 0.52, 3.92, middle + 0.52), 0.09, RED);
-        b.bar(knee + vec3(side * 0.06, 0.0, 0.0), head + vec3(side * 0.34, -0.05, 0.0), 0.035, BRIGHT);
-    }
-    for spot in [-0.42, -0.2, 0.42] {
-        b.bar(at(-0.52, 3.92, middle + spot), at(0.52, 3.92, middle + spot), 0.07, RED);
-    }
-    b.bar(foot, knee, 0.10, RED);
-    // The rod that keeps the upper arm at its angle.
-    b.bar(foot + at(0.0, -0.04, way * 0.35), knee + at(0.0, -0.10, way * 0.10), 0.03, BRIGHT);
-    for spot in [-0.15, 0.15] {
-        let strip = head + at(0.0, 0.0, spot);
-        b.bar(strip + vec3(-0.52, 0.0, 0.0), strip + vec3(0.52, 0.0, 0.0), 0.045, BLACK);
-        for side in [-1.0, 1.0] {
-            b.bar(strip + vec3(side * 0.52, 0.0, 0.0), strip + vec3(side * 0.74, -0.07, 0.0), 0.03, STEEL);
-            b.bar(strip + vec3(side * 0.74, -0.07, 0.0), strip + vec3(side * 0.87, -0.24, 0.0), 0.03, STEEL);
-        }
-    }
-}
-
 fn add_underframe(b: &mut ModelBuilder) {
     // Closes the body from below.
     b.block(at(0.0, FRAME_BOTTOM + 0.02, 0.0), vec3(2.88, 0.06, 2.0 * CAB_SEAM), UNDERFRAME);
@@ -602,104 +493,4 @@ fn add_underframe(b: &mut ModelBuilder) {
         b.block(at(side * 1.24, 0.82, -0.45), vec3(0.24, 0.26, 0.30), FRAME);
         b.block(at(side * 1.365, 0.62, -0.45), vec3(0.02, 0.14, 0.18), WHITE);
     }
-}
-
-fn build_bogie(b: &mut ModelBuilder) {
-    for side in [-1.0, 1.0] {
-        // The frame dips between the wheels.
-        for end in [-1.0, 1.0] {
-            b.block(at(side * 1.06, 0.88, end * 1.45), vec3(0.18, 0.14, 1.5), UNDERFRAME);
-            b.face(
-                [
-                    at(side * 1.16, 0.94, end * 0.72),
-                    at(side * 1.16, 0.36, end * 0.42),
-                    at(side * 1.16, 0.36, 0.0),
-                    at(side * 1.16, 0.94, 0.0),
-                ],
-                at(side, 0.0, 0.0),
-                FRAME,
-            );
-            b.face(
-                [
-                    at(side * 0.98, 0.94, end * 0.72),
-                    at(side * 0.98, 0.36, end * 0.42),
-                    at(side * 1.16, 0.36, end * 0.42),
-                    at(side * 1.16, 0.94, end * 0.72),
-                ],
-                at(0.0, 0.0, end),
-                UNDERFRAME,
-            );
-        }
-        b.block(at(side * 1.07, 0.36, 0.0), vec3(0.18, 0.03, 0.84), UNDERFRAME);
-        // Springs carrying the body, and the dampers.
-        for along in [-0.22, 0.22] {
-            for coil in 0..3 {
-                b.cylinder(
-                    at(side * 1.06, 0.80 + coil as f32 * 0.065, along),
-                    at(side * 1.06, 0.84 + coil as f32 * 0.065, along),
-                    0.17,
-                    12,
-                    STEEL,
-                );
-            }
-        }
-        b.cylinder(at(side * 1.26, 0.40, -0.50), at(side * 1.26, 0.78, -0.50), 0.05, 10, UNDERFRAME.lightened(0.08));
-        b.cylinder(at(side * 1.26, 0.78, -0.50), at(side * 1.26, 0.95, -0.50), 0.03, 8, STEEL);
-        b.cylinder(at(side * 1.27, 0.66, -0.20), at(side * 1.27, 0.74, 0.42), 0.055, 10, UNDERFRAME.lightened(0.08));
-        b.cylinder(at(side * 1.27, 0.74, 0.42), at(side * 1.27, 0.77, 0.68), 0.03, 8, BRIGHT);
-        b.block(at(side * 1.20, 0.84, 0.75), vec3(0.24, 0.26, 0.12), FRAME);
-        for axle in [-1.0, 1.0] {
-            let along = axle * AXLE_SPACING / 2.0;
-            b.cylinder(
-                at(side * (WHEEL_CENTRE - 0.07), WHEEL_RADIUS, along),
-                at(side * (WHEEL_CENTRE + 0.07), WHEEL_RADIUS, along),
-                WHEEL_RADIUS,
-                28,
-                STEEL,
-            );
-            // Brake discs on the wheels.
-            b.cylinder(
-                at(side * WHEEL_CENTRE, WHEEL_RADIUS, along),
-                at(side * (WHEEL_CENTRE + 0.085), WHEEL_RADIUS, along),
-                WHEEL_RADIUS - 0.10,
-                28,
-                UNDERFRAME.lightened(0.06),
-            );
-            b.cylinder(
-                at(side * (WHEEL_CENTRE + 0.07), WHEEL_RADIUS, along),
-                at(side * 1.05, WHEEL_RADIUS, along),
-                0.14,
-                12,
-                STEEL,
-            );
-            // Axle box between two springs.
-            b.block(at(side * 1.08, 0.60, along), vec3(0.22, 0.22, 0.86), UNDERFRAME);
-            b.tipped_cylinder(
-                at(side * 1.05, WHEEL_RADIUS, along),
-                at(side * 1.25, WHEEL_RADIUS, along),
-                0.16,
-                14,
-                FRAME,
-                FRAME.lightened(0.06),
-                false,
-            );
-            for spring in [-0.33, 0.33] {
-                for coil in 0..3 {
-                    b.cylinder(
-                        at(side * 1.10, 0.71 + coil as f32 * 0.05, along + spring),
-                        at(side * 1.10, 0.74 + coil as f32 * 0.05, along + spring),
-                        0.12,
-                        10,
-                        STEEL,
-                    );
-                }
-            }
-        }
-    }
-    for axle in [-1.0, 1.0] {
-        let along = axle * AXLE_SPACING / 2.0;
-        b.cylinder(at(-WHEEL_CENTRE, WHEEL_RADIUS, along), at(WHEEL_CENTRE, WHEEL_RADIUS, along), 0.10, 12, STEEL);
-        b.block(at(0.0, 0.64, along - axle * 0.55), vec3(1.2, 0.58, 0.75), UNDERFRAME);
-    }
-    b.block(at(0.0, 0.76, 0.0), vec3(2.0, 0.26, 0.7), UNDERFRAME);
 }

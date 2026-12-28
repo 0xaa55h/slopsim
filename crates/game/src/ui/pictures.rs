@@ -37,10 +37,10 @@ const ICONS: [(&str, &[u8]); 44] = icons! {
     "speed_warning" "stations" "timetables" "train" "tree" "tunnel" "uncouple" "undo" "up"
 };
 
-const VEHICLES: [(&str, &[u8], &[u8]); 28] = vehicles! {
+const VEHICLES: [(&str, &[u8], &[u8]); 42] = vehicles! {
     "010_cd" "014_cd" "111_cdc" "163_cd" "163_green" "193_cd" "193_db" "210_cdc" "210_red" "362_cd" "362_original"
-    "362_regiojet" "384_cd" "7427_cdc" "742_red" "754_cd" "754_white" "810_cd" "8142_cd" "8142_rear_cd" "814_cd"
-    "914_cd" "bmpz_cd" "bpee_cd" "eas_cdc" "eas_cdc_loaded" "rmms_elzel" "rmms_elzel_loaded"
+    "362_regiojet" "383_cdc" "384_cd" "388_cdc" "388_regiojet" "7427_cdc" "742_red" "754_cd" "754_white" "810_cd" "8142_cd" "8142_rear_cd" "814_cd"
+    "914_cd" "afmpz_cd" "avmz_regiojet" "bdmpee_cd" "bmee_green" "bmpz_cd" "bpee_cd" "bpmz_regiojet" "eas_cdc" "eas_cdc_loaded" "habbillns_cd" "habbillns_cd_loaded" "rmms_elzel" "rmms_elzel_loaded" "sgnss_cdc" "sgnss_cdc_loaded" "zacns_cdc" "zacns_cdc_loaded"
 };
 
 #[derive(Resource)]

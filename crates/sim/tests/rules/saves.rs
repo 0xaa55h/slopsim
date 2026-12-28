@@ -106,10 +106,10 @@ fn everything() -> Station {
     });
     s.edit(|n| n.rename_station(platform.station_id, "Žďár \"nad\" Sázavou"));
     s.edit(|n| n.remove_mast(vec2(3.0, 4.5)));
-    let others = every_vehicle().count() - 15;
+    let others = every_vehicle().count() - 20;
     let vehicles: Vec<Vehicle> =
         std::iter::once::<Vehicle>(&ESO_ORIGINAL).chain(every_vehicle().skip(others)).collect();
-    s.put(-860.0, true, &vehicles);
+    s.put(-780.0, true, &vehicles);
     let first = *s.network().segments().keys().next().expect("there is track");
     s.control_mut().mark_occupied(&[first], true);
     let planted = Plant { kind: PlantKind::Oak, place: vec2(3.1, -77.7), size: 8.3, turn: 1.1, tone: 0.3 };

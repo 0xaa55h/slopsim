@@ -1,7 +1,9 @@
 //! The insides of cabs, for looking out of them: walls with the openings of the windows and nothing
 //! in the way of the view. The outer shell of a vehicle can only be seen from outside.
 
-use super::{class_210, class_362, class_742, class_742_rebuilt, class_754, class_810, regionova, vectron};
+use super::{
+    class_210, class_362, class_742, class_742_rebuilt, class_754, class_810, comfort_jet, regionova, traxx, vectron,
+};
 use crate::daylight::SKY;
 use crate::model::Model;
 use crate::model_builder::{ModelBuilder, at};
@@ -101,13 +103,29 @@ fn shape_of(icon: &str, is_at_rear: bool) -> Option<CabShape> {
             &[[5.90, 2.79, 0.42, 0.58], [6.58, 2.79, 0.88, 0.58]],
         ),
         // Its only side windows are in the doors.
-        "384_cd" | "193_cd" | "193_db" => shape(
+        "384_cd" | "193_cd" | "193_db" | "383_cdc" => shape(
             vectron::cab_at,
             &[2.36, 2.86, 3.16, vectron::WALL_TOP],
             3.48,
             6.20,
             &[[-1.0, 2.55, 0.96, 0.82], [0.04, 2.55, 0.96, 0.82]],
             &[[6.73, 2.525, 0.40, 0.60]],
+        ),
+        "388_cdc" | "388_regiojet" => shape(
+            traxx::cab_at,
+            &[traxx::LIP_BOTTOM, traxx::GLASS_BOTTOM, 2.64, 3.17, traxx::WALL_TOP],
+            3.48,
+            6.20,
+            &[[-1.0, 2.55, 2.0, 0.74]],
+            &[[7.33, 2.67, 0.50, 0.59]],
+        ),
+        "afmpz_cd" if !is_at_rear => shape(
+            comfort_jet::cab_at,
+            &comfort_jet::CAB_BENDS,
+            3.44,
+            10.75,
+            &[[-1.05, 2.55, 1.00, 0.84], [0.05, 2.55, 1.00, 0.84]],
+            &[[11.17, 2.45, 0.50, 0.63]],
         ),
         // With the hood between its windscreens.
         "742_red" => {
@@ -321,7 +339,7 @@ mod tests {
         for vehicle in every_vehicle().filter(|vehicle| vehicle.is_powered()) {
             assert!([false, true].into_iter().any(|end| cab_of(vehicle, end).is_some()), "{}", vehicle.icon);
         }
-        for icon in ["bpee_cd", "eas_cdc", "010_cd"] {
+        for icon in ["bpee_cd", "bmpz_cd", "eas_cdc", "010_cd"] {
             assert!(shape_of(icon, false).is_none(), "{icon}");
         }
     }

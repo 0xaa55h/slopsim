@@ -3,8 +3,8 @@
 //! down, bogie pivots 8.3 m and bogie axles 3.2 m apart. The rest is measured on photographs, of
 //! which the closest to a side view shows 162 114, whose body is the same.
 
-use super::{Pantograph, VehicleModel, ahead, aside, steps};
-use crate::lettering::{Align, Picture, Style, Weight};
+use super::{Pantograph, REGIO_JET_YELLOW, VehicleModel, ahead, aside, regio_jet_logo, steps};
+use crate::lettering::{Picture, Style};
 use crate::model::Model;
 use crate::model_builder::{ModelBuilder, at, facing};
 use crate::tones::Tones;
@@ -19,7 +19,7 @@ pub enum Livery {
     Original,
     /// České dráhy corporate livery: light blue between white stripes, dark blue roof and frame, as on 362 057.
     CeskeDrahy,
-    /// RegioJet yellow with dark grey, as on 362 219.
+    /// RegioJet yellow under a dark grey roof.
     RegioJet,
     /// Class 163 in green with a cream band, as on 163 048.
     PershingGreen,
@@ -99,17 +99,22 @@ struct Paint {
     roof: Color,
     frame: Color,
     panel: Color,
-    /// Around the windscreen, and behind the lamps.
-    mask: Option<Color>,
-    lamp_band: Option<Color>,
     /// A painted frame around each windscreen instead of bare rubber.
     window_frame: Option<Color>,
-    /// The number is painted on the ends in this colour, instead of a red plate.
-    end_number: Option<Color>,
+    end_number: EndNumber,
+    pantograph: Color,
     handrail: Option<Color>,
     /// Around the louvres on the roof.
     hatch: Color,
     lettering: fn(&mut ModelBuilder),
+}
+
+/// How the number is shown on the ends.
+enum EndNumber {
+    /// White on a red plate.
+    Plate,
+    Painted(Color),
+    Missing,
 }
 
 impl Livery {
@@ -119,7 +124,7 @@ impl Livery {
             Self::CeskeDrahy => ceske_drahy(),
             Self::RegioJet => regio_jet(),
             Self::PershingGreen => pershing_green(),
-            Self::PershingCeskeDrahy => Paint { number: "163 029-2", end_number: None, ..ceske_drahy() },
+            Self::PershingCeskeDrahy => Paint { number: "163 029-2", end_number: EndNumber::Plate, ..ceske_drahy() },
         }
     }
 }
@@ -137,11 +142,10 @@ fn original() -> Paint {
         roof: ROOF,
         frame: BLUE,
         panel: Color::srgb(0.19, 0.14, 0.12),
-        mask: None,
-        lamp_band: None,
         window_frame: None,
-        end_number: None,
+        end_number: EndNumber::Plate,
         handrail: None,
+        pantograph: Color::srgb(0.36, 0.33, 0.31),
         hatch: BRIGHT,
         lettering: |_| {},
     }
@@ -166,7 +170,7 @@ fn ceske_drahy() -> Paint {
         frame: DARK,
         panel: Color::srgb(0.17, 0.13, 0.11),
         window_frame: Some(WHITE),
-        end_number: Some(DARK),
+        end_number: EndNumber::Painted(DARK),
         handrail: Some(WHITE),
         hatch: DARK.lightened(0.2),
         lettering: add_ceske_drahy_lettering,
@@ -175,19 +179,19 @@ fn ceske_drahy() -> Paint {
 }
 
 fn regio_jet() -> Paint {
-    const YELLOW: Color = Color::srgb(1.0, 0.72, 0.02);
     const GREY: Color = Color::srgb(0.23, 0.27, 0.31);
-    let end = Bands::usual(YELLOW, YELLOW, YELLOW, YELLOW);
+    let all = Bands::usual(REGIO_JET_YELLOW, REGIO_JET_YELLOW, REGIO_JET_YELLOW, GREY);
     Paint {
         number: "362 219-8",
-        end: end.clone(),
-        cab: end,
-        room: Bands::usual(YELLOW, YELLOW, GREY, GREY),
+        end: all.clone(),
+        cab: all.clone(),
+        room: all,
         roof: GREY,
         frame: Color::srgb(0.20, 0.23, 0.26),
-        panel: Color::srgb(0.30, 0.35, 0.39),
-        mask: Some(GREY),
-        lamp_band: Some(Color::srgb(0.55, 0.57, 0.58)),
+        panel: REGIO_JET_YELLOW,
+        hatch: GREY.lightened(0.2),
+        end_number: EndNumber::Missing,
+        pantograph: Color::srgb(0.48, 0.10, 0.12),
         lettering: add_regio_jet_lettering,
         ..original()
     }
@@ -217,10 +221,10 @@ pub fn build(livery: Livery) -> VehicleModel {
     let body = ModelBuilder::make(|b| {
         build_body(b, &paint);
         // The front one is never used.
-        build_pantograph(b, false, 1.0);
+        build_pantograph(b, false, 1.0, paint.pantograph);
         add_text(b, &paint);
     });
-    let rear = |is_raised| ModelBuilder::make(|b| build_pantograph(b, is_raised, -1.0));
+    let rear = |is_raised| ModelBuilder::make(|b| build_pantograph(b, is_raised, -1.0, paint.pantograph));
     VehicleModel {
         body,
         bogie: &BOGIE,
@@ -342,13 +346,6 @@ fn build_body(b: &mut ModelBuilder, paint: &Paint) {
 }
 
 fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
-    if let Some(mask) = paint.mask {
-        on_end(b, end, -1.31, 1.31, WAIST, WALL_TOP, mask, 0.006);
-        on_end(b, end, -1.20, 1.20, WALL_TOP, 3.50, mask, 0.006);
-    }
-    if let Some(lamp_band) = paint.lamp_band {
-        on_end(b, end, -1.30, 1.30, 1.24, LAMP_BAND_TOP, lamp_band, 0.006);
-    }
     // Step along the bottom edge.
     b.block(at(0.0, 1.21, (shape_at(1.21).length + 0.05) * end), vec3(2.7, 0.04, 0.16), paint.end.at(BODY_BOTTOM));
     for side in [-1.0, 1.0] {
@@ -456,7 +453,7 @@ fn add_end(b: &mut ModelBuilder, end: f32, paint: &Paint) {
             end > 0.0,
         );
     }
-    if paint.end_number.is_none() {
+    if matches!(paint.end_number, EndNumber::Plate) {
         on_end(b, end, -0.50, 0.50, 1.29, 1.51, PLATE, 0.02);
     }
 }
@@ -630,8 +627,7 @@ fn add_roof(b: &mut ModelBuilder, paint: &Paint) {
     b.cylinder(at(-0.1, 4.0, -2.6), at(-0.1, 4.0, -2.25), 0.12, 12, PLATE);
 }
 
-fn build_pantograph(b: &mut ModelBuilder, raised: bool, end: f32) {
-    let metal = Color::srgb(0.36, 0.33, 0.31);
+fn build_pantograph(b: &mut ModelBuilder, raised: bool, end: f32, metal: Color) {
     // Folded it stays within the locomotive's 4.625 m, raised it touches the wire.
     let head_height = if raised { WIRE_HEIGHT - RAIL_TOP - 0.03 } else { 4.60 };
     let base_height = 4.12;
@@ -736,24 +732,26 @@ fn build_bogie(b: &mut ModelBuilder) {
 fn add_text(b: &mut ModelBuilder, paint: &Paint) {
     for way in [-1.0, 1.0] {
         let end = at(0.0, 1.40, (shape_at(1.40).length + 0.045) * way);
-        b.write(facing(end, ahead(way)), paint.number, 0.21, paint.end_number.unwrap_or(Color::WHITE), Style::USUAL);
+        let color = match paint.end_number {
+            EndNumber::Plate => Some(Color::WHITE),
+            EndNumber::Painted(color) => Some(color),
+            EndNumber::Missing => None,
+        };
+        if let Some(color) = color {
+            b.write(facing(end, ahead(way)), paint.number, 0.21, color, Style::USUAL);
+        }
         b.write(facing(at(way * 1.43, 1.02, -way * 1.4), aside(way)), paint.number, 0.17, Color::WHITE, Style::USUAL);
     }
     (paint.lettering)(b);
 }
 
 fn add_regio_jet_lettering(b: &mut ModelBuilder) {
-    const RED: Color = Color::srgb(0.80, 0.13, 0.15);
-    const BLUE: Color = Color::srgb(0.13, 0.20, 0.52);
-    const SLANTED: Style = Style { width: 1.0, slant: 0.2, weight: Weight::Heavy, align: Align::Middle };
-    // Read from left to right, whichever side one stands on.
-    let mut add = |joint: Vec3, turn: f32, height: f32| {
-        b.write(facing(joint, turn), "|| REGIO", height, RED, SLANTED.right());
-        b.write(facing(joint, turn), "JET", height, BLUE, SLANTED.left());
-    };
     for way in [-1.0, 1.0] {
-        add(at(way * (shape_at(1.85).width + 0.05), 1.80, -way * 2.1), aside(way), 0.73);
-        add(at(-0.12 * way, 1.90, (shape_at(1.90).length + 0.05) * way), ahead(way), 0.24);
+        let side = at(way * (shape_at(1.85).width + 0.05), 1.80, -way * 2.15);
+        regio_jet_logo(b, facing(side, aside(way)), 0.82);
+        // Under the left windscreen of someone inside.
+        let end = at(-0.98 * way, 1.92, (shape_at(1.92).length + 0.05) * way);
+        regio_jet_logo(b, facing(end, ahead(way)), 0.17);
     }
 }
 

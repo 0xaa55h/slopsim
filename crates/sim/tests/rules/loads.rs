@@ -2,7 +2,7 @@
 
 use crate::station::*;
 use sim::saves::{SaveError, SavedGame};
-use sim::trains::{BPEE, FLAT_WAGON, Fleet, KOCOUR, OPEN_WAGON, every_vehicle};
+use sim::trains::{BPEE, FLAT_WAGON, Fleet, KOCOUR, OPEN_WAGON, VehicleKind, every_vehicle};
 
 fn loads(fleet: &Fleet, train: i32) -> Vec<bool> {
     fleet.train(train).cars().iter().map(|car| car.is_loaded).collect()
@@ -100,7 +100,8 @@ fn saved_loads_are_checked() {
 }
 
 #[test]
-fn only_wagons_have_a_load() {
-    let loaded: Vec<&str> = every_vehicle().filter(|vehicle| vehicle.load.is_some()).map(|v| v.icon).collect();
-    assert_eq!(loaded, ["eas_cdc", "rmms_elzel"]);
+fn freight_wagons_and_nothing_else_have_a_load() {
+    for vehicle in every_vehicle() {
+        assert_eq!(vehicle.load.is_some(), vehicle.kind == VehicleKind::Freight, "{}", vehicle.icon);
+    }
 }

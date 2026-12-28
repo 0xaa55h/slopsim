@@ -9,7 +9,8 @@ Requested 2026-12-22: a true to scale model of class 362 "Eso" that can be put o
 - **Model:** built in code, without textures. The meshes are shared by all locomotives.
   Each bogie stands on its own spot of track. The rear pantograph is up where there is wire.
 - **Liveries:** original blue and yellow (362 078-8), České dráhy corporate blue and white (362 057-2),
-  RegioJet yellow and grey (362 219-8).
+  RegioJet yellow under a grey roof (362 219-8, repainted 2026-12-28 after a photograph: no grey on the walls, dark red
+  pantographs, no number on the ends).
 - **Placing:** L, then click. R turns it. Not over switches, track ends or another locomotive.
 - Track under a locomotive cannot be removed. Undo takes back locomotives placed last first.
 - A standing locomotive occupies its track, so signals into it show stop. Routes stay set.
@@ -29,7 +30,7 @@ Requested 2026-12-23, after atlasvozu.cz and three photographs.
 - **Assumed:** 2.82 m wide, 4.05 m high, wheels of 0.92 m. No source was found for these.
 - **Look:** 61 54 20-70 019 with a dark blue roof and a white line below it. The toilet windows are on
   the left only, seen in the direction of the front.
-- **Model:** `vehicles/coach.rs`. What it shares with class 362 (bogies on their own spots of track, lettering,
+- **Model:** `vehicles/coach/`. What it shares with class 362 (bogies on their own spots of track, lettering,
   the logo) is in `VehicleModel` and `ModelBuilder`.
 - It has no power, so a train of coaches alone cannot be sent anywhere.
 
@@ -60,6 +61,9 @@ Requested 2026-12-23, after a photograph of 384 004-8.
   The slogan and skylines (`assets/icons/vectron_slogan.svg`, `assets/icons/vectron_cities.svg`) are traced from the side of the picture,
   straightened by its doors and frame, so both are placed by its measures. `assets/icons/db_logo.svg` is drawn by hand.
   The number on the frame of 193 294 is assumed, as the picture has one of another locomotive there.
+- **ČD Cargo** (requested 2026-12-28, after a picture of 383 001): two blues with a map of Europe and "across Europe" in six
+  languages. The map (`assets/icons/vectron_map.svg`) is traced from the side of the picture, straightened like the one
+  above. The last digits of the number and the end are assumed, as the picture does not show them clearly.
 - **Livery of 384:** on both sides the stripes run to the right of someone looking at the side, so to the front on the right
   side and to the rear on the left one. Stripes are part of the mesh. The big logo inverts the stripes it crosses, so it
   is a picture, `assets/icons/cd_logo_striped.png`, made by `tools/draw_vectron_logo.py`.
@@ -67,6 +71,19 @@ Requested 2026-12-23, after a photograph of 384 004-8.
   the corner, across the end), so paint follows the cab. Four pantographs; under a wire the outer one at the rear is up.
 - It is silent, as there is no recording of one. Speed boards go to 200 km/h, so it cannot yet use its 230 km/h where
   one stands.
+
+## Class 388 "Traxx"
+
+Requested 2026-12-28, after pictures of 388 001 (ČD Cargo), 388 204 (RegioJet) and 388 015.
+
+- **Published** (Akiem data sheet "BR 188 TRAXX MS3"): 18.9 m over buffers, 90 t, 6000 kW under AC and 3 kV, 320 kN, 160 km/h.
+- **Measured on the drawing in the data sheet,** with the length as the scale: outline from the side, pivots 10.44 m and
+  axles 2.6 m apart, wheels of 1.25 m, doors, windows, rails. The side of 388 015 agrees with it.
+- **Measured on the photographs,** straightened by the doors and the edges of the wall: stripes, logos, colours.
+- **Assumed:** the outline seen from above, 2.94 m between the walls, and what is on the roof and under the floor. Both sides
+  are painted alike. RegioJet's 388 has the same data as the one of ČD Cargo.
+- **Model:** `vehicles/traxx`. The way places on the shell are given is shared with the Vectron (`cab_shell.rs`), and so are
+  pantographs, bogies, buffers and ploughs (`electric_parts.rs`). It is silent, as there is no recording of one.
 
 ## Coach Bmpz885 (ComfortJet)
 
@@ -78,7 +95,47 @@ Requested 2026-12-23, after a photograph of 73 54 20-90 307-3 (vagonweb.cz).
 - **Assumed:** that Bmpz885 is the data sheet's Bmpz1, that the other side looks the same, and the ends, which the
   photograph hides. Buffers are kept, so that it can be coupled to any vehicle.
 - **Colours** are sampled from the photograph, brighter than on Bpee237.
-- **Model:** `vehicles/comfort_jet.rs`. The pictures `express_*` show both vehicles.
+- **Model:** `vehicles/comfort_jet/mod.rs`. The pictures `express_*` show both vehicles.
+
+## Control car Afmpz (ComfortJet)
+
+Requested 2026-12-28, after a drawing and a photograph of 80-90 010-0.
+
+- **Published** (Siemens data sheet of the ComfortJet): 26.85 m over couplings, body 26.409 m, pivots 19 m and axles 2.5 m apart,
+  53.9 t, 230 km/h. First class with 44 seats (presentation of the ComfortJet by České dráhy, 2024).
+- **Measured on the type drawing** in that presentation: windows, doors, skirts, roof, the outline of the cab and the edges of
+  its colours. The front and its details are from the photograph.
+- **Assumed:** that the bogie is that of Bmpz885, that the other side is a mirror image, the numbers of the seats on the doors, and
+  the inside of the cab.
+- It has a cab at its front only, which matters for the speed of shunting. Behind it are ordinary coaches, or an engine that
+  pushes.
+- **Model:** `vehicles/comfort_jet/control_car.rs`; the doors, windows, skirts, rear end and bogies are those of Bmpz885. The
+  pictures `coach_control*` and `coach_jet` show it.
+
+## Coaches Bdmpee233 and Bmee248
+
+Requested 2026-12-28, after photographs of Bdmpee233 and one of a scale model of 51 54 21-70 058-1 in green.
+
+- **Published** (atlasvozu.cz): both 26.4 m long, pivots 19 m and axles 2.6 m apart, 160 km/h. Bdmpee233 has 44 t, 80 seats and room
+  for 4 bicycles; Bmee248, from which it was rebuilt, has 40 t and 66 seats in compartments.
+- **Measured:** windows and doors of Bdmpee233 on its seating plan, heights and signs on the photographs; Bmee248 on the
+  photograph of the model.
+- **Assumed:** the equipment under the floor, the number of Bdmpee233, and that both sides look the same. In truth only one side of
+  Bmee248 has the windows of compartments and the other one those of the corridor.
+- **Model:** `vehicles/coach/`, which Bpee237 shares. What differs between coaches is in `looks.rs`. The pictures
+  `coach_bicycles*` and `coach_green*` show them.
+
+## Coaches Bpmz and Avmz (RegioJet)
+
+Requested 2026-12-28, after two photographs. Avmz is to look like Bpmz with the signs of the first class.
+
+- **From the photograph:** the coach is marked 61 81 28-90 039-5 Bmpz. The game calls the type Bpmz, as it was requested, but
+  writes on the wall what the photograph shows. Avmz has no number, as none was found.
+- **Published** (atlasvozu.cz, similar coaches of RegioJet from Austria): 26.4 m long, pivots 19 m apart, 200 km/h. Mass and seats are
+  taken from the most similar ones: 48 t of Bmz with 80 seats of Bmpz 20-90, and 47 t with 48 seats of Ampz.
+- **Measured on the photographs,** straightened by the sixteen windows and both ends.
+- **Assumed:** that the bogies are those of Bpee237 and that both sides look the same.
+- **Model:** `vehicles/coach/`. The pictures `coach_regiojet*`, `coach_first*` and `coach_train` show them.
 
 ## Class 163 "Peršing"
 
@@ -101,6 +158,23 @@ Requested 2026-12-24, after photographs of 31 54 5958 691-5 (ČD Cargo) and 33 5
 - **Assumed:** the ends, the brake gear under the floor, that the other side looks the same, and the inside of Eas-u.
 - **Model:** `vehicles/open_wagon.rs` and `flat_wagon.rs`; bogie, buffers, hooks and hand wheel are shared in `freight_parts.rs`.
   The pictures `freight_*` show them and the two liveries.
+
+## Freight wagons Habbillns, Sgnss and Zacns
+
+Requested 2026-12-28, after dimensioned drawings and pictures.
+
+- **From the drawings:** Habbillns 23.264 m over buffers, pivots 17.724 m, 4.275 m high; Sgnss 19.64 m, pivots 14.2 m, deck at
+  1.155 m, places of the pins; Zacns 16.4 m, pivots 11.36 m, 4.285 m high, tank of 3 m by 14.46 m that slopes by 1 degree. All
+  have axles 1.8 m apart and wheels of 0.92 m, so they share the bogie of Eas-u and Rmms.
+- **From the pictures:** colours, logos and where the lettering is: Habbillns 278 0 001-8 of České dráhy, Sgnss 4575 062-0 and Zacns
+  of ČD Cargo.
+- **Mass** is that of others of the same type: 27.5 t (DB Cargo, Habbillns 353), 20 t (VTG, Sgns(s) 60') and 22.5 t (VTG, Zans of
+  98 m³). The loads of 55 t of chipboard, 45 t of containers and 65 t of diesel oil are assumed.
+- **Assumed:** 2.92 m of width of Habbillns, the ends, the gear under the floor, that both sides are painted alike, and
+  the number of Zacns, which cannot be read in the picture.
+- **Loads:** Sgnss carries a cooled container of 20 feet and one of 40 feet, both 2.896 m high as their codes say. A load in
+  Habbillns or Zacns cannot be seen, so only their mass and the text about the wagon change.
+- **Model:** `vehicles/covered_wagon.rs`, `container_wagon.rs` and `tank_wagon.rs`. The pictures `goods_*` show them.
 
 ## Class 742 "Kocour" and its rebuild 742.7
 

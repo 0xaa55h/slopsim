@@ -529,7 +529,7 @@ fn planner_and_trains() -> Vec<Step> {
         with(&[&engines[..], &[&trains::VECTRON_DB]].concat()),
     );
     plans(
-        "Model4 Vehicle210_red Kind0_1 Model2 Vehicle7427_cdc",
+        "Model5 Vehicle210_red Kind0_1 Model2 Vehicle7427_cdc",
         "and shunting locomotives",
         with(&[&engines[..], &[&trains::VECTRON_DB, &trains::ZEHLICKA_210_RED, &trains::KOCOUR_REBUILT]].concat()),
     );

@@ -88,7 +88,8 @@ fn main() {
 
 /// Takes away the timetables, and the trains that run by them.
 fn clear(fleet: &mut Fleet) {
-    let running: Vec<i32> = fleet.trains().values().filter(|t| t.run().is_some()).map(|train| train.id()).collect();
+    let running: Vec<i32> =
+        fleet.trains().values().filter(|t| t.run().is_some() || t.is_spare()).map(|t| t.id()).collect();
     running.into_iter().for_each(|id| fleet.remove(id));
     let timetables: Vec<i32> = fleet.timetables().keys().copied().collect();
     timetables.into_iter().for_each(|id| fleet.remove_timetable(id));

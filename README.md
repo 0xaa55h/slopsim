@@ -14,10 +14,10 @@ timetable. Written in Rust with [Bevy](https://bevy.org). The interface is in Cz
 - **Track:** curves, switches, crossovers and tunnels, with 25 kV AC or 3 kV DC catenary, or none.
 - **Signals:** Czech main, distant, repeating and shunting signals, with routes, speeds and interlocking.
 - **Trains:** Czech locomotives, railcars, coaches and wagons that can be coupled, uncoupled and shunted. Among them are
-  classes 163, 362, 384, 742, 754, 810 and the Regionova.
+  classes 163, 362, 384, 388, 742, 754, 810 and the Regionova.
 - **Timetables:** trains run by them, change locomotives on the way, and enter and leave the map through tunnels. A train
   graph compares the plan with what really happened.
-- **Freight:** open wagons with coal and flat ones with logs, loaded or empty. A loaded train pulls away more slowly.
+- **Freight:** open wagons with coal, flat ones with logs or containers, covered and tank wagons, loaded or empty. A loaded train pulls away more slowly.
 - **Land:** plant trees and paint the ground with dirt and rock.
 - **Films:** follow a train from its cab, from beside the track or from the air.
 - **Scenarios:** Jihlava, Jihlava with both of its stations, and Brno. Or start on an empty map of 4, 6 or 8 km.

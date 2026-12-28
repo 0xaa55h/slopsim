@@ -96,6 +96,9 @@ pub enum Picture {
     DeutscheBahn,
     VectronCities,
     VectronSlogan,
+    VectronMap,
+    /// As it was before 2007.
+    CeskeDrahyOld,
 }
 
 /// A rectangle of the picture, from its upper left to its lower right corner, as shares of its size.
@@ -209,8 +212,7 @@ impl Atlas {
     fn draw() -> Self {
         let face = Face::parse(FONT, 0).expect("the game's own font can be read");
         let em = f32::from(face.units_per_em());
-        let mut sheet = Sheet::new();
-        let pictures = [
+        let mut drawings = vec![
             picture_of_svg(include_bytes!("../../../assets/icons/cd_logo.svg"), 256),
             picture_of_png(include_bytes!("../../../assets/icons/cd_logo_striped.png")),
             picture_of_svg(include_bytes!("../../../assets/icons/cdc_logo_left.svg"), 256),
@@ -218,16 +220,11 @@ impl Atlas {
             picture_of_svg(include_bytes!("../../../assets/icons/db_logo.svg"), 256),
             picture_of_svg(include_bytes!("../../../assets/icons/vectron_cities.svg"), 2016),
             picture_of_svg(include_bytes!("../../../assets/icons/vectron_slogan.svg"), 880),
+            picture_of_svg(include_bytes!("../../../assets/icons/vectron_map.svg"), 872),
+            picture_of_svg(include_bytes!("../../../assets/icons/cd_logo_old.svg"), 232),
         ];
-        let mut order: Vec<_> = (0..pictures.len()).collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(pictures[i].height));
-        let mut areas = vec![None; pictures.len()];
-        for i in order {
-            let Drawing { width, height, .. } = pictures[i];
-            areas[i] = Some((sheet.add(&pictures[i]), height as f32 / width as f32));
-        }
-
-        let mut glyphs = HashMap::new();
+        let picture_count = drawings.len();
+        let mut letters_drawn = Vec::new();
         for weight in Weight::ALL {
             for letter in letters(weight) {
                 let (width, outline) = match (letter, face.glyph_index(letter)) {
@@ -236,19 +233,25 @@ impl Atlas {
                     _ => continue,
                 };
                 let advance = width + weight.extra() / 4.0;
-                let ink = outline.and_then(|outline| draw_letter(&outline, weight)).map(|(drawing, low)| Ink {
-                    area: sheet.add(&drawing),
-                    low,
-                    high: low + Vec2::new(drawing.width as f32, drawing.height as f32) / LETTER_SIZE,
+                let ink = outline.and_then(|outline| draw_letter(&outline, weight)).map(|(drawing, low)| {
+                    drawings.push(drawing);
+                    (drawings.len() - 1, low)
                 });
-                glyphs.insert((letter, weight), Glyph { ink, advance });
+                letters_drawn.push(((letter, weight), advance, ink));
             }
         }
+        let (areas, pixels) = Sheet::arrange(&drawings);
+        let size = |i: usize| Vec2::new(drawings[i].width as f32, drawings[i].height as f32);
+        let glyphs = letters_drawn.into_iter().map(|(letter, advance, ink)| {
+            let ink = ink.map(|(i, low)| Ink { area: areas[i], low, high: low + size(i) / LETTER_SIZE });
+            (letter, Glyph { ink, advance })
+        });
+        let glyphs = glyphs.collect();
+        let pictures = (0..picture_count).map(|i| (areas[i], size(i).y / size(i).x)).collect();
         // A line reaches from the highest accents to the lowest tails.
         let below_middle = (f32::from(face.ascender()) + f32::from(face.descender())) / 2.0 / em;
-        let pictures = areas.into_iter().map(|area| area.expect("every picture was drawn")).collect();
         let line_height = f32::from(face.height() + face.line_gap()) / em;
-        Self { glyphs, pictures, below_middle, line_height, pixels: sheet.pixels }
+        Self { glyphs, pictures, below_middle, line_height, pixels }
     }
 }
 
@@ -257,7 +260,7 @@ fn letters(weight: Weight) -> Vec<char> {
     let ascii = ' '..='~';
     match weight {
         Weight::Usual => ascii.chain('\u{a0}'..='\u{17f}').chain("–—‘’‚“”„…⁷".chars()).collect(),
-        _ => ascii.chain("ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýž–²³⁵⁷⁸⁰←→".chars()).collect(),
+        _ => ascii.chain("ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽáčďéěíňóřšťúůýžąłżü–²³⁵⁷⁸⁰←→".chars()).collect(),
     }
 }
 
@@ -387,6 +390,18 @@ impl Sheet {
         // Nothing there, but white, as that shows at the edges of letters.
         let pixels = [255, 255, 255, 0].repeat((SIDE * SIDE) as usize);
         Self { pixels, x: MARGIN, y: MARGIN, row_height: 0 }
+    }
+
+    /// Where each drawing went, and the pixels of all. The highest come first, as that wastes the least room.
+    fn arrange(drawings: &[Drawing]) -> (Vec<Area>, Vec<u8>) {
+        let mut sheet = Self::new();
+        let mut order: Vec<_> = (0..drawings.len()).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(drawings[i].height));
+        let mut areas = vec![Area { from: Vec2::ZERO, to: Vec2::ZERO }; drawings.len()];
+        for i in order {
+            areas[i] = sheet.add(&drawings[i]);
+        }
+        (areas, sheet.pixels)
     }
 
     fn add(&mut self, drawing: &Drawing) -> Area {

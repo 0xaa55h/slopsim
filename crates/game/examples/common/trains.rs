@@ -117,6 +117,71 @@ pub fn all() -> Vec<Scene> {
             ],
         ),
         scene(
+            newcomers,
+            vec![
+                film("newcomer_383", [-38.0, 3.6, 11.0], [-57.0, 2.0, 0.0], 35.0),
+                film("newcomer_383_end", [-44.0, 2.6, 2.5], [-51.5, 2.1, 0.0], 35.0),
+                film("newcomer_388", [2.0, 3.6, 11.0], [-17.0, 2.0, 0.0], 35.0),
+                film("newcomer_388_end", [-4.0, 2.6, 2.5], [-11.5, 2.2, 0.0], 35.0),
+                film("newcomer_388_cab", [-10.0, 3.0, 7.5], [-12.6, 2.2, 0.8], 35.0),
+                film("newcomer_388_above", [-10.0, 12.0, 12.0], [-20.0, 2.6, 0.0], 35.0),
+                film("newcomer_388_regiojet", [42.0, 3.6, 11.0], [23.0, 2.0, 0.0], 35.0),
+                film("newcomer_388_regiojet_rear", [4.0, 3.4, 9.0], [15.0, 2.2, 0.0], 35.0),
+                film("newcomer_train", [54.0, 6.0, 78.0], [12.0, 1.5, 60.0], 35.0),
+                flat("newcomer_383_right", [-60.0, 2.3, 0.0], 9.0, 19.4),
+                flat("newcomer_383_left", [-60.0, 2.3, 0.0], -9.0, 19.4),
+                flat("newcomer_388_right", [-20.0, 2.3, 0.0], 9.0, 19.4),
+                flat("newcomer_388_left", [-20.0, 2.3, 0.0], -9.0, 19.4),
+                flat("newcomer_388_regiojet_right", [20.0, 2.3, 0.0], 9.0, 19.4),
+                flat("newcomer_388_regiojet_left", [20.0, 2.3, 0.0], -9.0, 19.4),
+            ],
+        ),
+        scene(
+            coaches,
+            vec![
+                film("coach_regiojet", [-92.0, 3.4, 11.0], [-113.0, 2.2, 0.0], 35.0),
+                film("coach_first", [-60.0, 3.4, 11.0], [-81.0, 2.2, 0.0], 35.0),
+                film("coach_bicycles", [-28.0, 3.4, 11.0], [-49.0, 2.2, 0.0], 35.0),
+                film("coach_green", [4.0, 3.4, 11.0], [-17.0, 2.2, 0.0], 35.0),
+                film("coach_control", [44.0, 3.0, 8.0], [30.0, 2.2, 0.0], 35.0),
+                film("coach_control_front", [40.5, 2.6, 2.8], [32.0, 2.3, 0.0], 35.0),
+                film("coach_control_high", [42.0, 7.0, 7.0], [29.0, 2.6, 0.0], 35.0),
+                film("coach_control_rear", [-2.0, 3.6, 9.0], [13.0, 2.2, 0.0], 35.0),
+                film("coach_jet", [82.0, 7.0, 76.0], [36.0, 2.0, 60.0], 35.0),
+                film("coach_train", [-14.0, 6.0, 74.0], [-58.0, 2.0, 60.0], 35.0),
+                flat("coach_regiojet_right", [-110.0, 2.3, 0.0], 9.0, 27.0),
+                flat("coach_regiojet_left", [-110.0, 2.3, 0.0], -9.0, 27.0),
+                flat("coach_first_right", [-78.0, 2.3, 0.0], 9.0, 27.0),
+                flat("coach_bicycles_right", [-46.0, 2.3, 0.0], 9.0, 27.0),
+                flat("coach_green_right", [-14.0, 2.3, 0.0], 9.0, 27.0),
+                flat("coach_control_right", [20.0, 2.3, 0.0], 9.0, 27.6),
+                flat("coach_control_left", [20.0, 2.3, 0.0], -9.0, 27.6),
+                flat("coach_control_cab", [29.5, 2.3, 0.0], 9.0, 9.0),
+                flat("coach_old_right", [54.0, 2.3, 0.0], 9.0, 27.0),
+            ],
+        ),
+        scene(
+            goods,
+            vec![
+                film("goods_covered", [-32.0, 3.6, 12.0], [-54.0, 2.0, 0.0], 35.0),
+                film("goods_covered_end", [-43.0, 3.2, 5.0], [-49.0, 2.4, 0.0], 35.0),
+                film("goods_covered_above", [-46.0, 11.0, 12.0], [-59.0, 2.4, 0.0], 35.0),
+                film("goods_container", [0.0, 5.0, 12.0], [-17.0, 1.4, 0.0], 35.0),
+                film("goods_containers", [40.0, 4.6, 12.0], [22.0, 2.0, 0.0], 35.0),
+                film("goods_containers_rear", [4.0, 4.0, 9.0], [14.0, 2.2, 0.0], 35.0),
+                film("goods_tank", [80.0, 3.8, 11.0], [63.0, 2.2, 0.0], 35.0),
+                film("goods_tank_rear", [46.0, 4.6, 7.0], [54.5, 2.4, 0.0], 35.0),
+                film("goods_train", [62.0, 7.0, 80.0], [10.0, 1.5, 60.0], 35.0),
+                flat("goods_covered_right", [-60.0, 2.3, 0.0], 9.0, 23.8),
+                flat("goods_covered_left", [-60.0, 2.3, 0.0], -9.0, 23.8),
+                flat("goods_container_right", [-20.0, 2.3, 0.0], 9.0, 20.0),
+                flat("goods_containers_right", [20.0, 2.3, 0.0], 9.0, 20.0),
+                flat("goods_containers_left", [20.0, 2.3, 0.0], -9.0, 20.0),
+                flat("goods_tank_right", [60.0, 2.3, 0.0], 9.0, 17.0),
+                flat("goods_tank_left", [60.0, 2.3, 0.0], -9.0, 17.0),
+            ],
+        ),
+        scene(
             railcars,
             vec![
                 above("railcar_game", 0.0, 0.0, zoomed(0), 0),
@@ -263,6 +328,44 @@ fn freight() -> Railway {
         place(&mut railway, (x, 0.0), true, &[vehicle]);
     }
     place(&mut railway, (0.0, 60.0), true, &[red, OPEN, OPEN, FLAT, FLAT, OPEN]);
+    railway
+}
+
+/// Class 388, and the Vectron of ČD Cargo.
+fn newcomers() -> Railway {
+    let traxx = &trains::TRAXX_CARGO;
+    let mut railway = straight(&[(0.0, false), (60.0, true)]);
+    for (x, vehicle) in [(-60.0, &trains::VECTRON_CARGO), (-20.0, traxx), (20.0, &trains::TRAXX_REGIOJET)] {
+        place(&mut railway, (x, 0.0), true, &[vehicle]);
+    }
+    place(&mut railway, (0.0, 60.0), true, &[traxx, OPEN, OPEN, FLAT, FLAT, OPEN]);
+    railway
+}
+
+/// Covered, container and tank wagons.
+fn goods() -> Railway {
+    let (covered, flat, tank) = (&trains::COVERED_WAGON, &trains::CONTAINER_WAGON, &trains::TANK_WAGON);
+    let mut railway = straight(&[(0.0, false), (60.0, true)]);
+    for (x, vehicle) in [(-60.0, covered as Vehicle), (-20.0, flat), (60.0, tank)] {
+        place(&mut railway, (x, 0.0), true, &[vehicle]);
+    }
+    let containers = place(&mut railway, (20.0, 0.0), true, &[flat]);
+    let train = place(&mut railway, (0.0, 60.0), true, &[&trains::TRAXX_CARGO, tank, tank, flat, covered]);
+    for id in [containers, train] {
+        railway.fleet.set_loaded(id, None, true).expect("it stands");
+    }
+    railway
+}
+
+fn coaches() -> Railway {
+    let (second, first, control) = (&trains::BPMZ, &trains::AVMZ, &trains::AFMPZ);
+    let mut railway = straight(&[(0.0, false), (60.0, true)]);
+    let row = [(-110.0, second as Vehicle), (-78.0, first), (-46.0, &trains::BDMPEE), (-14.0, &trains::BMEE)];
+    for (x, vehicle) in row.into_iter().chain([(20.0, control as Vehicle), (54.0, COACH)]) {
+        place(&mut railway, (x, 0.0), true, &[vehicle]);
+    }
+    place(&mut railway, (-85.0, 60.0), true, &[&trains::TRAXX_REGIOJET, first, second, second]);
+    place(&mut railway, (30.0, 60.0), true, &[control, COMFORT, COMFORT]);
     railway
 }
 

@@ -93,7 +93,9 @@ impl VehicleType {
     /// Whether a train can be driven from there with this end leading.
     pub fn has_cab_at(&self, front: bool) -> bool {
         let is_joined = if front { self.is_joined_ahead } else { self.is_joined_behind };
-        (self.is_powered() || self.is_control_car) && !is_joined
+        // A control car has only one, at the front unless the rest of its unit is there.
+        let has_one = if self.is_control_car { front != self.is_joined_ahead } else { self.is_powered() };
+        has_one && !is_joined
     }
 
     /// How well its brakes slow it down, in m/s².
@@ -242,6 +244,22 @@ const SIEMENS: VehicleType = VehicleType {
 pub static VECTRON: VehicleType = VehicleType { icon: "384_cd", ..SIEMENS };
 pub static VECTRON_CITIES: VehicleType = VehicleType { livery: "ČD, čtyři města", icon: "193_cd", ..SIEMENS };
 pub static VECTRON_DB: VehicleType = VehicleType { livery: "DB Schenker", icon: "193_db", ..SIEMENS };
+pub static VECTRON_CARGO: VehicleType = VehicleType { livery: "ČD Cargo", icon: "383_cdc", ..SIEMENS };
+
+const TRAXX: VehicleType = VehicleType {
+    class: "388 „Traxx“",
+    kind: VehicleKind::Electric,
+    length: 18.9,
+    pivot_spacing: 10.44,
+    top_speed: 160,
+    mass: 90.0,
+    power: 6000.0,
+    pull: 320.0,
+    supplies: &[Catenary::Dc3kV, Catenary::Ac25kV],
+    ..PLAIN
+};
+pub static TRAXX_CARGO: VehicleType = VehicleType { livery: "ČD Cargo", icon: "388_cdc", ..TRAXX };
+pub static TRAXX_REGIOJET: VehicleType = VehicleType { livery: "RegioJet", icon: "388_regiojet", ..TRAXX };
 
 const BREJLOVEC: VehicleType = VehicleType {
     class: "754 „Brejlovec“",
@@ -329,6 +347,54 @@ pub static BMPZ: VehicleType = VehicleType {
     ..PLAIN
 };
 
+pub static AFMPZ: VehicleType = VehicleType {
+    class: "Afmpz ComfortJet",
+    icon: "afmpz_cd",
+    length: 26.85,
+    pivot_spacing: 19.0,
+    top_speed: 230,
+    mass: 53.9,
+    is_control_car: true,
+    purpose: "Řídicí vůz 1. třídy, 44 míst k sezení",
+    ..PLAIN
+};
+
+const LONG_COACH: VehicleType = VehicleType { length: 26.4, pivot_spacing: 19.0, top_speed: 160, ..PLAIN };
+pub static BDMPEE: VehicleType = VehicleType {
+    class: "Bdmpee233",
+    icon: "bdmpee_cd",
+    mass: 44.0,
+    purpose: "Vůz 2. třídy, 80 míst k sezení a 4 místa pro kola",
+    ..LONG_COACH
+};
+
+/// What Bdmpee233 was rebuilt from.
+pub static BMEE: VehicleType = VehicleType {
+    class: "Bmee248",
+    livery: "Zeleno-bílý",
+    icon: "bmee_green",
+    mass: 40.0,
+    purpose: "Vůz 2. třídy s oddíly, 66 míst k sezení",
+    ..LONG_COACH
+};
+
+// Mass and seats are those of the most similar coaches of RegioJet, Bmz 21-90 with Bmpz 20-90 and Ampz 18-91.
+const REGIOJET_COACH: VehicleType = VehicleType { livery: "RegioJet", top_speed: 200, ..LONG_COACH };
+pub static BPMZ: VehicleType = VehicleType {
+    class: "Bpmz",
+    icon: "bpmz_regiojet",
+    mass: 48.0,
+    purpose: "Vůz 2. třídy, 80 míst k sezení",
+    ..REGIOJET_COACH
+};
+pub static AVMZ: VehicleType = VehicleType {
+    class: "Avmz",
+    icon: "avmz_regiojet",
+    mass: 47.0,
+    purpose: "Vůz 1. třídy, 48 míst k sezení",
+    ..REGIOJET_COACH
+};
+
 pub static OPEN_WAGON: VehicleType = VehicleType {
     class: "Eas-u",
     livery: "ČD Cargo",
@@ -354,6 +420,48 @@ pub static FLAT_WAGON: VehicleType = VehicleType {
     mass: 20.26,
     purpose: "Plošinový vůz se sklopnými klanicemi na trubky, kmeny, ocel a stroje",
     load: Some(Load { name: "kmeny", mass: 50.0 }),
+    ..PLAIN
+};
+
+// No data sheets were found of these very wagons, so their mass is that of others of the same type.
+pub static COVERED_WAGON: VehicleType = VehicleType {
+    class: "Habbillns",
+    kind: VehicleKind::Freight,
+    icon: "habbillns_cd",
+    length: 23.264,
+    pivot_spacing: 17.724,
+    top_speed: 120,
+    mass: 27.5,
+    purpose: "Krytý vůz s posuvnými stěnami na desky, papír a zboží na paletách, 167 m³",
+    load: Some(Load { name: "dřevotřískové desky", mass: 55.0 }),
+    ..PLAIN
+};
+
+pub static CONTAINER_WAGON: VehicleType = VehicleType {
+    class: "Sgnss",
+    livery: "ČD Cargo",
+    kind: VehicleKind::Freight,
+    icon: "sgnss_cdc",
+    length: 19.64,
+    pivot_spacing: 14.2,
+    top_speed: 120,
+    mass: 20.0,
+    purpose: "Plošinový vůz na kontejnery a výměnné nástavby, 60 stop",
+    load: Some(Load { name: "kontejnery", mass: 45.0 }),
+    ..PLAIN
+};
+
+pub static TANK_WAGON: VehicleType = VehicleType {
+    class: "Zacns",
+    livery: "ČD Cargo",
+    kind: VehicleKind::Freight,
+    icon: "zacns_cdc",
+    length: 16.4,
+    pivot_spacing: 11.36,
+    top_speed: 120,
+    mass: 22.5,
+    purpose: "Cisternový vůz na naftu, benzin a topné oleje, 98 m³",
+    load: Some(Load { name: "nafta", mass: 65.0 }),
     ..PLAIN
 };
 
@@ -429,7 +537,7 @@ pub static REGIONOVA_TRIO: VehicleType =
 
 /// Everything the player can put in a train. A new vehicle only has to be added here; the planner
 /// groups them by kind and class.
-pub static ALL_VEHICLES: [Vehicle; 23] = [
+pub static ALL_VEHICLES: [Vehicle; 34] = [
     &ESO_ORIGINAL,
     &ESO_CESKE_DRAHY,
     &ESO_REGIOJET,
@@ -438,6 +546,9 @@ pub static ALL_VEHICLES: [Vehicle; 23] = [
     &VECTRON,
     &VECTRON_CITIES,
     &VECTRON_DB,
+    &VECTRON_CARGO,
+    &TRAXX_CARGO,
+    &TRAXX_REGIOJET,
     &ZEHLICKA_111,
     &ZEHLICKA_210,
     &ZEHLICKA_210_RED,
@@ -450,9 +561,17 @@ pub static ALL_VEHICLES: [Vehicle; 23] = [
     &REGIONOVA_TRIO,
     &BPEE,
     &BMPZ,
+    &AFMPZ,
+    &BDMPEE,
+    &BMEE,
+    &BPMZ,
+    &AVMZ,
     &TRAILER_010,
     &OPEN_WAGON,
     &FLAT_WAGON,
+    &COVERED_WAGON,
+    &CONTAINER_WAGON,
+    &TANK_WAGON,
 ];
 
 /// Every vehicle there is, also those that only come in a unit.

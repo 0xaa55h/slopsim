@@ -156,6 +156,17 @@ fn catalogue() {
 }
 
 #[test]
+fn trains_are_driven_from_their_cabs() {
+    let cabs = |vehicle: Vehicle| [vehicle.has_cab_at(true), vehicle.has_cab_at(false)];
+    assert_eq!(cabs(&ESO_ORIGINAL), [true, true]);
+    assert_eq!(cabs(&BPEE), [false, false]);
+    assert_eq!(cabs(&AFMPZ), [true, false], "coaches are coupled behind a control car");
+    let regionova = REGIONOVA_814.unit();
+    assert_eq!(cabs(regionova[0]), [true, false]);
+    assert_eq!(cabs(regionova[1]), [false, true], "the other end of the unit");
+}
+
+#[test]
 fn specifications() {
     let text = PERSHING_GREEN.specification();
     let expected = "pod trolejí 3 kV\nNejvýš 120 km/h, výkon 3\u{a0}480 kW, tah 285 kN\nDélka 16,8 m, hmotnost 85 t";

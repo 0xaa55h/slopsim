@@ -38,4 +38,4 @@ Trains heed what others do within the next hour. Less is not enough: with half a
 
 ## Jihlava
 
-`tests/data/jihlava_mesto_timetable.txt` has the 137 passenger trains of a Wednesday. Made up are the vehicles, as far as the game has them, the two goods trains, and four empty trains (Sv) that bring and take express trains for which the sidings have no wire.
+`tests/data/jihlava_mesto_timetable.txt` has the 137 passenger trains of a Wednesday. Made up are the vehicles, as far as the game has them, the two goods trains, and four empty trains (Sv) that bring and take express trains for which the sidings have no wire. Since 2026-12-28 the trains R 14xx consist of coaches of RegioJet, one Avmz and five Bpmz, seven of the eleven sets behind class 362 and four behind class 388.
