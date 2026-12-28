@@ -55,10 +55,14 @@ impl Default for GamePlugin {
 impl Plugin for GamePlugin {
     fn build(&self, app: &mut App) {
         let window = Window { title: "Slopsim".into(), present_mode: self.present_mode, ..default() };
+        let plugins = DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() });
+        // Bevy would create the window's surface on its render thread, but macOS allows that only on the main one.
+        #[cfg(target_os = "macos")]
+        let plugins = plugins.disable::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>();
         // Nothing changes by itself, so frames are only drawn when something happens.
         let when_needed = UpdateMode::reactive_low_power(Duration::from_secs_f32(redraw::LONGEST_WAIT));
         app.insert_resource(WinitSettings { focused_mode: when_needed, unfocused_mode: when_needed })
-            .add_plugins(DefaultPlugins.set(WindowPlugin { primary_window: Some(window), ..default() }))
+            .add_plugins(plugins)
             .init_resource::<railway::Railway>()
             .init_resource::<scenery::Library>()
             .add_plugins((settings::SettingsPlugin, repeated::RepeatedPlugin, lights::LightsPlugin))
