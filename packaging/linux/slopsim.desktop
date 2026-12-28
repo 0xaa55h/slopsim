@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Slopsim
+Comment=A railway simulator that follows Czech rules
+Comment[cs]=Simulátor železnice podle českých pravidel
+Exec=slopsim %f
+Icon=slopsim
+Categories=Game;Simulation;
+Terminal=false

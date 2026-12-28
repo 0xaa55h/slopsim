@@ -1,0 +1,181 @@
+name: Release builds
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing is compiled twice here, and these files would only make the cache bigger.
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux
+    # The oldest runner there is: the game needs at least the glibc of the system it was built on.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libwayland-dev
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked --bin slopsim
+      - name: Pack the binary
+        run: |
+          id=$(cargo pkgid -p game)
+          name="slopsim-${id##*[@#]}-linux-x86_64"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          mkdir -p dist "$name"
+          cp target/release/slopsim README.md LICENSE assets/fonts/OFL*.txt "$name"
+          tar -czf "dist/$name.tar.gz" "$name"
+      - name: Pack the AppImage
+        env:
+          # Runners have no FUSE.
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          ARCH: x86_64
+        run: |
+          tools="$RUNNER_TEMP/appimage"
+          mkdir -p "$tools"
+          curl -sSfL --retry 3 -o "$tools/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          curl -sSfL --retry 3 -o "$tools/runtime" \
+            https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          sha256sum --check <<END
+          ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $tools/appimagetool
+          2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $tools/runtime
+          END
+          chmod +x "$tools/appimagetool"
+
+          app="$RUNNER_TEMP/AppDir"
+          install -D target/release/slopsim "$app/usr/bin/slopsim"
+          install -D -m 644 -t "$app/usr/share/doc/slopsim" README.md LICENSE assets/fonts/OFL*.txt
+          cp packaging/linux/slopsim.desktop packaging/linux/slopsim.svg "$app"
+          ln -s usr/bin/slopsim "$app/AppRun"
+          "$tools/appimagetool" --no-appstream --runtime-file "$tools/runtime" "$app" "dist/$NAME.AppImage"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.AppImage
+          archive: false
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # Players then do not need the Visual C++ Redistributable.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked --bin slopsim
+      - name: Pack
+        run: |
+          id=$(cargo pkgid -p game)
+          name="slopsim-${id##*[@#]}-windows-x86_64"
+          mkdir -p dist "$name"
+          cp target/release/slopsim.exe README.md LICENSE assets/fonts/OFL*.txt "$name"
+          7z a "dist/$name.zip" "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.zip
+          archive: false
+          if-no-files-found: error
+
+  macos-build:
+    name: macOS (${{ matrix.target }})
+    runs-on: macos-latest
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target ${{ matrix.target }}
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - name: Build
+        run: cargo build --release --locked --bin slopsim --target ${{ matrix.target }}
+      # Only for the next job, which joins both programs.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.target }}
+          path: target/${{ matrix.target }}/release/slopsim
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    name: macOS
+    needs: macos-build
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      # The same as in the job above.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-*
+          path: programs
+      - name: Pack
+        run: |
+          id=$(cargo pkgid -p game)
+          version="${id##*[@#]}"
+          app=Slopsim.app/Contents
+          mkdir -p dist "$app/MacOS" "$app/Resources"
+          # One program for both Apple silicon and Intel.
+          lipo -create -output "$app/MacOS/slopsim" programs/*/slopsim
+          chmod +x "$app/MacOS/slopsim"
+          sed -e "s/@VERSION@/$version/" -e "s/@MACOS@/$MACOSX_DEPLOYMENT_TARGET/" \
+            packaging/macos/Info.plist > "$app/Info.plist"
+          plutil -lint "$app/Info.plist"
+          cp README.md LICENSE assets/fonts/OFL*.txt "$app/Resources"
+          # Only an ad-hoc signature, which Apple silicon needs to run it at all. It is not notarized.
+          codesign --force --sign - Slopsim.app
+          codesign --verify --strict Slopsim.app
+          ditto -c -k --keepParent Slopsim.app "dist/slopsim-$version-macos-universal.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.zip
+          archive: false
+          if-no-files-found: error
