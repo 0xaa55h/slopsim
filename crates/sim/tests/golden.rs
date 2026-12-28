@@ -19,6 +19,9 @@ const TICKS_PER_ROW: usize = 10;
 const SAVED_ROW: usize = 60;
 /// Metres closer to main signals that trains stopped in the C# version, which planned the trips.
 const CLOSER: f32 = 5.0;
+/// Metres along a track. Places on very gentle curves come from angles at a centre that is up to hundreds of kilometres
+/// away. The last digit of those is worth centimetres, and sines and arctangents differ there between systems.
+const NEAR_ALONG: f32 = 0.03;
 
 fn file(name: &str) -> String {
     format!("{}/../../tests/golden/{name}.json", env!("CARGO_MANIFEST_DIR"))
@@ -205,12 +208,12 @@ fn masts_and_wires_are_the_same() {
     assert_eq!(lines.keys().copied().collect::<Vec<_>>(), expected.iter().map(|l| l.segment).collect::<Vec<_>>());
     for (line, expected) in lines.values().zip(&expected) {
         let what = format!("segment {}", expected.segment);
-        assert_near(line.wire_from, expected.wire_from, 0.01, &what);
-        assert_near(line.wire_to, expected.wire_to, 0.01, &what);
+        assert_near(line.wire_from, expected.wire_from, NEAR_ALONG, &what);
+        assert_near(line.wire_to, expected.wire_to, NEAR_ALONG, &what);
         assert_eq!((line.is_cut_at_start, line.is_cut_at_end), (expected.cut_at_start, expected.cut_at_end), "{what}");
         assert_eq!(line.supports.len(), expected.supports.len(), "{what}");
         for (support, expected) in line.supports.iter().zip(&expected.supports) {
-            assert_near(support.along, expected.along, 0.01, &what);
+            assert_near(support.along, expected.along, NEAR_ALONG, &what);
             assert_near(support.beam_from, expected.beam_from, 0.01, &what);
             assert_near(support.beam_to, expected.beam_to, 0.01, &what);
             assert_eq!(support.tension, expected.tension, "{what}");
@@ -221,7 +224,7 @@ fn masts_and_wires_are_the_same() {
         }
         assert_eq!(line.hangs.len(), expected.hangs.len(), "{what}");
         for (hang, expected) in line.hangs.iter().zip(&expected.hangs) {
-            assert_near(hang.along, expected.along, 0.01, &what);
+            assert_near(hang.along, expected.along, NEAR_ALONG, &what);
             assert_near(hang.holder, expected.holder, 0.01, &what);
             assert_eq!(hang.is_from_beam, expected.from_beam, "{what}");
         }

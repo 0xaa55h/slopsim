@@ -10,6 +10,9 @@ use sim::signals::SignalAspect;
 
 /// Metres and radians.
 const NEAR: f64 = 0.001;
+/// Metres. Where a platform begins on a very gentle curve comes from angles at a centre that is up to hundreds of
+/// kilometres away. The last digit of those is worth centimetres, and sines and arctangents differ there between systems.
+const NEAR_ALONG: f64 = 0.03;
 
 #[test]
 fn the_same_station_is_built() {
@@ -57,8 +60,15 @@ fn compare(place: &str, built: &Value, expected: &Value) {
         }
         (Value::Number(built), Value::Number(expected)) => {
             let apart = built.as_f64().zip(expected.as_f64()).map(|(a, b)| (a - b).abs());
-            assert!(apart.is_some_and(|apart| apart < NEAR), "{place}: {built} instead of {expected}");
+            let near = if is_where_a_platform_runs(place) { NEAR_ALONG } else { NEAR };
+            assert!(apart.is_some_and(|apart| apart < near), "{place}: {built} instead of {expected}");
         }
         _ => assert_eq!(built, expected, "{place}"),
     }
+}
+
+/// Whether it is the start or the length of a curve beside a platform, not its heading or curvature.
+fn is_where_a_platform_runs(place: &str) -> bool {
+    let parts: Vec<&str> = place.split('/').collect();
+    matches!(parts[..], ["", "Network", "Platforms", _, "Path", _, "0" | "1" | "3"])
 }
