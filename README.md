@@ -79,6 +79,9 @@ Useful commands:
     cargo run --release --example build_scenarios -- assets/scenarios
     cargo run --example pictures -- /some/folder
 
+To build the game for Windows, Linux and macOS, run the *Release builds* workflow by hand from the Actions tab of GitHub.
+The finished files are attached to its run.
+
 ## License
 
 The code is under the [MIT License](LICENSE). These parts are not covered by it:
